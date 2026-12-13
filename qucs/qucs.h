@@ -108,6 +108,7 @@ public:
   QString fileType(const QString &);
   static bool isTextDocument(QWidget *);
   void slotAltawrExportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
+  void slotAltawrImportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
 
   QString ProjName; // name of the project, that is open
   // QHash<QString,QString> schNameHash; // QHash for the schematic files lookup
@@ -287,6 +288,7 @@ public:
   QAction *exportAsImage;
 
   QAction *fileAltawrExport; // File -> Export AltAWR canonical JSON (only built with ALTAWR_CORE_DIR)
+  QAction *fileAltawrImport; // File -> Import AltAWR canonical JSON (patched) (only built with ALTAWR_CORE_DIR)
 
   QAction *activeAction; // pointer to the action selected by the user
   bool TuningMode;

@@ -357,6 +357,18 @@ void QucsApp::initActions() {
       "to the schematic file"));
   connect(fileAltawrExport, &QAction::triggered, this,
           &QucsApp::slotAltawrExportCanonicalJson);
+
+  fileAltawrImport = new QAction(tr("Import AltAWR canonical JSON (patched)..."), this);
+  fileAltawrImport->setStatusTip(
+      tr("Applies the optimized values of a patched AltAWR canonical JSON "
+         "file to the current schematic"));
+  fileAltawrImport->setWhatsThis(tr(
+      "Import AltAWR canonical JSON (patched)\n\nReads a patched AltAWR "
+      "canonical JSON file (as written by the AltAWR optimizer after "
+      "optimizing the export of this schematic), matches its elements to "
+      "the schematic components by name, and applies the optimized values"));
+  connect(fileAltawrImport, &QAction::triggered, this,
+          &QucsApp::slotAltawrImportCanonicalJson);
 #endif
 
   // cursor left/right/up/down to move marker on a graph
@@ -901,6 +913,7 @@ void QucsApp::initMenuBar() {
   fileMenu->addAction(fileSaveAs);
 #if ALTAWR_BRIDGE
   fileMenu->addAction(fileAltawrExport);
+  fileMenu->addAction(fileAltawrImport);
 #endif
   fileMenu->addAction(exportAsImage);
   fileMenu->addAction(filePrint);
