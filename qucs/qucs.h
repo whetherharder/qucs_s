@@ -107,6 +107,7 @@ public:
   QucsDoc *findDoc(QString, int *Pos = 0);
   QString fileType(const QString &);
   static bool isTextDocument(QWidget *);
+  void slotAltawrExportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
 
   QString ProjName; // name of the project, that is open
   // QHash<QString,QString> schNameHash; // QHash for the schematic files lookup
@@ -284,6 +285,8 @@ public:
   QAction *TabPreviousAction; /// Action for raising the previous document tab
 
   QAction *exportAsImage;
+
+  QAction *fileAltawrExport; // File -> Export AltAWR canonical JSON (only built with ALTAWR_CORE_DIR)
 
   QAction *activeAction; // pointer to the action selected by the user
   bool TuningMode;
