@@ -55,6 +55,9 @@
 #include "wire.h"
 #include "module.h"
 #include "projectView.h"
+#if ALTAWR_BRIDGE
+#include "qucs-altawr-bridge.hpp"
+#endif
 #include "components/component.h"
 #include "components/vacomponent.h"
 #include "components/vhdlfile.h"
@@ -1846,6 +1849,43 @@ void QucsApp::slotFileSave()
   if(!ProjName.isEmpty())
     slotUpdateTreeview();
 }
+
+#if ALTAWR_BRIDGE
+// --------------------------------------------------------------
+// File -> Export AltAWR canonical JSON...
+// Saves the current document to its file (so the export reflects the
+// current state), runs the altawr core importer on the saved .sch and
+// writes the canonical JSON next to it as <name>.sch.altawr.json.
+void QucsApp::slotAltawrExportCanonicalJson()
+{
+  QucsDoc *Doc = getDoc();
+  if(!Doc)
+    return;
+
+  statusBar()->showMessage(tr("Saving file..."));
+  DocumentTab->blockSignals(true);   // no user interaction during that time
+  slotHideEdit(); // disable text edit of component property
+  bool saved = saveFile();          // prompts with Save As if the document is new
+  DocumentTab->blockSignals(false);
+
+  if(!saved || Doc->getDocName().isEmpty()) {
+    statusBar()->showMessage(tr("Saving aborted"), 2000);
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+  statusBar()->showMessage(tr("Ready."));
+
+  QString schPath = Doc->getDocName();
+  QString jsonPath = schPath + ".altawr.json";
+  QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  if(error.isEmpty()) {
+    QMessageBox::information(this, tr("Export AltAWR canonical JSON"),
+        tr("Canonical JSON exported to:\n%1").arg(QDir::toNativeSeparators(jsonPath)));
+  } else {
+    QMessageBox::warning(this, tr("Export AltAWR canonical JSON"), error);
+  }
+}
+#endif
 
 // --------------------------------------------------------------
 bool QucsApp::saveAs()

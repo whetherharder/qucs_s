@@ -347,6 +347,18 @@ void QucsApp::initActions() {
   exportAsImage->setWhatsThis(
       tr("Export as image\n\nExports the current document to an image file"));
 
+#if ALTAWR_BRIDGE
+  fileAltawrExport = new QAction(tr("Export AltAWR canonical JSON..."), this);
+  fileAltawrExport->setStatusTip(
+      tr("Exports the current schematic as AltAWR canonical JSON"));
+  fileAltawrExport->setWhatsThis(tr(
+      "Export AltAWR canonical JSON\n\nSaves the current document, then "
+      "imports it with the AltAWR core and writes its canonical JSON next "
+      "to the schematic file"));
+  connect(fileAltawrExport, &QAction::triggered, this,
+          &QucsApp::slotAltawrExportCanonicalJson);
+#endif
+
   // cursor left/right/up/down to move marker on a graph
   cursorLeft = new QShortcut(QKeySequence(Qt::Key_Left), this);
   connect(cursorLeft, SIGNAL(activated()), SLOT(slotCursorLeft()));
@@ -887,6 +899,9 @@ void QucsApp::initMenuBar() {
   fileMenu->addAction(fileSave);
   fileMenu->addAction(fileSaveAll);
   fileMenu->addAction(fileSaveAs);
+#if ALTAWR_BRIDGE
+  fileMenu->addAction(fileAltawrExport);
+#endif
   fileMenu->addAction(exportAsImage);
   fileMenu->addAction(filePrint);
   fileMenu->addAction(filePrintFit);

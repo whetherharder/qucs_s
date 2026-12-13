@@ -1,3 +1,9 @@
+# CMP0079 NEW: the optional AltAWR bridge library (set up below, after the
+# qucs/ subdirectory) links into the qucs-s target that is created inside
+# qucs/. The default must be set before cmake_minimum_required initializes
+# the policy defaults.
+set(CMAKE_POLICY_DEFAULT_CMP0079 NEW)
+
 cmake_minimum_required(VERSION 3.10)
 PROJECT(qucs-suite CXX)
 
@@ -54,6 +60,44 @@ endif()
 enable_testing()
 
 add_subdirectory( qucs )
+
+# ------------------------------------------------------------------
+# Optional AltAWR bridge (canonical JSON export of the current schematic).
+# Point ALTAWR_CORE_DIR at the altawr repository to enable the
+# "File -> Export AltAWR canonical JSON..." menu action and the
+# altawr_bridge_test ctest. Without it the fork builds exactly like
+# upstream: no altawr sources are compiled and the menu stays absent.
+set(ALTAWR_CORE_DIR "" CACHE PATH
+    "Path to the altawr repository (provides the canonical schematic importer)")
+
+if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
+  add_library(qucs_altawr_bridge STATIC
+    qucs/qucs-altawr-bridge.cpp
+    "${ALTAWR_CORE_DIR}/src/core/ast.cpp"
+    "${ALTAWR_CORE_DIR}/src/core/circuit.cpp"
+    "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.cpp"
+  )
+  target_include_directories(qucs_altawr_bridge PUBLIC "${ALTAWR_CORE_DIR}/src")
+  target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
+  target_compile_features(qucs_altawr_bridge PUBLIC cxx_std_17)
+  target_link_libraries(qucs_altawr_bridge PUBLIC Qt6::Core)
+  # plain signature: qucs/CMakeLists.txt links qucs-s with the plain form
+  target_link_libraries(qucs-s qucs_altawr_bridge)
+
+  add_executable(altawr_bridge_test test/altawr/altawr_bridge_test.cpp)
+  target_include_directories(altawr_bridge_test
+      PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
+  target_link_libraries(altawr_bridge_test PRIVATE qucs_altawr_bridge)
+  add_test(NAME altawr_bridge_test
+      COMMAND altawr_bridge_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch")
+  message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
+else()
+  target_compile_definitions(qucs-s PRIVATE ALTAWR_BRIDGE=0)
+  message(STATUS "AltAWR canonical JSON bridge: disabled "
+      "(set -DALTAWR_CORE_DIR=<path to the altawr repository> to enable)")
+endif()
+
 #add_subdirectory( converter )
 add_subdirectory( qucs-activefilter )
 add_subdirectory( qucs-attenuator )
