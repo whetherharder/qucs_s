@@ -57,6 +57,7 @@
 #include "projectView.h"
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-bridge.hpp"
+#include "qucs-altawr-canonical.hpp"
 #endif
 #include "components/component.h"
 #include "components/vacomponent.h"
@@ -1884,6 +1885,149 @@ void QucsApp::slotAltawrExportCanonicalJson()
   } else {
     QMessageBox::warning(this, tr("Export AltAWR canonical JSON"), error);
   }
+}
+
+// --------------------------------------------------------------
+// File -> Import AltAWR canonical JSON (patched)...
+// Reads a patched canonical JSON (as written by the AltAWR optimizer),
+// matches its elements to the schematic components by the export identity
+// (element id == component name), asks for confirmation and applies the
+// optimized values to the open document. The document is left unsaved so
+// the user can review and save. All pure logic lives in
+// qucs-altawr-canonical.cpp and is exercised headless by altawr_bridge_test.
+void QucsApp::slotAltawrImportCanonicalJson()
+{
+  QucsDoc *Doc = getDoc();
+  if(!Doc)
+    return;
+
+  const QString title = tr("Import AltAWR canonical JSON (patched)");
+  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
+  if(!Sch) {
+    QMessageBox::warning(this, title,
+        tr("The current document is not a schematic."));
+    return;
+  }
+
+  statusBar()->showMessage(tr("Importing AltAWR canonical JSON..."));
+  slotHideEdit(); // disable text edit of component property
+
+  QString fileName = QFileDialog::getOpenFileName(this, title,
+      lastDirOpenSave.isEmpty() ? QString(QDir::homePath()) : lastDirOpenSave,
+      tr("AltAWR canonical JSON (*.json);;All files (*)"));
+  if(fileName.isEmpty()) {
+    statusBar()->showMessage(tr("Importing aborted"), 2000);
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+
+  QFile file(fileName);
+  if(!file.open(QIODevice::ReadOnly)) {
+    statusBar()->showMessage(tr("Ready."));
+    QMessageBox::warning(this, title,
+        tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(fileName),
+                                     file.errorString()));
+    return;
+  }
+  const QString jsonText = QString::fromUtf8(file.readAll());
+
+  // snapshot the live components; only L/C components can receive values
+  QList<AltawrComponentSnapshot> components;
+  for (Component *Comp : *Sch->a_Components) {
+    AltawrComponentSnapshot snapshot;
+    snapshot.name = Comp->Name;
+    snapshot.model = Comp->Model;
+    for (Property *Prop : Comp->Props) {
+      if (!snapshot.properties.contains(Prop->Name))
+        snapshot.properties.insert(Prop->Name, Prop->Value);
+    }
+    components.append(snapshot);
+  }
+
+  QList<AltawrCanonicalElement> elements;
+  QString error;
+  if(!altawrParseCanonicalElements(jsonText, &elements, &error)) {
+    statusBar()->showMessage(tr("Ready."));
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+
+  const AltawrImportPlan plan =
+      altawrPlanCanonicalImport(elements, components);
+
+  QString details;
+  for (const AltawrValueUpdate &Update : plan.updates) {
+    details += tr("%1: %2 -> %3")
+                   .arg(Update.componentName, Update.oldValue, Update.newValue) +
+               QLatin1Char('\n');
+  }
+  for (const AltawrUnmatchedElement &Unmatched : plan.unmatched) {
+    details += tr("not matched: %1 (%2): %3")
+                   .arg(Unmatched.id, Unmatched.kind, Unmatched.reason) +
+               QLatin1Char('\n');
+  }
+  // information box with the optional "Show Details..." report attached
+  auto reportBox = [&](const QString& text) {
+    QMessageBox box(QMessageBox::Information, title, text, QMessageBox::Ok, this);
+    box.setDetailedText(details.trimmed());
+    box.exec();
+  };
+
+  if(plan.updates.isEmpty()) {
+    statusBar()->showMessage(tr("Ready."));
+    reportBox(tr("No component value differs from the canonical JSON "
+                 "(%1 element(s) not matched).")
+                  .arg(plan.unmatched.size()));
+    return;
+  }
+
+  // confirmation before touching the schematic
+  const QMessageBox::StandardButton answer = QMessageBox::question(this, title,
+      tr("%1 element(s) will be updated, %2 not matched.\n"
+         "Apply the patched values to the schematic?")
+          .arg(plan.updates.size())
+          .arg(plan.unmatched.size()),
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+  if(answer != QMessageBox::Yes) {
+    statusBar()->showMessage(tr("Importing aborted"), 2000);
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+
+  int applied = 0;
+  for (const AltawrValueUpdate &Update : plan.updates) {
+    Component *Comp = nullptr;
+    for (Component *Candidate : *Sch->a_Components) {
+      if (Candidate->Name == Update.componentName) {
+        Comp = Candidate;
+        break;
+      }
+    }
+    if(!Comp)
+      continue; // cannot happen: the plan matched this component
+    Property *Prop = Comp->getProperty(Update.propertyName);
+    if(Prop) {
+      Prop->Value = Update.newValue;
+      ++applied;
+    }
+  }
+  if(applied > 0) {
+    Sch->setChanged(true, true);
+    Sch->viewport()->update(); // redraw the changed property texts
+  }
+
+  statusBar()->showMessage(tr("Ready."));
+  statusBar()->showMessage(tr("Updated %1 of %2 planned value(s), %3 "
+                              "element(s) not matched")
+                               .arg(applied)
+                               .arg(plan.updates.size())
+                               .arg(plan.unmatched.size()),
+                           5000);
+  reportBox(tr("Applied %1 of %2 planned value(s).\n"
+               "%3 element(s) were not matched; the document is not saved yet.")
+                .arg(applied)
+                .arg(plan.updates.size())
+                .arg(plan.unmatched.size()));
 }
 #endif
 

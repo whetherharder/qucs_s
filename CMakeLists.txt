@@ -62,17 +62,19 @@ enable_testing()
 add_subdirectory( qucs )
 
 # ------------------------------------------------------------------
-# Optional AltAWR bridge (canonical JSON export of the current schematic).
-# Point ALTAWR_CORE_DIR at the altawr repository to enable the
-# "File -> Export AltAWR canonical JSON..." menu action and the
-# altawr_bridge_test ctest. Without it the fork builds exactly like
-# upstream: no altawr sources are compiled and the menu stays absent.
+# Optional AltAWR bridge (canonical JSON export/import of the current
+# schematic). Point ALTAWR_CORE_DIR at the altawr repository to enable the
+# "File -> Export AltAWR canonical JSON..." and "File -> Import AltAWR
+# canonical JSON (patched)..." menu actions and the altawr_bridge_test
+# ctest. Without it the fork builds exactly like upstream: no altawr
+# sources are compiled and the menu items stay absent.
 set(ALTAWR_CORE_DIR "" CACHE PATH
     "Path to the altawr repository (provides the canonical schematic importer)")
 
 if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
+    qucs/qucs-altawr-canonical.cpp
     "${ALTAWR_CORE_DIR}/src/core/ast.cpp"
     "${ALTAWR_CORE_DIR}/src/core/circuit.cpp"
     "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.cpp"
