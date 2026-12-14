@@ -24,6 +24,7 @@
 #include "qucs-altawr-bridge.hpp"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -33,8 +34,10 @@
 #include <QtGlobal>
 
 #include <tools/e2e_core.hpp>
+#include <tools/opt_checkpoint.hpp>
 
 #include <cmath>
+#include <utility>
 
 namespace {
 
@@ -518,6 +521,13 @@ altawr::tools::E2eGoalKind runoptGoalCoreKind(const AltawrRunoptGoal& goal)
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error)
 {
+  return altawrRunOptimization(request, report, error, {});
+}
+
+bool altawrRunOptimization(const AltawrRunoptRequest& request,
+                           AltawrRunoptReport* report, QString* error,
+                           const std::function<bool()>& cancelled)
+{
   // Clean gate before any file is created: the grid must satisfy the
   // canonical importer's validate() (0 <= start < stop, points >= 2).
   if (!(request.gridStartHz >= 0.0) || !qIsFinite(request.gridStartHz) ||
@@ -615,6 +625,20 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   }
   config.max_evals = static_cast<std::size_t>(request.maxEvals);
   config.run_id = "qucs-s-runopt";
+  // Cooperative cancellation (Stop + checkpoint extension): only a set hook
+  // reaches the core, so a plain run is unchanged.
+  if(cancelled) {
+    config.cancel = cancelled;
+  }
+  // Warm start (checkpoint resume): a non-empty initial-value list overrides
+  // every variable's start (the core fail-fasts on count/bound violations,
+  // naming the variable — a stale checkpoint can never warm-start the wrong
+  // axis silently).
+  if(!request.initialValuesSi.isEmpty()) {
+    config.initial_values =
+        std::vector<double>(request.initialValuesSi.cbegin(),
+                            request.initialValuesSi.cend());
+  }
 
   altawr::tools::E2eSummary summary;
   try {
@@ -679,5 +703,284 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   }
   report->changes = plan.updates;
   report->unmatched = plan.unmatched;
+  // The best point in SI, in pre-flight variable order (the summary caps are
+  // the same certified element/parameter set in the same element order).
+  // Feeds the checkpoint writer of a stopped run.
+  for (const altawr::tools::E2eCapSummary& cap : summary.caps) {
+    report->bestValuesSi.append(cap.optimized_si);
+  }
+  return true;
+}
+
+namespace {
+
+// The checkpoint goal row of an AltAWR goal: the certified AWR spelling of
+// the row's measurement kind (+ ports), rule, target, weight and window.
+altawr::tools::OptCheckpointGoal checkpointGoal(
+    const AltawrRunoptGoal& goal, double rangeStartHz, double rangeStopHz)
+{
+  altawr::tools::E2eGoalConfig coreGoal;
+  coreGoal.kind = runoptGoalCoreKind(goal);
+  coreGoal.db = false; // the row's dB checkbox already picked the kind
+  coreGoal.row_port = goal.rowPort;
+  coreGoal.column_port = goal.columnPort;
+  switch (goal.rule) {
+  case AltawrRunoptRule::Equal:
+    coreGoal.rule = altawr::optimizer::GoalType::equal;
+    break;
+  case AltawrRunoptRule::LessThan:
+    coreGoal.rule = altawr::optimizer::GoalType::less_than;
+    break;
+  case AltawrRunoptRule::GreaterThan:
+    coreGoal.rule = altawr::optimizer::GoalType::greater_than;
+    break;
+  }
+  coreGoal.target = goal.target;
+  coreGoal.weight = goal.weight;
+  coreGoal.range_start_hz = rangeStartHz;
+  coreGoal.range_stop_hz = rangeStopHz;
+  return altawr::tools::checkpointGoalFromConfig(coreGoal);
+}
+
+AltawrRunoptRule runoptRule(const std::string& rule)
+{
+  if(rule == "less_than") return AltawrRunoptRule::LessThan;
+  if(rule == "greater_than") return AltawrRunoptRule::GreaterThan;
+  return AltawrRunoptRule::Equal;
+}
+
+} // namespace
+
+QString altawrCheckpointPath(const QString& schematicPath)
+{
+  return schematicPath + QStringLiteral(".altawr.optstate.json");
+}
+
+bool altawrWriteRunCheckpoint(const QString& schematicPath,
+                              const AltawrRunoptRequest& request,
+                              const AltawrRunoptPreflight& preflight,
+                              const AltawrRunoptReport& report,
+                              quint64 priorEvaluations, QString* error)
+{
+  altawr::tools::OptCheckpoint checkpoint;
+  // The report stores the e2e algorithm name verbatim; accept only the
+  // certified names so the stored value always round-trips.
+  {
+    const std::string name = report.algorithm.toStdString();
+    if(name == "grid") {
+      checkpoint.algorithm = name;
+    } else if(name == "random") {
+      checkpoint.algorithm = name;
+    } else if(name == "nlopt_ln_sbplx") {
+      checkpoint.algorithm = name;
+    } else {
+      *error = QStringLiteral(
+          "the run report names the unknown algorithm '%1'; no checkpoint "
+          "written").arg(report.algorithm);
+      return false;
+    }
+  }
+  checkpoint.fstart_hz = request.gridStartHz;
+  checkpoint.fstop_hz = request.gridStopHz;
+  checkpoint.points = request.gridPoints;
+  for (const AltawrRunoptGoal& goal : request.goals) {
+    checkpoint.goals.push_back(
+        checkpointGoal(goal, request.gridStartHz, request.gridStopHz));
+  }
+  if (checkpoint.goals.empty()) {
+    *error = QStringLiteral(
+        "the run carries no goals; no checkpoint written");
+    return false;
+  }
+  if (preflight.variables.isEmpty() ||
+      report.bestValuesSi.size() != preflight.variables.size()) {
+    *error = QStringLiteral(
+        "the best point (%1 value(s)) does not match the Opt-marked "
+        "variables (%2); no checkpoint written")
+            .arg(report.bestValuesSi.size())
+            .arg(preflight.variables.size());
+    return false;
+  }
+  for (int index = 0; index < preflight.variables.size(); ++index) {
+    const AltawrRunoptVariable& variable = preflight.variables.at(index);
+    altawr::tools::OptCheckpointVariable entry;
+    entry.element = variable.componentName.toStdString();
+    entry.parameter = variable.parameter.toStdString();
+    entry.minimum = variable.minimumSi;
+    entry.maximum = variable.maximumSi;
+    entry.minimum_display = variable.minimumText.toStdString();
+    entry.maximum_display = variable.maximumText.toStdString();
+    checkpoint.variables.push_back(std::move(entry));
+    checkpoint.best_values.push_back(report.bestValuesSi.at(index));
+  }
+  checkpoint.best_cost = report.bestCost;
+  checkpoint.evaluations_consumed =
+      priorEvaluations + report.evaluations;
+  checkpoint.engine = report.engine.toStdString();
+  checkpoint.provenance_engine = report.engine.toStdString();
+  checkpoint.provenance_version = altawr::tools::kAltawrOptCheckpointVersion;
+  checkpoint.run_id = "qucs-s-runopt";
+  try {
+    altawr::tools::storeOptCheckpoint(
+        std::filesystem::path(altawrCheckpointPath(schematicPath).toStdString()),
+        checkpoint);
+  } catch (const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
+  }
+  return true;
+}
+
+bool altawrLoadRunCheckpoint(const QString& schematicPath,
+                             altawr::tools::OptCheckpoint* out, QString* error)
+{
+  try {
+    *out = altawr::tools::loadOptCheckpoint(
+        std::filesystem::path(altawrCheckpointPath(schematicPath).toStdString()));
+  } catch (const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
+  }
+  return true;
+}
+
+bool altawrHasValidCheckpoint(const QString& schematicPath)
+{
+  altawr::tools::OptCheckpoint checkpoint;
+  QString ignored;
+  return altawrLoadRunCheckpoint(schematicPath, &checkpoint, &ignored);
+}
+
+bool altawrCheckpointMatchesPreflight(
+    const altawr::tools::OptCheckpoint& checkpoint,
+    const AltawrRunoptPreflight& preflight, QString* error)
+{
+  if (checkpoint.variables.size() != static_cast<std::size_t>(preflight.variables.size())) {
+    *error = QStringLiteral(
+        "the checkpoint carries %1 optimized variable(s); the schematic has "
+        "%2 Opt-marked variable(s). The schematic changed since the stopped "
+        "run; delete %3 or re-run the optimization.")
+            .arg(static_cast<qulonglong>(checkpoint.variables.size()))
+            .arg(preflight.variables.size())
+            .arg(QFileInfo(altawrCheckpointPath(preflight.schematicName.isEmpty()
+                                                 ? QStringLiteral("schematic")
+                                                 : preflight.schematicName))
+                     .fileName());
+    return false;
+  }
+  for (std::size_t index = 0; index < checkpoint.variables.size(); ++index) {
+    const altawr::tools::OptCheckpointVariable& stored = checkpoint.variables[index];
+    const AltawrRunoptVariable& live = preflight.variables.at(static_cast<int>(index));
+    const QString storedElement = QString::fromStdString(stored.element);
+    const QString storedParameter = QString::fromStdString(stored.parameter);
+    if (storedElement != live.componentName || storedParameter != live.parameter) {
+      *error = QStringLiteral(
+          "the checkpoint variable %1 (%2) does not match the schematic's "
+          "Opt-marked variable %3 (%4) at position %5. The schematic changed "
+          "since the stopped run; delete the checkpoint or re-run.")
+              .arg(storedElement, storedParameter, live.componentName,
+                   live.parameter)
+              .arg(static_cast<qulonglong>(index + 1));
+      return false;
+    }
+    if (stored.minimum != live.minimumSi || stored.maximum != live.maximumSi) {
+      *error = QStringLiteral(
+          "the Opt bounds of %1 (%2) changed since the stopped run "
+          "(checkpoint [%3, %4], schematic [%5, %6]); delete the checkpoint "
+          "or re-run the optimization.")
+              .arg(live.componentName, live.parameter)
+              .arg(QString::number(stored.minimum, 'g', 17),
+                   QString::number(stored.maximum, 'g', 17),
+                   QString::number(live.minimumSi, 'g', 17),
+                   QString::number(live.maximumSi, 'g', 17));
+      return false;
+    }
+  }
+  if (checkpoint.goals.empty()) {
+    *error = QStringLiteral("the checkpoint carries no goals");
+    return false;
+  }
+  return true;
+}
+
+bool altawrRequestFromCheckpoint(
+    const altawr::tools::OptCheckpoint& checkpoint,
+    quint64 newBudgetEvaluations, AltawrRunoptRequest* out, QString* error)
+{
+  // Start from the caller-supplied request: schematicPath and schematicText
+  // stay caller-owned (the header contract), everything below is rebuilt
+  // from the checkpoint.
+  AltawrRunoptRequest request = *out;
+  try {
+    request.algorithm = static_cast<AltawrRunoptAlgorithm>(
+        altawr::tools::checkpointAlgorithmFromName(checkpoint.algorithm));
+  } catch (const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
+  }
+  if (!(checkpoint.fstart_hz >= 0.0) ||
+      checkpoint.fstop_hz <= checkpoint.fstart_hz || checkpoint.points < 2) {
+    *error = QStringLiteral(
+        "the checkpoint grid is degenerate (%1..%2 Hz, %3 point(s))")
+            .arg(QString::number(checkpoint.fstart_hz, 'g', 17))
+            .arg(QString::number(checkpoint.fstop_hz, 'g', 17))
+            .arg(static_cast<qulonglong>(checkpoint.points));
+    return false;
+  }
+  request.gridStartHz = checkpoint.fstart_hz;
+  request.gridStopHz = checkpoint.fstop_hz;
+  request.gridPoints = checkpoint.points;
+  for (const altawr::tools::OptCheckpointGoal& entry : checkpoint.goals) {
+    altawr::tools::E2eGoalConfig coreGoal;
+    try {
+      coreGoal = altawr::tools::checkpointGoalToConfig(entry);
+    } catch (const std::exception& e) {
+      *error = QString::fromUtf8(e.what());
+      return false;
+    }
+    AltawrRunoptGoal goal;
+    switch (coreGoal.kind) {
+    case altawr::tools::E2eGoalKind::s11_linear:
+      goal.kind = AltawrRunoptGoalKind::SMagnitude;
+      goal.db = false;
+      break;
+    case altawr::tools::E2eGoalKind::s11_db:
+      goal.kind = AltawrRunoptGoalKind::SMagnitude;
+      goal.db = true;
+      break;
+    case altawr::tools::E2eGoalKind::s11_vswr:
+      goal.kind = AltawrRunoptGoalKind::Vswr;
+      goal.db = false;
+      break;
+    case altawr::tools::E2eGoalKind::s11_db_vswr:
+      goal.kind = AltawrRunoptGoalKind::Vswr;
+      goal.db = true;
+      break;
+    case altawr::tools::E2eGoalKind::s11_angle:
+    case altawr::tools::E2eGoalKind::s11_angle_unwrapped:
+      goal.kind = AltawrRunoptGoalKind::Angle;
+      goal.db = false;
+      break;
+    }
+    goal.rule = runoptRule(entry.rule);
+    goal.rowPort = coreGoal.row_port;
+    goal.columnPort = coreGoal.column_port;
+    goal.target = coreGoal.target;
+    goal.weight = coreGoal.weight;
+    request.goals.append(goal);
+  }
+  if (!altawrValidateRunoptGoals(request.goals, error)) {
+    return false;
+  }
+  if (checkpoint.best_values.empty() ||
+      checkpoint.best_values.size() != checkpoint.variables.size()) {
+    *error = QStringLiteral(
+        "the checkpoint best point does not match its variable set");
+    return false;
+  }
+  request.initialValuesSi =
+      QList<double>(checkpoint.best_values.cbegin(), checkpoint.best_values.cend());
+  request.maxEvals = newBudgetEvaluations;
+  *out = request;
   return true;
 }

@@ -24,6 +24,7 @@
 #define QUCS_ALTAWR_RUNDIALOG_HPP
 
 #include "qucs-altawr-runopt.hpp"
+#include "qucs-altawr-runsettings.hpp"
 
 #include <QDialog>
 
@@ -43,6 +44,14 @@ class AltawrRunDialog : public QDialog {
   // algorithm fields come from the dialog.
   void fillRequest(AltawrRunoptRequest* request) const;
 
+  // The current dialog state, as persisted between opens (validated input
+  // assumed; the fields are exactly what fillRequest parses).
+  AltawrRunSettings collectSettings() const;
+
+  // Applies a persisted state to the fields (the pure inverse of
+  // collectSettings; the grid edits and the goal rows are rebuilt).
+  void applySettings(const AltawrRunSettings& settings);
+
  private slots:
   void slotRun();
 
@@ -52,6 +61,8 @@ class AltawrRunDialog : public QDialog {
   // Parses and validates every goal row (fail-fast per row, the error names
   // the one-based row number); fills *goals only on success.
   bool parseGoals(QList<AltawrRunoptGoal>* goals, QString* error) const;
+  // Removes every goal row and appends one editable row per settings.goals.
+  void rebuildGoalRows(const QList<AltawrRunoptGoal>& goals);
 
   // Appends one editable goal row (the historical |S(1,1)| equal / target 0
   // default when no arguments are given) and wires the row's kind combo to

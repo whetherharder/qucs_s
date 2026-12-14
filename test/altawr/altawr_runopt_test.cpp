@@ -46,13 +46,17 @@
 #include "qucs-altawr-rundialog.hpp"
 #include "qucs-altawr-runopt.hpp"
 
+#include "qucs-altawr-runsettings.hpp"
+
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QPushButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -60,12 +64,15 @@
 #include <core/canonical_json_importer.hpp>
 #include <engine/awr_closed_form.hpp>
 #include <optimizer/objective.hpp>
+#include <tools/opt_checkpoint.hpp>
 
 #include <array>
 #include <complex>
 #include <cstdio>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 
 namespace {
@@ -593,6 +600,30 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
               ruleRequest.goals.at(0).rule == AltawrRunoptRule::LessThan,
           "the rule combo selection maps onto the request goal");
   }
+
+  // The persisted-settings glue on the dialog: applying a stored state
+  // prefills every field and collectSettings reads exactly that state back.
+  AltawrRunSettings stored;
+  stored.gridStartHz = 10.0e6;
+  stored.gridStopHz = 100.0e6;
+  stored.gridPoints = 41;
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::LessThan;
+  vswrGoal.target = 1.5;
+  vswrGoal.weight = 2.0;
+  stored.goals = {defaultGoal(), vswrGoal};
+  stored.algorithm = AltawrRunoptAlgorithm::Random;
+  dialog.applySettings(stored);
+  const AltawrRunSettings collected = dialog.collectSettings();
+  check(collected.gridStartHz == stored.gridStartHz &&
+            collected.gridStopHz == stored.gridStopHz &&
+            collected.gridPoints == stored.gridPoints,
+        "applySettings prefills the grid; collectSettings reads it back");
+  check(collected.goals.size() == stored.goals.size(),
+        "applySettings rebuilds the goal rows");
+  check(collected.algorithm == stored.algorithm,
+        "applySettings selects the stored algorithm");
 }
 
 // The algorithm list of this build: NLopt only when compiled in.
@@ -1050,6 +1081,392 @@ void runResultViewSmoke()
         "the stored results open the dialog");
 }
 
+
+bool goalsEqual(const QList<AltawrRunoptGoal>& left,
+                const QList<AltawrRunoptGoal>& right)
+{
+  if(left.size() != right.size()) return false;
+  for(int index = 0; index < left.size(); ++index) {
+    const AltawrRunoptGoal& l = left.at(index);
+    const AltawrRunoptGoal& r = right.at(index);
+    if(l.kind != r.kind || l.db != r.db || l.rowPort != r.rowPort ||
+       l.columnPort != r.columnPort || l.rule != r.rule ||
+       l.target != r.target || l.weight != r.weight) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A deterministic "Stop" hook: the e2e core checks the hook once before and
+// once after each evaluation, so a hook that flips after 2*K calls cancels
+// the run ahead of evaluation K+1 — exactly K evaluations completed.
+std::function<bool()> cancelAfterEvaluations(std::size_t evaluations)
+{
+  auto calls = std::make_shared<std::size_t>(0);
+  return [evaluations, calls]() {
+    return ++(*calls) > 2 * evaluations;
+  };
+}
+
+// Stop + checkpoint + resume: a cancelled run applies the best point found
+// so far, writes a checkpoint next to the schematic, and "Continue..."
+// reconstructs its request from that checkpoint (warm start at the best
+// point, new full budget) and finishes the run.
+void runStopMidwayCheckpointResume(const QString& schPath)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "stop: the temporary directory is valid");
+  const QString workPath = directory.filePath(
+      QFileInfo(schPath).fileName());
+  check(QFile::copy(schPath, workPath), "stop: the fixture copies into the workspace");
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  const QString schText = readText(workPath);
+  check(altawrPreflightRunopt(schText, QFileInfo(workPath).fileName(),
+                              &preflight, &error),
+        "stop: pre-flight succeeds");
+
+  AltawrRunoptRequest request;
+  request.schematicPath = workPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  request.goals.append(defaultGoal());
+  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.maxEvals = 40;
+
+  const std::size_t stopAfter = 3;
+  AltawrRunoptReport stopped;
+  check(altawrRunOptimization(request, &stopped, &error,
+                              cancelAfterEvaluations(stopAfter)),
+        "the cancelled run returns cleanly: " + error.toStdString());
+  check(stopped.termination == QLatin1String("cancelled"),
+        "the termination reason is cancelled");
+  check(stopped.evaluations == stopAfter,
+        "the run stopped at exactly the requested evaluation");
+  check(stopped.bestValuesSi.size() == preflight.variables.size(),
+        "the stopped report carries the best point per variable");
+  check(!stopped.changes.isEmpty(),
+        "the stopped run still plans the best point onto the schematic");
+  check(stopped.bestCost <= stopped.initialCost,
+        "the stopped run's best cost does not exceed the initial cost");
+
+  // The GUI's altawrFinishRun equivalent: a cancelled run writes the
+  // checkpoint next to the schematic before the report dialog opens.
+  QString checkpointWriteError;
+  check(altawrWriteRunCheckpoint(workPath, request, preflight, stopped, 0,
+                                 &checkpointWriteError),
+        "the stopped run writes its checkpoint: " +
+            checkpointWriteError.toStdString());
+
+  // The checkpoint exists next to the schematic, parses and matches.
+  const QString checkpointPath = altawrCheckpointPath(workPath);
+  check(QFile::exists(checkpointPath), "the checkpoint file exists");
+  altawr::tools::OptCheckpoint checkpoint;
+  check(altawrLoadRunCheckpoint(workPath, &checkpoint, &error),
+        "the checkpoint parses: " + error.toStdString());
+  check(checkpoint.algorithm == "grid", "the checkpoint names the algorithm");
+  check(checkpoint.evaluations_consumed == stopAfter,
+        "the checkpoint counts the consumed evaluations");
+  check(checkpoint.goals.size() == 1 &&
+            checkpoint.goals.front().measurement == "|S(1,1)|",
+        "the checkpoint stores the goal row");
+  check(checkpoint.variables.size() ==
+            static_cast<std::size_t>(preflight.variables.size()),
+        "the checkpoint stores every Opt-marked variable");
+  check(altawrCheckpointMatchesPreflight(checkpoint, preflight, &error),
+        "the fresh checkpoint matches the schematic pre-flight");
+  check(altawrHasValidCheckpoint(workPath),
+        "the schematic has a valid checkpoint");
+
+  // Continue: reconstruct the request from the checkpoint (warm start at
+  // the best point, a NEW full budget) and finish the run. The caller
+  // supplies the schematic identity BEFORE the call (the GUI order) — the
+  // reconstruction must keep it.
+  AltawrRunoptRequest continuedRequest;
+  continuedRequest.schematicPath = workPath;
+  continuedRequest.schematicText = schText;
+  check(altawrRequestFromCheckpoint(checkpoint, 200, &continuedRequest, &error),
+        "the continue request is reconstructed: " + error.toStdString());
+  check(continuedRequest.schematicPath == workPath &&
+            continuedRequest.schematicText == schText,
+        "the reconstruction keeps the caller-supplied schematic identity");
+  check(continuedRequest.gridStartHz == request.gridStartHz &&
+            continuedRequest.gridStopHz == request.gridStopHz &&
+            continuedRequest.gridPoints == request.gridPoints,
+        "the continue request carries the stopped run's grid");
+  check(goalsEqual(continuedRequest.goals, request.goals),
+        "the continue request carries the stopped run's goal rows");
+  check(continuedRequest.algorithm == request.algorithm,
+        "the continue request carries the stopped run's algorithm");
+  check(continuedRequest.maxEvals == 200,
+        "the continue request starts a new full budget");
+  check(continuedRequest.initialValuesSi == stopped.bestValuesSi,
+        "the continue request warm-starts at the checkpoint best point");
+  AltawrRunoptReport continued;
+  continued.priorEvaluations = checkpoint.evaluations_consumed;
+  check(altawrRunOptimization(continuedRequest, &continued, &error),
+        "the continued run returns cleanly: " + error.toStdString());
+  check(continued.termination != QLatin1String("cancelled"),
+        "the continued run is not cancelled");
+  check(continued.evaluations > 0, "the continued run evaluated");
+  check(continued.bestCost <= stopped.bestCost,
+        "the continued run does not regress the stopped best cost");
+
+  // A stopped continuation refreshes the checkpoint with the accumulated
+  // evaluations; a completed continuation clears it.
+  AltawrRunoptRequest stoppedAgain = continuedRequest;
+  stoppedAgain.maxEvals = 1;
+  AltawrRunoptReport stoppedAgainReport;
+  // as if the completed continuation had refreshed the checkpoint before
+  // the user starts yet another continuation from it
+  stoppedAgainReport.priorEvaluations =
+      continued.priorEvaluations + continued.evaluations;
+  check(altawrRunOptimization(stoppedAgain, &stoppedAgainReport, &error),
+        "the re-stopped continuation returns cleanly");
+  check(stoppedAgainReport.termination == QLatin1String("budget_exhausted"),
+        "the re-stopped continuation hits its budget again");
+  QString writeError;
+  check(altawrWriteRunCheckpoint(workPath, stoppedAgain, preflight,
+                                 stoppedAgainReport,
+                                 stoppedAgainReport.priorEvaluations,
+                                 &writeError),
+        "the refreshed checkpoint writes: " + writeError.toStdString());
+  altawr::tools::OptCheckpoint refreshed;
+  check(altawrLoadRunCheckpoint(workPath, &refreshed, &error),
+        "the refreshed checkpoint parses");
+  check(refreshed.evaluations_consumed ==
+            stopped.evaluations + continued.evaluations + 1,
+        "the refreshed checkpoint accumulates all three runs");
+  QFile::remove(checkpointPath); // the completion branch of a finished run
+  check(!altawrHasValidCheckpoint(workPath),
+        "the completed run cleared the checkpoint");
+
+  // Warm-start mechanics through the fork orchestration: a one-evaluation
+  // Random run evaluates exactly the checkpoint best point (Random starts
+  // at the variables' start values).
+  AltawrRunoptRequest warmProbe = continuedRequest;
+  warmProbe.algorithm = AltawrRunoptAlgorithm::Random;
+  warmProbe.maxEvals = 1;
+  AltawrRunoptReport warmReport;
+  check(altawrRunOptimization(warmProbe, &warmReport, &error),
+        "the warm-start probe returns cleanly: " + error.toStdString());
+  check(warmReport.evaluations == 1,
+        "the warm-start probe made exactly one evaluation");
+  check(warmReport.bestValuesSi == stopped.bestValuesSi,
+        "the warm-start probe evaluated exactly the checkpoint best point");
+}
+
+// Pre-flight of stale checkpoints: a mismatching variable set, changed
+// bounds, a corrupt file and a missing file each fail fast with a named
+// error and no run.
+void runStaleCheckpointFailFasts(const QString& schPath)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "stale: the temporary directory is valid");
+  const QString workPath = directory.filePath(
+      QFileInfo(schPath).fileName());
+  check(QFile::copy(schPath, workPath), "stale: the fixture copies");
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  const QString schText = readText(workPath);
+  check(altawrPreflightRunopt(schText, QFileInfo(workPath).fileName(),
+                              &preflight, &error),
+        "stale: pre-flight succeeds");
+
+  AltawrRunoptRequest request;
+  request.schematicPath = workPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  request.goals.append(defaultGoal());
+  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.maxEvals = 1;
+  AltawrRunoptReport report;
+  check(altawrRunOptimization(request, &report, &error),
+        "stale: the budget run returns cleanly");
+  QString writeError;
+  check(altawrWriteRunCheckpoint(workPath, request, preflight, report, 0,
+                                 &writeError),
+        "stale: the checkpoint writes");
+
+  // A schematic whose Opt-marked variable SET changed: the same fixture
+  // with the marked inductor L1 renamed to L9 (the Opt marking travels with
+  // the record, so the checkpoint's L1 binding no longer matches).
+  QString otherText = schText;
+  otherText.replace(QLatin1String("<L L1 1 240 230"),
+                    QLatin1String("<L L9 1 240 230"));
+  check(otherText != schText, "stale: the renamed variant differs");
+  AltawrRunoptPreflight otherPreflight;
+  check(altawrPreflightRunopt(otherText, QFileInfo(workPath).fileName(),
+                              &otherPreflight, &error),
+        "stale: the renamed fixture's pre-flight succeeds");
+  altawr::tools::OptCheckpoint checkpoint;
+  check(altawrLoadRunCheckpoint(workPath, &checkpoint, &error),
+        "stale: the checkpoint parses");
+  error.clear();
+  check(!altawrCheckpointMatchesPreflight(checkpoint, otherPreflight, &error),
+        "a mismatching variable set fails the checkpoint pre-flight");
+  checkContains(error, "does not match",
+                "the mismatch error names the variable");
+
+  // Changed bounds on the same variable set (min 8 nH -> 9 nH).
+  QString editedText = schText;
+  editedText.replace(QLatin1String("#8n 15.53n 30n"),
+                     QLatin1String("#9n 15.53n 30n"));
+  check(editedText != schText, "the bounds edit differs from the fixture");
+  AltawrRunoptPreflight editedPreflight;
+  check(altawrPreflightRunopt(editedText, QFileInfo(workPath).fileName(),
+                              &editedPreflight, &error),
+        "stale: the edited pre-flight succeeds");
+  error.clear();
+  check(!altawrCheckpointMatchesPreflight(checkpoint, editedPreflight, &error),
+        "changed Opt bounds fail the checkpoint pre-flight");
+  checkContains(error, "changed", "the bounds error names the change");
+
+  // A corrupt checkpoint file fails the load, naming the problem.
+  QFile corruptFile(altawrCheckpointPath(workPath));
+  check(corruptFile.open(QIODevice::WriteOnly | QIODevice::Truncate),
+        "stale: the corrupt file opens");
+  corruptFile.write("{ not json ");
+  corruptFile.close();
+  altawr::tools::OptCheckpoint garbage;
+  error.clear();
+  check(!altawrLoadRunCheckpoint(workPath, &garbage, &error),
+        "a corrupt checkpoint fails the load");
+  checkContains(error, "altawr optstate",
+                "the corrupt error names the checkpoint format");
+  check(!altawrHasValidCheckpoint(workPath),
+        "a corrupt checkpoint is not valid");
+
+  // A missing checkpoint names the expected path.
+  QFile::remove(altawrCheckpointPath(workPath));
+  error.clear();
+  check(!altawrLoadRunCheckpoint(workPath, &garbage, &error),
+        "a missing checkpoint fails the load");
+  checkContains(error, ".altawr.optstate.json",
+                "the missing error names the checkpoint path");
+  check(!altawrHasValidCheckpoint(workPath),
+        "a missing checkpoint is not valid");
+}
+
+// Persisted Run settings (QSettings, application scope): the pure map
+// round trip, the QSettings round trip, the absent-state fallback and the
+// malformed-state rejections.
+void runSettingsPersistenceRoundTrip()
+{
+  const QTemporaryDir directory;
+  check(directory.isValid(), "settings: the temporary directory is valid");
+  QSettings settings(
+      directory.filePath(QStringLiteral("settings.ini")),
+      QSettings::IniFormat);
+
+  AltawrRunSettings stored;
+  stored.gridStartHz = 10.0e6;
+  stored.gridStopHz = 2.0e9;
+  stored.gridPoints = 201;
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::LessThan;
+  vswrGoal.target = 1.5;
+  vswrGoal.weight = 2.5;
+  vswrGoal.rowPort = 2;
+  AltawrRunoptGoal dbGoal;
+  dbGoal.kind = AltawrRunoptGoalKind::SMagnitude;
+  dbGoal.db = true;
+  dbGoal.rule = AltawrRunoptRule::GreaterThan;
+  dbGoal.target = -20.0;
+  dbGoal.weight = 0.5;
+  dbGoal.rowPort = 2;
+  dbGoal.columnPort = 1;
+  stored.goals = {defaultGoal(), vswrGoal, dbGoal};
+  stored.algorithm = AltawrRunoptAlgorithm::Random;
+
+  // The pure map round trip.
+  const QVariantMap map = altawrRunSettingsToMap(stored);
+  AltawrRunSettings fromMap;
+  QString error;
+  check(altawrRunSettingsFromMap(map, &fromMap, &error),
+        "the settings map round trips: " + error.toStdString());
+  check(fromMap.gridStartHz == stored.gridStartHz &&
+            fromMap.gridStopHz == stored.gridStopHz &&
+            fromMap.gridPoints == stored.gridPoints,
+        "the map round trip restores the grid");
+  check(fromMap.goals.size() == stored.goals.size(),
+        "the map round trip restores the goal count");
+  for(int index = 0; index < stored.goals.size(); ++index) {
+    const AltawrRunoptGoal& expected = stored.goals.at(index);
+    const AltawrRunoptGoal& actual = fromMap.goals.at(index);
+    check(actual.kind == expected.kind && actual.db == expected.db &&
+              actual.rowPort == expected.rowPort &&
+              actual.columnPort == expected.columnPort &&
+              actual.rule == expected.rule &&
+              actual.target == expected.target &&
+              actual.weight == expected.weight,
+          "the map round trip restores goal row " + std::to_string(index + 1));
+  }
+  check(fromMap.algorithm == stored.algorithm,
+        "the map round trip restores the algorithm");
+
+  // The QSettings round trip.
+  altawrStoreRunSettings(settings, stored);
+  AltawrRunSettings loaded;
+  check(altawrLoadRunSettings(settings, &loaded, &error),
+        "the stored settings load back: " + error.toStdString());
+  check(loaded.goals.size() == stored.goals.size() &&
+            loaded.algorithm == stored.algorithm &&
+            loaded.gridPoints == stored.gridPoints,
+        "the QSettings round trip restores the state");
+
+  // Storing again replaces the state.
+  AltawrRunSettings smaller = stored;
+  smaller.goals = {defaultGoal()};
+  smaller.algorithm = AltawrRunoptAlgorithm::Grid;
+  altawrStoreRunSettings(settings, smaller);
+  check(altawrLoadRunSettings(settings, &loaded, &error) &&
+            loaded.goals.size() == 1 &&
+            loaded.algorithm == AltawrRunoptAlgorithm::Grid,
+        "re-storing replaces the persisted state");
+
+  // An absent state (fresh settings file) reports false and the caller
+  // falls back to the .SP/Opt defaults.
+  QSettings fresh(
+      directory.filePath(QStringLiteral("fresh.ini")), QSettings::IniFormat);
+  check(!altawrLoadRunSettings(fresh, &loaded, &error),
+        "no stored settings report absence");
+  checkContains(error, "no stored",
+                "the absence error says so");
+
+  // Malformed stored states fail with a named reason.
+  QVariantMap degenerate = altawrRunSettingsToMap(stored);
+  degenerate.insert(QStringLiteral("gridPoints"), 1);
+  check(!altawrRunSettingsFromMap(degenerate, &loaded, &error),
+        "a degenerate grid fails the map parse");
+  checkContains(error, "two points",
+                "the degenerate error names the grid");
+
+  QVariantMap unknownAlgorithm = altawrRunSettingsToMap(stored);
+  unknownAlgorithm.insert(QStringLiteral("algorithm"), 99);
+  check(!altawrRunSettingsFromMap(unknownAlgorithm, &loaded, &error),
+        "an unknown algorithm fails the map parse");
+
+  QVariantMap zeroWeight = altawrRunSettingsToMap(stored);
+  QVariantList goals = zeroWeight.value(QStringLiteral("goals")).toList();
+  QVariantMap firstGoal = goals.first().toMap();
+  firstGoal.insert(QStringLiteral("weight"), -1.0);
+  goals.replace(0, firstGoal);
+  zeroWeight.insert(QStringLiteral("goals"), goals);
+  check(!altawrRunSettingsFromMap(zeroWeight, &loaded, &error),
+        "a non-positive weight fails the map parse");
+  checkContains(error, "positive",
+                "the weight error names the row problem");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -1085,6 +1502,9 @@ int main(int argc, char* argv[])
   runEditedGrid(runoptPath);
   runFailFasts(optPath, badPath, unmarkedPath, runoptPath);
   runGoalValidationFailFasts();
+  runStopMidwayCheckpointResume(runoptPath);
+  runStaleCheckpointFailFasts(runoptPath);
+  runSettingsPersistenceRoundTrip();
   runDbConversion();
   runDatasetWriter();
   runCurveCollectorFailFasts();
@@ -1098,10 +1518,12 @@ int main(int argc, char* argv[])
   std::printf("altawr_runopt_test: OK — %d checks passed "
               "(pre-flight .SP grid + Opt variables, in-process Grid run, "
               "multi-goal collection with per-goal costs, closed-loop "
-              "import-back, budget termination, fail-fasts incl. per-row "
-              "goal validation, before/after S curves vs the engine, dB "
-              "conversion, dataset writer, results-view smoke, algorithm "
-              "list)\n",
+              "import-back, budget termination, stop mid-way + checkpoint "
+              "+ warm-started continuation, stale-checkpoint fail-fasts, "
+              "QSettings run-settings persistence, fail-fasts incl. "
+              "per-row goal validation, before/after S curves vs the "
+              "engine, dB conversion, dataset writer, results-view smoke, "
+              "algorithm list)\n",
               checks);
   return 0;
 }

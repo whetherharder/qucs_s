@@ -29,6 +29,9 @@
 
 #include <QList>
 #include <QString>
+#include <functional>
+
+#include <tools/opt_checkpoint.hpp>
 
 // One Opt-marked parameter of the current schematic, with the bounds spelled
 // in its Opt marking. Everything is in the parameter's display unit ("8 nH")
@@ -141,6 +144,11 @@ struct AltawrRunoptRequest {
   QList<AltawrRunoptGoal> goals;
   AltawrRunoptAlgorithm algorithm = AltawrRunoptAlgorithm::Grid;
   quint64 maxEvals = 200;
+  // Warm start (checkpoint resume, checkpoint extension): one SI value per
+  // Opt-marked variable in pre-flight order; non-empty overrides every
+  // variable's start (the checkpoint best point). Empty = the historical
+  // starts at the imported nominals.
+  QList<double> initialValuesSi;
 };
 
 // One schematic value the run wants to replace: the full AltawrValueUpdate
@@ -180,6 +188,15 @@ struct AltawrRunoptReport {
   AltawrRunoptSCurves curvesBefore;
   AltawrRunoptSCurves curvesAfter;
   QString curvesError;
+  // The best point of the run in SI, one value per Opt-marked variable, in
+  // pre-flight (schematic) order. Feeds the checkpoint writer; the same
+  // values the import-back plan applied.
+  QList<double> bestValuesSi;
+  // Evaluations consumed by earlier run(s) a continued run resumed from
+  // (checkpoint "Continue AltAWR optimization..."); zero for fresh runs.
+  // The report dialog shows the accumulation; the checkpoint writer adds it
+  // into the stored evaluations_consumed.
+  quint64 priorEvaluations = 0;
 };
 
 // One-click run: exports the saved schematic as canonical JSON (bridge
@@ -190,5 +207,61 @@ struct AltawrRunoptReport {
 // naming the problem; the schematic is never touched by this function.
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error);
+
+// The cooperative-cancellation overload (Stop + checkpoint extension): the
+// hook is checked between optimizer evaluations (a running evaluation is
+// never interrupted). A true return ends the run cleanly with the
+// termination "cancelled" while the best point found so far still reaches
+// the report and the import-back plan. An empty hook reproduces the plain
+// overload exactly.
+bool altawrRunOptimization(const AltawrRunoptRequest& request,
+                           AltawrRunoptReport* report, QString* error,
+                           const std::function<bool()>& cancelled);
+
+// The checkpoint file of a schematic, written next to it:
+// <schematic>.altawr.optstate.json.
+QString altawrCheckpointPath(const QString& schematicPath);
+
+// Serializes the stopped-run state of a finished (cancelled or
+// budget-terminated) run into the checkpoint file next to the schematic:
+// goals (kinds/rule/target/weight/ports), the run grid, the algorithm, the
+// variable bounds (element/parameter/min/max SI plus the Opt display
+// spellings), the best point so far, the evaluations consumed (the run's
+// evaluations plus priorEvaluations of resumed runs), engine/provenance and
+// the altawr version. Atomic publish; fails fast naming the path.
+bool altawrWriteRunCheckpoint(const QString& schematicPath,
+                              const AltawrRunoptRequest& request,
+                              const AltawrRunoptPreflight& preflight,
+                              const AltawrRunoptReport& report,
+                              quint64 priorEvaluations, QString* error);
+
+// Loads and parses the checkpoint next to the schematic. Returns false with
+// a named error when the file is missing or malformed (the caller decides
+// whether that enables "Continue AltAWR optimization...").
+bool altawrLoadRunCheckpoint(const QString& schematicPath,
+                             altawr::tools::OptCheckpoint* out, QString* error);
+
+// True when a valid checkpoint file exists next to the schematic (the file
+// parses strictly). Used for the Continue action's availability.
+bool altawrHasValidCheckpoint(const QString& schematicPath);
+
+// Pre-flight of a stale checkpoint against the current schematic's
+// pre-flight: the (component, parameter) variable set and the SI bounds must
+// match exactly, and the checkpoint must carry at least one goal and one
+// variable. Any mismatch fails fast with a named error and no run.
+bool altawrCheckpointMatchesPreflight(
+    const altawr::tools::OptCheckpoint& checkpoint,
+    const AltawrRunoptPreflight& preflight, QString* error);
+
+// Reconstructs the run request of a continued run from a loaded checkpoint:
+// the grid, the goal rows and the algorithm come from the checkpoint, the
+// budget is a NEW full budget (documented semantics: the continuation gets
+// the standard budget again; the accumulated evaluations of the stopped run
+// stay recorded in the checkpoint and reappear in the report), and the warm
+// start is the checkpoint best point. Only request.schematicPath and
+// request.schematicText stay caller-supplied.
+bool altawrRequestFromCheckpoint(
+    const altawr::tools::OptCheckpoint& checkpoint,
+    quint64 newBudgetEvaluations, AltawrRunoptRequest* out, QString* error);
 
 #endif // QUCS_ALTAWR_RUNOPT_HPP
