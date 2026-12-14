@@ -110,6 +110,8 @@ public:
   void slotAltawrExportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrImportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrRunOptimization();     // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
+  void slotAltawrShowResults();         // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
+  QString altawrResultsStoreKey();      // AltAWR bridge; the per-project key of the in-memory results store
 
   QString ProjName; // name of the project, that is open
   // QHash<QString,QString> schNameHash; // QHash for the schematic files lookup
@@ -291,6 +293,7 @@ public:
   QAction *fileAltawrExport; // File -> Export AltAWR canonical JSON (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrImport; // File -> Import AltAWR canonical JSON (patched) (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrRun;    // File -> Run AltAWR optimization... (only built with ALTAWR_CORE_DIR)
+  QAction *fileAltawrResults; // File -> Show last AltAWR optimization results (only built with ALTAWR_CORE_DIR)
 
   QAction *activeAction; // pointer to the action selected by the user
   bool TuningMode;

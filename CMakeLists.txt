@@ -121,6 +121,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-resultplot.cpp
     qucs/qucs-altawr-runopt.cpp
     qucs/qucs-altawr-rundialog.cpp
     "${ALTAWR_CORE_DIR}/src/core/ast.cpp"
@@ -142,7 +143,10 @@ inline constexpr std::string_view kAwrExprGrammar =
   )
   target_include_directories(qucs_altawr_bridge PUBLIC
       "${ALTAWR_CORE_DIR}/src"
-      "${CMAKE_CURRENT_BINARY_DIR}/generated")
+      "${CMAKE_CURRENT_BINARY_DIR}/generated"
+      # the results view hosts the native diagram classes (qucs/diagrams),
+      # whose headers resolve their siblings against the qucs source dir
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
   target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
       "${ALTAWR_PEGLIB_DIR}")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
@@ -200,6 +204,18 @@ inline constexpr std::string_view kAwrExprGrammar =
   endif()
   # plain signature: qucs/CMakeLists.txt links qucs-s with the plain form
   target_link_libraries(qucs-s qucs_altawr_bridge)
+  # The results view hosts the native diagram classes of the qucs-s target
+  # (RectDiagram/Graph/Diagram, compiled once into qucs-s), so its
+  # translation unit lives in the qucs-s target, not in the bridge library.
+  target_sources(qucs-s PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp")
+  if(NOT MSVC)
+    # the qucs-s target builds with -w in Release; re-enable the altawr
+    # warning level for this AltAWR-facing translation unit
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+        PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+  endif()
   if(NOT MSVC)
     # the AltAWR-facing code is held to the altawr repository's own
     # warning level (it compiles altawr core sources with the same set)
@@ -258,9 +274,39 @@ inline constexpr std::string_view kAwrExprGrammar =
   # there); no widgets are involved.
   add_executable(altawr_runopt_test test/altawr/altawr_runopt_test.cpp)
   target_include_directories(altawr_runopt_test PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/qucs" "${ALTAWR_CORE_DIR}/src")
-  target_compile_features(altawr_runopt_test PUBLIC cxx_std_17)
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/components"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/dialogs"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/geometry"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/paintings"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/extsimkernels"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/spicecomponents"
+      "${CMAKE_BINARY_DIR}/qucs"
+      "${ALTAWR_CORE_DIR}/src")
+  target_compile_features(altawr_runopt_test PUBLIC cxx_std_20)
+  set_target_properties(altawr_runopt_test PROPERTIES AUTOMOC ON)
+  # mirrors the qucs target: config.h (QUCS_NAME/PACKAGE_VERSION) is used by
+  # misc.cpp and the diagram classes when HAVE_CONFIG_H is set
+  target_compile_definitions(altawr_runopt_test PRIVATE HAVE_CONFIG_H)
   target_link_libraries(altawr_runopt_test PRIVATE qucs_altawr_bridge)
+  # The results-view smoke compiles the qucs-altawr-resultview widget and
+  # the native diagram classes (qucs/diagrams, normally part of the qucs-s
+  # target) plus misc.cpp into this headless binary; the stub carries the
+  # global QucsSettings main.cpp normally defines. Warning flags follow the
+  # qucs target conventions: the AltAWR-facing files at the altawr level,
+  # the fork-owned diagram/misc files suppressed (-w, the qucs-s Release
+  # convention).
+  target_sources(altawr_runopt_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/marker.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/element.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_stubs.cpp")
   add_test(NAME altawr_runopt_test
       COMMAND altawr_runopt_test
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt.sch"
@@ -268,7 +314,19 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch")
   if(NOT MSVC)
-    target_compile_options(altawr_runopt_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+        PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/marker.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/element.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
+        PROPERTIES COMPILE_OPTIONS "-w")
   endif()
   message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
 else()

@@ -25,6 +25,7 @@
 #define QUCS_ALTAWR_RUNOPT_HPP
 
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-resultplot.hpp"
 
 #include <QList>
 #include <QString>
@@ -171,6 +172,14 @@ struct AltawrRunoptReport {
   QList<AltawrRunoptGoalCost> goalCosts;      // per-goal costs, in goal order
   QList<AltawrRunoptChange> changes;          // old -> new, with units
   QList<AltawrUnmatchedElement> unmatched;    // elements that could not apply
+  // The initial-value and best-value S curves of the run, evaluated on the
+  // run grid through the run's engine (the "AltAWR optimization results"
+  // view plots them). Empty when the collection failed; curvesError then
+  // carries the named failure message and the rest of the report stays
+  // complete.
+  AltawrRunoptSCurves curvesBefore;
+  AltawrRunoptSCurves curvesAfter;
+  QString curvesError;
 };
 
 // One-click run: exports the saved schematic as canonical JSON (bridge
