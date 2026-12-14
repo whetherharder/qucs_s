@@ -61,6 +61,13 @@
 #include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-runopt.hpp"
 #include "qucs-altawr-rundialog.hpp"
+#include <QDialog>
+#include <QEvent>
+#include <QKeyEvent>
+#include <QThread>
+#include <QVBoxLayout>
+#include <atomic>
+#include <memory>
 #endif
 #include "components/component.h"
 #include "components/vacomponent.h"
@@ -159,6 +166,9 @@ QucsApp::QucsApp(bool netlist2Console) :
   Schematic *d = new Schematic(this, "");
   int i = addDocumentTab(d);
   DocumentTab->setCurrentIndex(i);
+#if ALTAWR_BRIDGE
+  altawrUpdateContinueAction(); // File -> Continue... starts disabled (no checkpoint yet)
+#endif
 
   select->setChecked(true);  // switch on the 'select' action
   switchSchematicDoc(true);  // "untitled" document is schematic
@@ -2034,83 +2044,93 @@ void QucsApp::slotAltawrImportCanonicalJson()
 }
 
 // --------------------------------------------------------------
-// File -> Run AltAWR optimization...
+// File -> Run AltAWR optimization / Continue AltAWR optimization
 // One-click export -> in-process optimize -> import-back: saves the current
 // document (the export reflects the current state), runs the pre-flight
 // (one .SP grid + Opt-marked parameters), collects the goal/algorithm inputs
-// in the code-built dialog, runs the altawr e2e chain in-process and applies
-// the optimized values to the live components without a second confirmation
-// (the user just asked for the run). A failure anywhere leaves the schematic
-// untouched and reports a named error.
-void QucsApp::slotAltawrRunOptimization()
+// in the code-built dialog, and runs the altawr e2e chain in a worker thread
+// (the modal progress dialog offers the cooperative Stop button). The best
+// point found so far is applied even to a stopped run; a stopped or
+// budget-terminated run writes a checkpoint next to the schematic that
+// "Continue AltAWR optimization..." resumes warm-started. A failure anywhere
+// leaves the schematic untouched and reports a named error.
+namespace {
+
+// The unclosable modal progress dialog of an in-flight run: a status label
+// plus the Stop button. Close/Escape route through QucsApp::eventFilter into
+// the cooperative Stop request, so the dialog only ever closes when the
+// worker thread has finished.
+QDialog* altawrMakeProgressDialog(QucsApp* app, QLabel** labelOut,
+                                  QPushButton** stopOut)
 {
-  QucsDoc *Doc = getDoc();
-  if(!Doc)
-    return;
+  QDialog* dialog = new QDialog(app);
+  dialog->setObjectName(QStringLiteral("altawrRunProgressDialog"));
+  dialog->setWindowTitle(QucsApp::tr("Run AltAWR optimization"));
+  dialog->setModal(true);
+  dialog->setWindowFlag(Qt::WindowCloseButtonHint, false);
+  QVBoxLayout* layout = new QVBoxLayout(dialog);
+  QLabel* label =
+      new QLabel(QucsApp::tr("Running AltAWR optimization..."), dialog);
+  label->setObjectName(QStringLiteral("altawrRunProgressLabel"));
+  layout->addWidget(label);
+  QPushButton* stop = new QPushButton(QucsApp::tr("Stop"), dialog);
+  stop->setObjectName(QStringLiteral("altawrRunStopButton"));
+  layout->addWidget(stop);
+  layout->addStretch(1);
+  *labelOut = label;
+  *stopOut = stop;
+  return dialog;
+}
 
-  const QString title = tr("Run AltAWR optimization");
-  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
-  if(!Sch) {
-    QMessageBox::warning(this, title,
-        tr("The current document is not a schematic."));
-    return;
+// Runs altawrRunOptimization in a worker thread. The modal progress dialog
+// keeps the GUI responsive and offers the cooperative Stop button: clicking
+// it (or trying to close the dialog) asks the core to cancel between
+// evaluations; the run then ends cleanly with the best point found so far.
+bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
+                    AltawrRunoptReport* report, QString* error)
+{
+  const auto cancelled = std::make_shared<std::atomic_bool>(false);
+  const auto ok = std::make_shared<bool>(false);
+  const auto errorText = std::make_shared<QString>();
+  QLabel* label = nullptr;
+  QPushButton* stopButton = nullptr;
+  QDialog* progress = altawrMakeProgressDialog(app, &label, &stopButton);
+  app->altawrProgressDialog = progress;
+  QThread* thread = QThread::create(
+      [cancelled, ok, errorText, request, report]() {
+        *ok = altawrRunOptimization(request, report, errorText.get(),
+            [cancelled]() {
+              return cancelled->load(std::memory_order_relaxed);
+            });
+      });
+  QObject::connect(stopButton, &QPushButton::clicked, progress,
+                   [cancelled, label]() {
+                     cancelled->store(true, std::memory_order_relaxed);
+                     label->setText(
+                         QucsApp::tr("Stopping after the current "
+                                     "evaluation..."));
+                   });
+  QObject::connect(thread, &QThread::finished, progress,
+                   [progress]() { progress->done(QDialog::Accepted); },
+                   Qt::QueuedConnection);
+  thread->start();
+  progress->exec(); // returns only through the worker's queued done() above
+  thread->wait();
+  app->altawrProgressDialog = nullptr;
+  delete thread;
+  delete progress;
+  if(!*ok) {
+    *error = *errorText;
+    return false;
   }
+  return true;
+}
 
-  statusBar()->showMessage(tr("Saving file..."));
-  DocumentTab->blockSignals(true);   // no user interaction during that time
-  slotHideEdit(); // disable text edit of component property
-  bool saved = saveFile();          // prompts with Save As if the document is new
-  DocumentTab->blockSignals(false);
-
-  if(!saved || Doc->getDocName().isEmpty()) {
-    statusBar()->showMessage(tr("Saving aborted"), 2000);
-    statusBar()->showMessage(tr("Ready."));
-    return;
-  }
-  statusBar()->showMessage(tr("Ready."));
-
-  const QString schPath = Doc->getDocName();
-  QFile schFile(schPath);
-  if(!schFile.open(QIODevice::ReadOnly)) {
-    QMessageBox::warning(this, title,
-        tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(schPath),
-                                     schFile.errorString()));
-    return;
-  }
-  const QString schText = QString::fromUtf8(schFile.readAll());
-
-  AltawrRunoptPreflight preflight;
-  QString error;
-  if(!altawrPreflightRunopt(schText, QFileInfo(schPath).fileName(),
-                            &preflight, &error)) {
-    QMessageBox::warning(this, title, error);
-    return;
-  }
-
-  AltawrRunDialog dialog(preflight, this);
-  if(dialog.exec() != QDialog::Accepted) {
-    statusBar()->showMessage(tr("Ready."));
-    return;
-  }
-
-  AltawrRunoptRequest request;
-  request.schematicPath = schPath;
-  request.schematicText = schText;
-  dialog.fillRequest(&request);
-
-  statusBar()->showMessage(tr("Running AltAWR optimization..."));
-  QApplication::setOverrideCursor(Qt::WaitCursor);
-  AltawrRunoptReport report;
-  const bool ok = altawrRunOptimization(request, &report, &error);
-  QApplication::restoreOverrideCursor();
-  statusBar()->showMessage(tr("Ready."));
-  if(!ok) {
-    QMessageBox::warning(this, title, error);
-    return;
-  }
-
-  // apply the optimized values to the live components (no second
-  // confirmation; the run was requested explicitly)
+// Applies the import-back plan to the live components (no second
+// confirmation; the run was requested explicitly). Returns the applied
+// count.
+int altawrApplyPlan(Schematic* Sch, const AltawrRunoptReport& report)
+{
   int applied = 0;
   for (const AltawrRunoptChange &Change : report.changes) {
     Component *Comp = nullptr;
@@ -2132,23 +2152,62 @@ void QucsApp::slotAltawrRunOptimization()
     Sch->setChanged(true, true);
     Sch->viewport()->update(); // redraw the changed property texts
   }
+  return applied;
+}
+
+// The shared tail of Run and Continue: the checkpoint lifecycle of the
+// finished run (stopped/budget-terminated writes or refreshes the
+// checkpoint, any other termination completes and clears one), the applied
+// plan, and the identical report dialog. Returns false (with the dialog
+// shown) when the checkpoint could not be written — the caller stops.
+bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
+                     const QString& schPath,
+                     const AltawrRunoptPreflight& preflight,
+                     const AltawrRunoptRequest& request,
+                     const AltawrRunoptReport& report)
+{
+  const bool stopped = report.termination == QLatin1String("cancelled");
+  const bool budget = report.termination == QLatin1String("budget_exhausted");
+  QString checkpointNote;
+  if(stopped || budget) {
+    QString checkpointError;
+    if(!altawrWriteRunCheckpoint(schPath, request, preflight, report,
+                                 report.priorEvaluations, &checkpointError)) {
+      QMessageBox::warning(app, title, checkpointError);
+      return false;
+    }
+    checkpointNote = QucsApp::tr(
+        "A checkpoint was saved next to the schematic.\n"
+        "Use File -> Continue AltAWR optimization... to resume.\n");
+  } else {
+    QFile::remove(altawrCheckpointPath(schPath)); // completed: clear one
+  }
+  app->altawrUpdateContinueAction();
+
+  const int applied = altawrApplyPlan(Sch, report);
 
   QString details;
-  details += tr("Engine: %1").arg(report.engine) + QLatin1Char('\n');
-  details += tr("Algorithm: %1").arg(report.algorithm) + QLatin1Char('\n');
-  details += tr("Termination: %1").arg(report.termination) + QLatin1Char('\n');
+  details += QucsApp::tr("Engine: %1").arg(report.engine) + QLatin1Char('\n');
+  details += QucsApp::tr("Algorithm: %1").arg(report.algorithm) + QLatin1Char('\n');
+  details += QucsApp::tr("Termination: %1").arg(report.termination) + QLatin1Char('\n');
   if(!report.terminationDetail.isEmpty())
-    details += tr("Termination detail: %1").arg(report.terminationDetail) +
+    details += QucsApp::tr("Termination detail: %1").arg(report.terminationDetail) +
                QLatin1Char('\n');
-  details += tr("Cost (initial -> best): %1 -> %2")
+  details += QucsApp::tr("Cost (initial -> best): %1 -> %2")
                  .arg(QString::number(report.initialCost, 'g', 10),
                       QString::number(report.bestCost, 'g', 10)) +
              QLatin1Char('\n');
-  details += tr("Evaluations: %1").arg(report.evaluations) + QLatin1Char('\n');
+  details += QucsApp::tr("Evaluations: %1").arg(report.evaluations) + QLatin1Char('\n');
+  if(report.priorEvaluations > 0)
+    details += QucsApp::tr("Evaluations accumulated (prior + this run): %1 + %2 = %3")
+                   .arg(report.priorEvaluations)
+                   .arg(report.evaluations)
+                   .arg(report.priorEvaluations + report.evaluations) +
+               QLatin1Char('\n');
   int goalCostIndex = 0;
   for (const AltawrRunoptGoalCost &GoalCost : report.goalCosts) {
     ++goalCostIndex;
-    details += tr("Goal %1 (%2, %3 at %4, weight %5): cost %6")
+    details += QucsApp::tr("Goal %1 (%2, %3 at %4, weight %5): cost %6")
                    .arg(QString::number(goalCostIndex),
                         GoalCost.measurement, GoalCost.rule,
                         QString::number(GoalCost.target, 'g', 10),
@@ -2157,38 +2216,214 @@ void QucsApp::slotAltawrRunOptimization()
                QLatin1Char('\n');
   }
   if(report.changes.isEmpty())
-    details += tr("No component value changed.") + QLatin1Char('\n');
+    details += QucsApp::tr("No component value changed.") + QLatin1Char('\n');
   for (const AltawrRunoptChange &Change : report.changes) {
-    details += tr("%1 (%2): %3 -> %4")
+    details += QucsApp::tr("%1 (%2): %3 -> %4")
                    .arg(Change.componentName, Change.propertyName,
                         Change.oldValue, Change.newValue) +
                QLatin1Char('\n');
   }
   for (const AltawrUnmatchedElement &Unmatched : report.unmatched) {
-    details += tr("not matched: %1 (%2): %3")
+    details += QucsApp::tr("not matched: %1 (%2): %3")
                    .arg(Unmatched.id, Unmatched.kind, Unmatched.reason) +
                QLatin1Char('\n');
   }
 
-  QMessageBox box(QMessageBox::Information, title,
-                  tr("Optimization finished: %1 evaluation(s), cost %2 -> %3."
-                     "\nApplied %4 of %5 planned value(s)."
-                     "\nThe document is not saved yet.")
-                      .arg(report.evaluations)
-                      .arg(QString::number(report.initialCost, 'g', 10))
-                      .arg(QString::number(report.bestCost, 'g', 10))
-                      .arg(applied)
-                      .arg(report.changes.size()),
-                  QMessageBox::Ok, this);
+  QString headline;
+  if(stopped) {
+    headline = QucsApp::tr(
+        "Optimization stopped at %1 evaluation(s); the best point found so "
+        "far was applied (cost %2 -> %3)."
+        "\nApplied %4 of %5 planned value(s)."
+        "\n%6"
+        "The document is not saved yet.")
+        .arg(report.evaluations)
+        .arg(QString::number(report.initialCost, 'g', 10))
+        .arg(QString::number(report.bestCost, 'g', 10))
+        .arg(applied)
+        .arg(report.changes.size())
+        .arg(checkpointNote);
+  } else {
+    headline = QucsApp::tr(
+        "Optimization finished: %1 evaluation(s), cost %2 -> %3."
+        "\nApplied %4 of %5 planned value(s)."
+        "\n%6"
+        "The document is not saved yet.")
+        .arg(report.evaluations)
+        .arg(QString::number(report.initialCost, 'g', 10))
+        .arg(QString::number(report.bestCost, 'g', 10))
+        .arg(applied)
+        .arg(report.changes.size())
+        .arg(checkpointNote);
+  }
+  QMessageBox box(QMessageBox::Information, title, headline,
+                  QMessageBox::Ok, app);
   box.setDetailedText(details.trimmed());
   box.exec();
 
   // Keep the results available for this project ("Show last AltAWR
-  // optimization results") and open the before/after curves view. The store
-  // key identifies the project (its name when one is open, otherwise the
-  // schematic path); a later run replaces the stored result.
-  altawrStoreRunResults(altawrResultsStoreKey(), report);
-  altawrShowResultDialog(this, report);
+  // optimization results") and open the before/after curves view.
+  altawrStoreRunResults(app->altawrResultsStoreKey(), report);
+  altawrShowResultDialog(app, report);
+  return true;
+}
+
+// The certified e2e default budget; a continued run starts a NEW full budget
+// (documented semantics: the checkpoint keeps the consumed evaluations and
+// the report shows the accumulation).
+constexpr quint64 AltawrRunBudgetEvals = 200;
+
+} // namespace
+
+void QucsApp::slotAltawrRunOptimization()
+{
+#if ALTAWR_BRIDGE
+  const QString title = tr("Run AltAWR optimization");
+  QString schPath;
+  QString schText;
+  AltawrRunoptPreflight preflight;
+  if(!altawrPrepareRunSchematic(title, &schPath, &schText, &preflight))
+    return;
+
+  AltawrRunDialog dialog(preflight, this);
+  if(dialog.exec() != QDialog::Accepted) {
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+
+  AltawrRunoptRequest request;
+  request.schematicPath = schPath;
+  request.schematicText = schText;
+  dialog.fillRequest(&request);
+
+  statusBar()->showMessage(tr("Running AltAWR optimization..."));
+  AltawrRunoptReport report;
+  QString runError;
+  const bool ok = altawrRunAsync(this, request, &report, &runError);
+  statusBar()->showMessage(tr("Ready."));
+  if(!ok) {
+    QMessageBox::warning(this, title, runError);
+    return;
+  }
+
+  Schematic *Sch = dynamic_cast<Schematic*>(getDoc());
+  if(!Sch)
+    return;
+  altawrFinishRun(this, Sch, title, schPath, preflight, request, report);
+#endif
+}
+
+// File -> Continue AltAWR optimization...: loads the checkpoint next to the
+// current schematic, verifies it against the schematic's Opt markings and
+// bounds (a stale checkpoint fails fast with a named error and no run),
+// reconstructs the run config from it and continues warm-started from the
+// checkpoint best point. The apply/report flow is identical to the normal
+// run; completing it removes the checkpoint, stopping it refreshes it.
+void QucsApp::slotAltawrContinueOptimization()
+{
+#if ALTAWR_BRIDGE
+  const QString title = tr("Continue AltAWR optimization");
+  QString schPath;
+  QString schText;
+  AltawrRunoptPreflight preflight;
+  if(!altawrPrepareRunSchematic(title, &schPath, &schText, &preflight))
+    return;
+
+  altawr::tools::OptCheckpoint checkpoint;
+  QString error;
+  if(!altawrLoadRunCheckpoint(schPath, &checkpoint, &error)) {
+    QMessageBox::warning(this, title,
+        tr("No usable AltAWR optimization checkpoint next to %1:\n%2")
+            .arg(QDir::toNativeSeparators(schPath), error));
+    return;
+  }
+  if(!altawrCheckpointMatchesPreflight(checkpoint, preflight, &error)) {
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+  AltawrRunoptRequest request;
+  request.schematicPath = schPath;
+  request.schematicText = schText;
+  if(!altawrRequestFromCheckpoint(checkpoint, AltawrRunBudgetEvals, &request,
+                                  &error)) {
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+
+  statusBar()->showMessage(tr("Continuing AltAWR optimization..."));
+  AltawrRunoptReport report;
+  report.priorEvaluations = checkpoint.evaluations_consumed;
+  QString runError;
+  const bool ok = altawrRunAsync(this, request, &report, &runError);
+  statusBar()->showMessage(tr("Ready."));
+  if(!ok) {
+    QMessageBox::warning(this, title, runError);
+    return;
+  }
+
+  Schematic *Sch = dynamic_cast<Schematic*>(getDoc());
+  if(!Sch)
+    return;
+  altawrFinishRun(this, Sch, title, schPath, preflight, request, report);
+#endif
+}
+
+// The shared head of Run and Continue: raises the current schematic, saves
+// it, reads it back and runs the pre-flight. Returns false (the caller
+// returns) when the current document is not a saved schematic or the
+// pre-flight fails; *schPath/*schText/*preflight carry the state on success.
+bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
+                                        QString* schText,
+                                        AltawrRunoptPreflight* preflight)
+{
+#if ALTAWR_BRIDGE
+  QucsDoc *Doc = getDoc();
+  if(!Doc)
+    return false;
+  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
+  if(!Sch) {
+    QMessageBox::warning(this, title,
+        tr("The current document is not a schematic."));
+    return false;
+  }
+
+  statusBar()->showMessage(tr("Saving file..."));
+  DocumentTab->blockSignals(true);   // no user interaction during that time
+  slotHideEdit(); // disable text edit of component property
+  bool saved = saveFile();          // prompts with Save As if the document is new
+  DocumentTab->blockSignals(false);
+
+  if(!saved || Doc->getDocName().isEmpty()) {
+    statusBar()->showMessage(tr("Saving aborted"), 2000);
+    statusBar()->showMessage(tr("Ready."));
+    return false;
+  }
+  statusBar()->showMessage(tr("Ready."));
+
+  *schPath = Doc->getDocName();
+  QFile schFile(*schPath);
+  if(!schFile.open(QIODevice::ReadOnly)) {
+    QMessageBox::warning(this, title,
+        tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(*schPath),
+                                     schFile.errorString()));
+    return false;
+  }
+  *schText = QString::fromUtf8(schFile.readAll());
+
+  QString error;
+  if(!altawrPreflightRunopt(*schText, QFileInfo(*schPath).fileName(),
+                            preflight, &error)) {
+    QMessageBox::warning(this, title, error);
+    return false;
+  }
+  return true;
+#else
+  Q_UNUSED(title);
+  Q_UNUSED(schPath);
+  Q_UNUSED(schText);
+  Q_UNUSED(preflight);
+  return false;
+#endif
 }
 
 // The store key of the "AltAWR optimization results" in-memory store: the
@@ -2214,6 +2449,54 @@ void QucsApp::slotAltawrShowResults()
          "session. Run \"File -> Run AltAWR optimization...\" first."));
 }
 #endif
+
+// Enables File -> Continue AltAWR optimization... exactly when the current
+// document is a schematic with a valid checkpoint next to it. Called on
+// every tab/view change and after every run (the checkpoint is created or
+// cleared there).
+void QucsApp::altawrUpdateContinueAction()
+{
+#if ALTAWR_BRIDGE
+  if(!fileAltawrContinue)
+    return;
+  QWidget *w = DocumentTab->currentWidget();
+  QucsDoc *Doc = getDoc();
+  // schematics only: text documents (and empty tabs) never qualify
+  if(!w || !Doc || isTextDocument(w) || Doc->getDocName().isEmpty()) {
+    fileAltawrContinue->setEnabled(false);
+    return;
+  }
+  fileAltawrContinue->setEnabled(
+      altawrHasValidCheckpoint(Doc->getDocName()));
+#else
+  // no AltAWR support compiled in; the action itself is absent
+#endif
+}
+
+// The in-flight AltAWR optimization progress dialog is unclosable: Close and
+// Escape route into the cooperative Stop request instead (the dialog stays
+// open until the worker has wound down and the best point is applied).
+bool QucsApp::eventFilter(QObject *watched, QEvent *event)
+{
+#if ALTAWR_BRIDGE
+  if(altawrProgressDialog != nullptr && watched == altawrProgressDialog) {
+    if(event->type() == QEvent::Close) {
+      return true; // the run decides when the dialog closes
+    }
+    if(event->type() == QEvent::KeyPress) {
+      auto *keyEvent = static_cast<QKeyEvent*>(event);
+      if(keyEvent->key() == Qt::Key_Escape) {
+        return true; // no reject path; Stop is the explicit button
+      }
+    }
+  }
+#else
+  Q_UNUSED(watched);
+  Q_UNUSED(event);
+#endif
+  return QMainWindow::eventFilter(watched, event);
+}
+
 
 // --------------------------------------------------------------
 bool QucsApp::saveAs()
@@ -2609,6 +2892,12 @@ void QucsApp::slotChangeView()
   }
 
   Doc->becomeCurrent(true);
+
+#if ALTAWR_BRIDGE
+  // the checkpoint next to the (newly current) schematic decides whether
+  // File -> Continue AltAWR optimization... is available
+  altawrUpdateContinueAction();
+#endif
 
 //  TODO proper window title
 //  QFileInfo Info (Doc-> getDocName());

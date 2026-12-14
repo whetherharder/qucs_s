@@ -378,9 +378,24 @@ void QucsApp::initActions() {
       "Run AltAWR optimization\n\nChecks the schematic pre-flight (one .SP "
       "analysis, Opt-marked parameters with bounds), then runs the AltAWR "
       "optimizer in-process on the exported canonical JSON and applies the "
-      "optimized values to the schematic"));
+      "optimized values to the schematic. The run can be stopped; a stopped "
+      "or budget-terminated run writes a checkpoint next to the schematic"));
   connect(fileAltawrRun, &QAction::triggered, this,
           &QucsApp::slotAltawrRunOptimization);
+
+  fileAltawrContinue = new QAction(tr("Continue AltAWR optimization..."), this);
+  fileAltawrContinue->setStatusTip(
+      tr("Resumes the stopped AltAWR optimization of the current schematic "
+         "from its checkpoint"));
+  fileAltawrContinue->setWhatsThis(tr(
+      "Continue AltAWR optimization\n\nLoads the checkpoint next to the "
+      "current schematic (written by a stopped or budget-terminated AltAWR "
+      "run), verifies it still matches the schematic's Opt markings and "
+      "bounds, and re-runs the optimization warm-started from the checkpoint "
+      "best point with a fresh budget. Completing the run removes the "
+      "checkpoint"));
+  connect(fileAltawrContinue, &QAction::triggered, this,
+          &QucsApp::slotAltawrContinueOptimization);
 
   fileAltawrResults = new QAction(
       tr("Show last AltAWR optimization results"), this);
@@ -940,6 +955,7 @@ void QucsApp::initMenuBar() {
   fileMenu->addAction(fileAltawrExport);
   fileMenu->addAction(fileAltawrImport);
   fileMenu->addAction(fileAltawrRun);
+  fileMenu->addAction(fileAltawrContinue);
   fileMenu->addAction(fileAltawrResults);
 #endif
   fileMenu->addAction(exportAsImage);

@@ -124,6 +124,7 @@ inline constexpr std::string_view kAwrExprGrammar =
     qucs/qucs-altawr-resultplot.cpp
     qucs/qucs-altawr-runopt.cpp
     qucs/qucs-altawr-rundialog.cpp
+    qucs/qucs-altawr-runsettings.cpp
     "${ALTAWR_CORE_DIR}/src/core/ast.cpp"
     "${ALTAWR_CORE_DIR}/src/core/circuit.cpp"
     "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.cpp"
@@ -140,6 +141,7 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
     "${ALTAWR_CORE_DIR}/src/emp_patcher/emp_patcher.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/e2e_core.cpp"
+    "${ALTAWR_CORE_DIR}/src/tools/opt_checkpoint.cpp"
   )
   target_include_directories(qucs_altawr_bridge PUBLIC
       "${ALTAWR_CORE_DIR}/src"

@@ -27,6 +27,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -177,6 +178,65 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   connect(buttons, &QDialogButtonBox::rejected, this,
           &AltawrRunDialog::reject);
   mainLayout->addWidget(buttons);
+
+  // Persisted Run settings: prefill the fields from the last successful
+  // open-and-run of this application (application scope, the fork's
+  // QSettings("qucs", "qucs_s") idiom). When no valid stored state exists
+  // the .SP/Opt defaults above stay in place.
+  QSettings applicationSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
+  AltawrRunSettings stored;
+  if(altawrLoadRunSettings(applicationSettings, &stored, nullptr)) {
+    applySettings(stored);
+  }
+}
+
+AltawrRunSettings AltawrRunDialog::collectSettings() const
+{
+  AltawrRunSettings settings;
+  // Validation ran in slotRun before any consumer gets here; parse again
+  // (never fails for validated fields, the same contract as fillRequest).
+  QString ignored;
+  double startHz = 0.0;
+  double stopHz = 0.0;
+  quint64 points = 0;
+  parseGrid(&startHz, &stopHz, &points, &ignored);
+  settings.gridStartHz = startHz;
+  settings.gridStopHz = stopHz;
+  settings.gridPoints = points;
+  parseGoals(&settings.goals, &ignored);
+  settings.algorithm = static_cast<AltawrRunoptAlgorithm>(
+      algorithmCombo->currentData().toInt());
+  return settings;
+}
+
+void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
+{
+  startEdit->setText(altawrFormatCanonicalSiValue(settings.gridStartHz,
+                                                  QStringLiteral("Hz")));
+  stopEdit->setText(altawrFormatCanonicalSiValue(settings.gridStopHz,
+                                                 QStringLiteral("Hz")));
+  pointsEdit->setText(QString::number(settings.gridPoints));
+  rebuildGoalRows(settings.goals);
+  const int algorithmIndex =
+      algorithmCombo->findData(static_cast<int>(settings.algorithm));
+  if(algorithmIndex >= 0) {
+    algorithmCombo->setCurrentIndex(algorithmIndex);
+  }
+}
+
+void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
+{
+  if(goals.isEmpty()) {
+    return; // never leave the table empty; keep the current rows instead
+  }
+  QSignalBlocker blocker(goalsTable);
+  while(goalsTable->rowCount() > 0) {
+    goalsTable->removeRow(0);
+  }
+  for(const AltawrRunoptGoal& goal : goals) {
+    addGoalRow(goal.kind, goal.db, goal.rowPort, goal.columnPort, goal.rule,
+               goal.target, goal.weight);
+  }
 }
 
 void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
@@ -346,6 +406,11 @@ void AltawrRunDialog::slotRun()
     QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
     return;
   }
+  // Accepted inputs persist as the next open's prefill (application scope,
+  // stored before the run itself; a failed run does not undo the prefill —
+  // the fields were valid for this schematic family either way).
+  QSettings applicationSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
+  altawrStoreRunSettings(applicationSettings, collectSettings());
   accept();
 }
 

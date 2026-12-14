@@ -26,6 +26,9 @@
 #include <QSortFilterProxyModel>
 #include <QStack>
 #include <QString>
+#if ALTAWR_BRIDGE
+#include "qucs-altawr-runopt.hpp" // the AltAWR bridge types (bridge builds only)
+#endif
 
 #ifdef HAVE_CONFIG_H
 #include "config.h"
@@ -110,10 +113,26 @@ public:
   void slotAltawrExportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrImportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrRunOptimization();     // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
+  void slotAltawrContinueOptimization(); // AltAWR bridge; resumes a stopped run's checkpoint (only built when ALTAWR_CORE_DIR is set)
   void slotAltawrShowResults();         // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   QString altawrResultsStoreKey();      // AltAWR bridge; the per-project key of the in-memory results store
+  void altawrUpdateContinueAction();    // AltAWR bridge; enables File -> Continue... when the open schematic has a valid checkpoint
+#if ALTAWR_BRIDGE
+  // AltAWR bridge; the shared head of Run/Continue: raises the current
+  // schematic, saves it, reads it back and runs the pre-flight.
+  bool altawrPrepareRunSchematic(const QString& title, QString* schPath,
+                                 QString* schText,
+                                 AltawrRunoptPreflight* preflight);
+#endif
+  // AltAWR bridge; the in-flight optimization progress dialog is unclosable:
+  // Close/Escape route into the cooperative Stop request instead.
+  bool eventFilter(QObject *watched, QEvent *event) override;
 
   QString ProjName; // name of the project, that is open
+  // AltAWR bridge; the in-flight "Run AltAWR optimization" progress dialog
+  // (non-null only while a run is in flight; Close/Escape route into the
+  // cooperative Stop request). Null in no-ALTAWR builds.
+  QWidget *altawrProgressDialog = nullptr;
   // QHash<QString,QString> schNameHash; // QHash for the schematic files lookup
   // QHash<QString,QString> spiceNameHash; // QHash for the spice files lookup
 
@@ -293,6 +312,7 @@ public:
   QAction *fileAltawrExport; // File -> Export AltAWR canonical JSON (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrImport; // File -> Import AltAWR canonical JSON (patched) (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrRun;    // File -> Run AltAWR optimization... (only built with ALTAWR_CORE_DIR)
+  QAction *fileAltawrContinue; // File -> Continue AltAWR optimization... (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrResults; // File -> Show last AltAWR optimization results (only built with ALTAWR_CORE_DIR)
 
   QAction *activeAction; // pointer to the action selected by the user
