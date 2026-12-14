@@ -72,12 +72,42 @@ struct AltawrRunoptPreflight {
 bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
                            AltawrRunoptPreflight* out, QString* error);
 
-// The goal rule of the certified |S(1,1)| measurement.
+// The goal rule of a goal row (AWR goal relations).
 enum class AltawrRunoptRule {
   Equal,       // penalize |M - target| (AWR equal-type goal)
   LessThan,    // penalize max(0, M - target)
   GreaterThan, // penalize max(0, target - M)
 };
+
+// The measurement family of a goal row. The dB checkbox of the row turns the
+// magnitude families into their DB spellings; the angle family has no dB
+// form. The altawr core kinds behind them: SMagnitude -> |S(i,j)| /
+// DB(|S(i,j)|), Vswr -> VSWR(i) / DB(VSWR(i)), Angle -> Ang(S(i,j)).
+enum class AltawrRunoptGoalKind {
+  SMagnitude, // |S(i,j)| magnitude (dB checkbox -> DB(|S(i,j)|))
+  Vswr,       // VSWR(i) (dB checkbox -> DB(VSWR(i))); column port unused
+  Angle,      // Ang(S(i,j)) in radians (no dB form)
+};
+
+// One goal of the run (the multi-goal extension of the Goal section). Ports
+// are one-based S(i,j) matrix indices; the VSWR family reads |S_row,row| and
+// ignores columnPort exactly like AWR ignores the second VSWR argument.
+struct AltawrRunoptGoal {
+  AltawrRunoptGoalKind kind = AltawrRunoptGoalKind::SMagnitude;
+  bool db = false;
+  quint32 rowPort = 1;
+  quint32 columnPort = 1;
+  AltawrRunoptRule rule = AltawrRunoptRule::Equal;
+  double target = 0.0;
+  double weight = 1.0;
+};
+
+// Validates the goal rows before any run: fail-fast per row (the error names
+// the one-based row number) when the ports are zero, the target is not a
+// finite number, the weight is not a positive finite number, or (defense in
+// depth) the list is empty. Pure; shared by the dialog and the orchestration.
+bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
+                               QString* error);
 
 // The optimization algorithm, limited to what the altawr e2e core certifies.
 enum class AltawrRunoptAlgorithm {
@@ -100,14 +130,14 @@ struct AltawrRunoptRequest {
   QString schematicText;  // the same file's text (the import-back reference)
   // Frequency grid of the run: the evaluation grid of the exported canonical
   // JSON is overridden with these values when they differ from the exported
-  // .SP grid. The goal window covers the whole grid.
+  // .SP grid. Every goal window covers the whole grid.
   double gridStartHz = 0.0;
   double gridStopHz = 0.0;
   quint64 gridPoints = 0;
-  AltawrRunoptRule rule = AltawrRunoptRule::Equal;
-  double target = 0.0;
-  bool db = false;
-  double weight = 1.0;
+  // The goal rows of the run, in table order. An empty list fails fast
+  // (the dialog always fills at least one row; the historical single
+  // |S(1,1)| equal / target 0 default is its first row).
+  QList<AltawrRunoptGoal> goals;
   AltawrRunoptAlgorithm algorithm = AltawrRunoptAlgorithm::Grid;
   quint64 maxEvals = 200;
 };
@@ -117,6 +147,16 @@ struct AltawrRunoptRequest {
 // expected model, the old property spelling and the new spelling with unit),
 // so the caller can apply the same plan the manual import action uses.
 using AltawrRunoptChange = AltawrValueUpdate;
+
+// One per-goal cost of the finished run (mirrors the e2e summary's goal
+// report; the total bestCost is the exact sum of these costs).
+struct AltawrRunoptGoalCost {
+  QString measurement; // canonical AWR spelling, e.g. "DB(|S(2,1)|)"
+  QString rule;        // "equal" / "less_than" / "greater_than"
+  double target = 0.0;
+  double weight = 1.0;
+  double cost = 0.0;
+};
 
 // The run result for the report dialog.
 struct AltawrRunoptReport {
@@ -128,6 +168,7 @@ struct AltawrRunoptReport {
   double initialCost = 0.0;
   double bestCost = 0.0;
   quint64 evaluations = 0;
+  QList<AltawrRunoptGoalCost> goalCosts;      // per-goal costs, in goal order
   QList<AltawrRunoptChange> changes;          // old -> new, with units
   QList<AltawrUnmatchedElement> unmatched;    // elements that could not apply
 };

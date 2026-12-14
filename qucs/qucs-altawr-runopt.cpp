@@ -455,6 +455,66 @@ AltawrRunoptAlgorithm altawrRunoptDefaultAlgorithm()
 #endif
 }
 
+bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
+                               QString* error)
+{
+  if(goals.isEmpty()) {
+    *error = QStringLiteral("at least one goal row is required; add a goal "
+                            "in the Goal table");
+    return false;
+  }
+  for(int index = 0; index < goals.size(); ++index) {
+    const AltawrRunoptGoal& goal = goals.at(index);
+    const QString what =
+        QStringLiteral("goal %1 (row %2)").arg(index + 1).arg(index + 1);
+    if(goal.rowPort == 0) {
+      *error = QStringLiteral("%1: the row port must be 1 or greater")
+                   .arg(what);
+      return false;
+    }
+    if(goal.kind != AltawrRunoptGoalKind::Vswr && goal.columnPort == 0) {
+      *error = QStringLiteral("%1: the column port must be 1 or greater")
+                   .arg(what);
+      return false;
+    }
+    if(!qIsFinite(goal.target)) {
+      *error = QStringLiteral("%1: the target must be a finite number")
+                   .arg(what);
+      return false;
+    }
+    if(!qIsFinite(goal.weight) || goal.weight <= 0.0) {
+      *error = QStringLiteral(
+                   "%1: the weight must be a positive finite number")
+                   .arg(what);
+      return false;
+    }
+  }
+  return true;
+}
+
+namespace {
+
+// The e2e core measurement kind of a goal row: the dB checkbox turns the
+// magnitude families into their DB kinds; the angle family has no dB form
+// (the dialog disables the checkbox there, and the orchestration maps the
+// plain angle kind regardless).
+altawr::tools::E2eGoalKind runoptGoalCoreKind(const AltawrRunoptGoal& goal)
+{
+  switch(goal.kind) {
+  case AltawrRunoptGoalKind::SMagnitude:
+    return goal.db ? altawr::tools::E2eGoalKind::s11_db
+                   : altawr::tools::E2eGoalKind::s11_linear;
+  case AltawrRunoptGoalKind::Vswr:
+    return goal.db ? altawr::tools::E2eGoalKind::s11_db_vswr
+                   : altawr::tools::E2eGoalKind::s11_vswr;
+  case AltawrRunoptGoalKind::Angle:
+    return altawr::tools::E2eGoalKind::s11_angle;
+  }
+  return altawr::tools::E2eGoalKind::s11_linear;
+}
+
+} // namespace
+
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error)
 {
@@ -475,6 +535,12 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
         "the run frequency grid is degenerate; at least two frequency "
         "points are required (got %1)")
             .arg(request.gridPoints);
+    return false;
+  }
+
+  // Clean gate before any file is created: the goal rows must validate
+  // (fail-fast per row) and at least one row must be present.
+  if(!altawrValidateRunoptGoals(request.goals, error)) {
     return false;
   }
 
@@ -510,24 +576,32 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   config.canonical = std::filesystem::path(jsonIn.toStdString());
   config.patched_canonical_out =
       std::filesystem::path(jsonPatched.toStdString());
-  switch (request.rule) {
-  case AltawrRunoptRule::Equal:
-    config.goal.rule = altawr::optimizer::GoalType::equal;
-    break;
-  case AltawrRunoptRule::LessThan:
-    config.goal.rule = altawr::optimizer::GoalType::less_than;
-    break;
-  case AltawrRunoptRule::GreaterThan:
-    config.goal.rule = altawr::optimizer::GoalType::greater_than;
-    break;
+  // The goal rows become the e2e goals collection (one E2eGoalConfig per
+  // row, in table order); every goal window covers the whole (possibly
+  // edited) run grid, so the objective always contains grid points.
+  for (const AltawrRunoptGoal& goal : request.goals) {
+    altawr::tools::E2eGoalConfig coreGoal;
+    coreGoal.kind = runoptGoalCoreKind(goal);
+    coreGoal.db = false; // the row's dB checkbox already picked the kind
+    coreGoal.row_port = goal.rowPort;
+    coreGoal.column_port = goal.columnPort;
+    switch (goal.rule) {
+    case AltawrRunoptRule::Equal:
+      coreGoal.rule = altawr::optimizer::GoalType::equal;
+      break;
+    case AltawrRunoptRule::LessThan:
+      coreGoal.rule = altawr::optimizer::GoalType::less_than;
+      break;
+    case AltawrRunoptRule::GreaterThan:
+      coreGoal.rule = altawr::optimizer::GoalType::greater_than;
+      break;
+    }
+    coreGoal.target = goal.target;
+    coreGoal.weight = goal.weight;
+    coreGoal.range_start_hz = request.gridStartHz;
+    coreGoal.range_stop_hz = request.gridStopHz;
+    config.goals.push_back(coreGoal);
   }
-  config.goal.target = request.target;
-  config.goal.db = request.db;
-  config.goal.weight = request.weight;
-  // The goal window covers the whole (possibly edited) run grid, so the
-  // objective always contains grid points.
-  config.goal.range_start_hz = request.gridStartHz;
-  config.goal.range_stop_hz = request.gridStopHz;
   switch (request.algorithm) {
   case AltawrRunoptAlgorithm::Grid:
     config.algorithm = altawr::tools::E2eAlgorithm::grid;
@@ -582,6 +656,17 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   report->initialCost = summary.initial_cost;
   report->bestCost = summary.best_cost;
   report->evaluations = static_cast<quint64>(summary.evaluations);
+  // Per-goal costs of the summary's goal report, in goal order (the total
+  // bestCost is the exact sum of these costs).
+  for (const altawr::tools::E2eGoalSummary& goal : summary.goals) {
+    AltawrRunoptGoalCost cost;
+    cost.measurement = QString::fromStdString(goal.measurement);
+    cost.rule = QString::fromStdString(goal.rule);
+    cost.target = goal.target;
+    cost.weight = goal.weight;
+    cost.cost = goal.cost;
+    report->goalCosts.append(cost);
+  }
   report->changes = plan.updates;
   report->unmatched = plan.unmatched;
   return true;
