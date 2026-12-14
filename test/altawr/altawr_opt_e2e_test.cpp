@@ -269,18 +269,138 @@ void runMsubScenario(const QString& schPath)
   }
 }
 
+// Resistor scenario: the marked R flows through the real core importer and
+// binds one real optimization variable in SI ohms; the unmarked resistors
+// stay metadata-free.
+void runResistorScenario(const QString& schPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+  const QString jsonPath = dir.filePath("e2e_resistor.altawr.json");
+  const QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  check(error.isEmpty(),
+        "export of the Opt-marked resistor returns no error: " +
+            error.toStdString());
+
+  const altawr::core::Schematic schematic =
+      altawr::core::loadCanonicalSchematic(jsonPath.toStdString());
+
+  std::size_t metadataElements = 0;
+  const std::vector<altawr::optimizer::OptimizationVariable> variables =
+      deriveVariables(schematic.circuit, &metadataElements);
+  checkEqInt(static_cast<long long>(metadataElements), 1,
+             "resistor: exactly 1 element carries metadata (R1)");
+  checkEqInt(static_cast<long long>(variables.size()), 1,
+             "resistor: exactly 1 bounded optimization variable (R1.R)");
+  if(!variables.empty()) {
+    const altawr::optimizer::OptimizationVariable& variable = variables.front();
+    check(variable.id == "R1.R" &&
+              variable.element_id.value == "R1" &&
+              variable.parameter_name == "R",
+          "resistor variable binds R1.R");
+    check(variable.type == altawr::optimizer::VariableType::real,
+          "R1.R is a real variable");
+    checkNear(variable.minimum, 10.0, "R1.R minimum is 10 Ohm in SI");
+    checkNear(variable.maximum, 100.0, "R1.R maximum is 100 Ohm in SI");
+    check(variable.start.has_value(), "R1.R start is set");
+    if(variable.start) {
+      checkNear(*variable.start, 50.0, "R1.R start is the current 50 Ohm");
+    }
+  }
+
+  // the resistor element carries the AWR RES shape: one R parameter in ohm
+  const altawr::core::Element* r1 =
+      findElement(schematic.circuit, "R1");
+  check(r1 != nullptr && r1->kind == altawr::core::ElementKind::resistor,
+        "R1 imports as the canonical resistor kind");
+  if(r1) {
+    check(r1->parameters.size() == 1 &&
+              r1->parameters.front().name == "R" &&
+              std::get<altawr::core::Real>(r1->parameters.front().value).unit ==
+                  altawr::core::Unit::ohm,
+          "R1 carries exactly one R parameter in ohm");
+  }
+  const altawr::core::Element* r3 =
+      findElement(schematic.circuit, "R3");
+  check(r3 != nullptr && r3->kind == altawr::core::ElementKind::resistor,
+        "legacy R3 imports as the canonical resistor kind too");
+  if(r3) {
+    check(r3->parameter_metadata.empty(),
+          "legacy R3 carries no parameter_metadata");
+  }
+}
+
+// MLIN length scenario: both markings (W via "Opt", L via "OptL") flow
+// through the real core importer into two bounded optimization variables.
+void runMlinLengthScenario(const QString& schPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+  const QString jsonPath = dir.filePath("e2e_msub_l.altawr.json");
+  const QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  check(error.isEmpty(),
+        "export of the W+L-marked msub returns no error: " +
+            error.toStdString());
+
+  const altawr::core::Schematic schematic =
+      altawr::core::loadCanonicalSchematic(jsonPath.toStdString());
+
+  std::size_t metadataElements = 0;
+  const std::vector<altawr::optimizer::OptimizationVariable> variables =
+      deriveVariables(schematic.circuit, &metadataElements);
+  checkEqInt(static_cast<long long>(metadataElements), 1,
+             "msub-L: exactly 1 element carries metadata (TL1)");
+  checkEqInt(static_cast<long long>(variables.size()), 2,
+             "msub-L: exactly 2 bounded optimization variables (TL1.L, TL1.W)");
+
+  const altawr::optimizer::OptimizationVariable* l = nullptr;
+  const altawr::optimizer::OptimizationVariable* w = nullptr;
+  for (const altawr::optimizer::OptimizationVariable& variable : variables) {
+    if (variable.id == "TL1.L") l = &variable;
+    if (variable.id == "TL1.W") w = &variable;
+  }
+  check(l != nullptr && w != nullptr,
+        "msub-L: the variables bind TL1.L and TL1.W");
+  if(l) {
+    check(l->element_id.value == "TL1" && l->parameter_name == "L",
+          "TL1.L binds element TL1 parameter L");
+    checkNear(l->minimum, 1e-3, "TL1.L minimum is 1 mm in SI");
+    checkNear(l->maximum, 2e-2, "TL1.L maximum is 20 mm in SI");
+    check(l->start.has_value(), "TL1.L start is set");
+    if(l->start) {
+      checkNear(*l->start, 5e-3, "TL1.L start is the current 5 mm");
+    }
+  }
+  if(w) {
+    checkNear(w->minimum, 2e-3, "TL1.W minimum stays 2 mm in SI");
+    checkNear(w->maximum, 12e-3, "TL1.W maximum stays 12 mm in SI");
+    if(w->start) {
+      checkNear(*w->start, 6e-3, "TL1.W start stays the current 6 mm");
+    }
+  }
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
 {
   QCoreApplication app(argc, argv);
-  if(argc < 3) {
+  if(argc < 5) {
     std::fprintf(stderr, "usage: altawr_opt_e2e_test <lpf_opt.sch> "
-                         "<msub_mlin_opt.sch>\n");
+                         "<msub_mlin_opt.sch> <r_opt.sch> "
+                         "<msub_mlin_lopt.sch>\n");
     return 2;
   }
   runLpfScenario(QString::fromLocal8Bit(argv[1]));
   runMsubScenario(QString::fromLocal8Bit(argv[2]));
+  runResistorScenario(QString::fromLocal8Bit(argv[3]));
+  runMlinLengthScenario(QString::fromLocal8Bit(argv[4]));
 
   if(failures != 0) {
     std::printf("altawr_opt_e2e_test: %d/%d checks FAILED\n", failures,
@@ -289,7 +409,8 @@ int main(int argc, char *argv[])
   }
   std::printf("altawr_opt_e2e_test: OK — %d checks passed "
               "(.sch Opt marks -> bridge export -> real altawr canonical "
-              "importer -> OptimizationVariable count/bounds)\n",
+              "importer -> OptimizationVariable count/bounds; resistor R in "
+              "ohm, MLIN L via OptL)\n",
               checks);
   return 0;
 }

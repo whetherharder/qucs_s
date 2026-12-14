@@ -36,33 +36,49 @@ namespace {
 
 constexpr char InductorModel[] = "L";
 constexpr char CapacitorModel[] = "C";
+constexpr char ResistorModel[] = "R";
 constexpr char MlinModel[] = "MLIN";
 constexpr char InductorParameter[] = "L";
 constexpr char CapacitorParameter[] = "C";
+constexpr char ResistorParameter[] = "R";
 constexpr char MlinParameter[] = "W";
+constexpr char MlinLengthParameter[] = "L";
 constexpr char HenryUnit[] = "henry";
 constexpr char FaradUnit[] = "farad";
+constexpr char OhmUnit[] = "ohm";
 constexpr char MeterUnit[] = "meter";
 
-// The editable mapping table: canonical element kind -> Qucs-S component
-// model, editable property (by name and 0-based property position) and the
-// schematic unit suffix used to spell the SI value. Substrate records and
-// every other kind are read-only in this bridge.
-struct KindMapping {
-  const char* kind;
-  const char* model;
+// One editable parameter of one canonical element kind: the canonical
+// parameter name, the 0-based property position in the component record and
+// the units (schema unit of the consumed value, schematic spelling suffix).
+struct ParameterMapping {
   const char* parameter;
   int propertyIndex;
   const char* unit;          // canonical schema unit of the consumed value
   const char* unitSuffix;    // schematic spelling suffix ("15.53 nH", "6 mm")
 };
 
+// The editable mapping table: canonical element kind -> Qucs-S component
+// model and its editable properties (by name and 0-based property position).
+// Substrate records and every other kind are read-only in this bridge.
+struct KindMapping {
+  const char* kind;
+  const char* model;
+  QList<ParameterMapping> parameters;
+};
+
 const KindMapping* kindMapping(const QString& kind)
 {
   static const QList<KindMapping> mappings = {
-      {"inductor", InductorModel, InductorParameter, 0, HenryUnit, "H"},
-      {"capacitor", CapacitorModel, CapacitorParameter, 0, FaradUnit, "F"},
-      {"mlin", MlinModel, MlinParameter, 1, MeterUnit, "m"},
+      {"inductor", InductorModel,
+       {{InductorParameter, 0, HenryUnit, "H"}}},
+      {"capacitor", CapacitorModel,
+       {{CapacitorParameter, 0, FaradUnit, "F"}}},
+      {"resistor", ResistorModel,
+       {{ResistorParameter, 0, OhmUnit, "Ohm"}}},
+      {"mlin", MlinModel,
+       {{MlinParameter, 1, MeterUnit, "m"},
+        {MlinLengthParameter, 2, MeterUnit, "m"}}},
   };
   for (const KindMapping& mapping : mappings) {
     if (kind == QLatin1String(mapping.kind)) return &mapping;
@@ -335,28 +351,29 @@ bool altawrParseCanonicalElements(const QString& jsonText,
         parameter.siValid = qIsFinite(parameter.siValue);
       }
 
-      // The value this import consumes (the L/C/W parameter of an
-      // inductor/capacitor/mlin element) must be a finite SI real in the
-      // schema unit, exactly as the export writes it. Anything else is
-      // structural damage and fails fast, naming the JSON path.
+      // The values this import consumes (the L/C/R parameters of an
+      // inductor/capacitor/resistor element and the W/L parameters of an
+      // mlin element) must be finite SI reals in the schema unit, exactly as
+      // the export writes them. Anything else is structural damage and fails
+      // fast, naming the JSON path.
       const KindMapping* mapping = kindMapping(element.kind);
-      const bool isConsumed =
-          mapping != nullptr &&
-          parameter.name == QLatin1String(mapping->parameter);
-      if (isConsumed) {
-        if (parameter.valueType != QLatin1String("real") || !parameter.siValid) {
-          *error = QObject::tr("canonical JSON path %1.value: expected a finite "
-                               "real number for the \"%2\" parameter of a %3")
-                       .arg(parameterPath, parameter.name, element.kind);
-          return false;
-        }
-        if (parameter.unit != QLatin1String(mapping->unit)) {
-          *error = QObject::tr("canonical JSON path %1.value: unit \"%2\" is not "
-                               "valid for the \"%3\" parameter of a %4 (expected "
-                               "\"%5\")")
-                       .arg(parameterPath, parameter.unit, parameter.name,
-                            element.kind, QLatin1String(mapping->unit));
-          return false;
+      if (mapping != nullptr) {
+        for (const ParameterMapping& consumed : mapping->parameters) {
+          if (parameter.name != QLatin1String(consumed.parameter)) continue;
+          if (parameter.valueType != QLatin1String("real") || !parameter.siValid) {
+            *error = QObject::tr("canonical JSON path %1.value: expected a finite "
+                                 "real number for the \"%2\" parameter of a %3")
+                         .arg(parameterPath, parameter.name, element.kind);
+            return false;
+          }
+          if (parameter.unit != QLatin1String(consumed.unit)) {
+            *error = QObject::tr("canonical JSON path %1.value: unit \"%2\" is not "
+                                 "valid for the \"%3\" parameter of a %4 (expected "
+                                 "\"%5\")")
+                         .arg(parameterPath, parameter.unit, parameter.name,
+                              element.kind, QLatin1String(consumed.unit));
+            return false;
+          }
         }
       }
       element.parameters.append(parameter);
@@ -393,23 +410,7 @@ AltawrImportPlan altawrPlanCanonicalImport(
                .arg(element.kind)});
       continue;
     }
-    const QString propertyName = QLatin1String(mapping->parameter);
     const QString expectedModel = QLatin1String(mapping->model);
-    const QString unitSuffix = QLatin1String(mapping->unitSuffix);
-
-    const AltawrCanonicalParameter* target = nullptr;
-    for (const AltawrCanonicalParameter& parameter : element.parameters) {
-      if (parameter.name == propertyName) {
-        target = &parameter;
-        break;
-      }
-    }
-    if (!target) {
-      plan.unmatched.append(
-          {element.id, element.kind,
-           QObject::tr("element carries no \"%1\" parameter").arg(propertyName)});
-      continue;
-    }
 
     const AltawrComponentSnapshot* component = byName.value(element.id, nullptr);
     if (!component) {
@@ -428,30 +429,47 @@ AltawrImportPlan altawrPlanCanonicalImport(
       continue;
     }
 
-    // The parser already guarantees a finite SI real for the consumed
-    // parameter; the certified importer additionally demands positivity.
-    if (!qIsFinite(target->siValue) || target->siValue <= 0.0) {
-      plan.unmatched.append(
-          {element.id, element.kind,
-           QObject::tr("\"%1\" value must be positive and finite")
-               .arg(propertyName)});
-      continue;
+    for (const ParameterMapping& mappingParameter : mapping->parameters) {
+      const QString propertyName = QLatin1String(mappingParameter.parameter);
+      const QString unitSuffix = QLatin1String(mappingParameter.unitSuffix);
+      const AltawrCanonicalParameter* target = nullptr;
+      for (const AltawrCanonicalParameter& parameter : element.parameters) {
+        if (parameter.name == propertyName) {
+          target = &parameter;
+          break;
+        }
+      }
+      const auto notMatched = [&](const QString& reason) {
+        plan.unmatched.append({element.id, element.kind, reason});
+      };
+      if (!target) {
+        notMatched(QObject::tr("element carries no \"%1\" parameter")
+                       .arg(propertyName));
+        break;
+      }
+      // The parser already guarantees a finite SI real for the consumed
+      // parameter; the certified importer additionally demands positivity.
+      if (!qIsFinite(target->siValue) || target->siValue <= 0.0) {
+        notMatched(QObject::tr("\"%1\" value must be positive and finite")
+                       .arg(propertyName));
+        break;
+      }
+      bool parseOk = false;
+      const double oldSi =
+          parseQucsQuantity(component->properties.value(propertyName), &parseOk);
+      if (parseOk && altawrCanonicalSiValueEquals(oldSi, target->siValue)) {
+        continue; // value is identical; leave the property string untouched
+      }
+      AltawrValueUpdate update;
+      update.componentName = component->name;
+      update.propertyName = propertyName;
+      update.propertyIndex = mappingParameter.propertyIndex;
+      update.expectedModel = expectedModel;
+      update.oldValue = component->properties.value(propertyName);
+      update.siValue = target->siValue;
+      update.newValue = altawrFormatCanonicalSiValue(target->siValue, unitSuffix);
+      plan.updates.append(update);
     }
-
-    bool parseOk = false;
-    const double oldSi =
-        parseQucsQuantity(component->properties.value(propertyName), &parseOk);
-    if (parseOk && altawrCanonicalSiValueEquals(oldSi, target->siValue)) {
-      continue; // value is identical; leave the property string untouched
-    }
-    AltawrValueUpdate update;
-    update.componentName = component->name;
-    update.propertyName = propertyName;
-    update.propertyIndex = mapping->propertyIndex;
-    update.oldValue = component->properties.value(propertyName);
-    update.siValue = target->siValue;
-    update.newValue = altawrFormatCanonicalSiValue(target->siValue, unitSuffix);
-    plan.updates.append(update);
   }
   return plan;
 }
@@ -541,11 +559,21 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
     snapshot.name = tokens.at(1).value;
 
     QList<QString> names;
+    int markingPairs = 0; // trailing AltAWR "Opt"/"OptL" pairs saved by this fork
     if (snapshot.model == QLatin1String(InductorModel)) {
       names = {QLatin1String(InductorParameter), QStringLiteral("I")};
+      markingPairs = 1;
     } else if (snapshot.model == QLatin1String(CapacitorModel)) {
       names = {QLatin1String(CapacitorParameter), QStringLiteral("V"),
                QStringLiteral("Symbol")};
+      markingPairs = 1;
+    } else if (snapshot.model == QLatin1String(ResistorModel)) {
+      // Saved properties R,Temp,Tc1,Tc2,Tnom,Symbol (resistor.cpp; Symbol
+      // keeps its name-based lookup, the AltAWR "Opt" pair is appended last).
+      names = {QLatin1String(ResistorParameter), QStringLiteral("Temp"),
+               QStringLiteral("Tc1"), QStringLiteral("Tc2"),
+               QStringLiteral("Tnom"), QStringLiteral("Symbol")};
+      markingPairs = 1;
     } else if (snapshot.model == QLatin1String(MlinModel)) {
       // Saved properties Subst,W,L,Model,DispModel,Temp; TranModel is saved
       // only by versions that know the property (Component::save writes all
@@ -557,15 +585,21 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
       if (propertyTokens >= 14) {
         names.append(QStringLiteral("TranModel"));
       }
+      // "Opt" (the W marking) then "OptL" (the L marking), in save order.
+      markingPairs = 2;
     }
     if (!names.isEmpty()) {
       const int propertyTokens = tokens.size() - 9;
       const int expectedTokens = names.size() * 2;
-      if (propertyTokens == expectedTokens + 2) {
-        // One trailing extra pair: the fork-native AltAWR "Opt" optimization
-        // marking property (always appended last by the L/C/MLIN components).
+      const int extraTokens = propertyTokens - expectedTokens;
+      if (extraTokens == 2) {
+        // One trailing extra pair: the first AltAWR marking property ("Opt").
         names.append(QStringLiteral("Opt"));
-      } else if (propertyTokens != expectedTokens) {
+      } else if (extraTokens == 4 && markingPairs == 2) {
+        // Two trailing extra pairs: "Opt" (W) and "OptL" (L).
+        names.append(QStringLiteral("Opt"));
+        names.append(QStringLiteral("OptL"));
+      } else if (extraTokens != 0) {
         *error = QObject::tr("schematic line %1: component \"%2\" has %3 "
                              "property tokens, expected %4")
                      .arg(lineNumber)
@@ -631,24 +665,17 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
     if (!pending.contains(name)) continue;
 
     const AltawrValueUpdate* update = pending.value(name);
-    // The editable property identifies the component model: "L"/"C" for the
-    // lumped kinds, "W" for MLIN. The value token sits at the property's own
-    // position (9 + 2*index) in the record.
-    QString plannedModel;
-    if (update->propertyName == QLatin1String(InductorParameter)) {
-      plannedModel = QLatin1String(InductorModel);
-    } else if (update->propertyName == QLatin1String(CapacitorParameter)) {
-      plannedModel = QLatin1String(CapacitorModel);
-    } else if (update->propertyName == QLatin1String(MlinParameter)) {
-      plannedModel = QLatin1String(MlinModel);
-    }
-    if (tokens.at(0).value != plannedModel) {
+    // The plan carries the expected component model (the identity contract of
+    // the export), so the "L" property of an MLIN no longer collides with the
+    // "L" property of an inductor: the value token sits at the property's own
+    // position (9 + 2*index) in the record and the model must match exactly.
+    if (tokens.at(0).value != update->expectedModel) {
       *error = QObject::tr("schematic line %1: component \"%2\" has model "
                            "\"%3\", planned model \"%4\"")
                    .arg(lineNumber)
                    .arg(name)
                    .arg(tokens.at(0).value)
-                   .arg(plannedModel);
+                   .arg(update->expectedModel);
       return false;
     }
     const int valueTokenIndex = 9 + 2 * update->propertyIndex;
@@ -682,20 +709,28 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
 bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
                            QList<AltawrOptMark>* marks, QString* error)
 {
-  // model -> (canonical parameter name, 0-based index of that parameter's
-  // property, number of property pairs of the upstream profile). The Opt
-  // marking is the pair after the profile pairs.
-  struct OptTarget {
-    const char* model;
+  // model -> (number of property pairs of the upstream profile, the AltAWR
+  // marking properties in save order: canonical parameter name + 0-based
+  // index of that parameter's property). The marking pairs are the trailing
+  // pairs after the profile pairs ("Opt" first; MLIN adds "OptL" second).
+  struct OptMarking {
     const char* parameter;
     int propertyIndex;
+  };
+  struct OptTarget {
+    const char* model;
     int profilePairs;
+    QList<OptMarking> markings;
   };
   static const QList<OptTarget> targets = {
-      {InductorModel, InductorParameter, 0, 2},   // L, I
-      {CapacitorModel, CapacitorParameter, 0, 3}, // C, V, Symbol
-      {MlinModel, MlinParameter, 1, 7},           // Subst, W, L, Model,
-                                                  // DispModel, Temp, TranModel
+      {InductorModel, 2, {{InductorParameter, 0}}},    // L, I
+      {CapacitorModel, 3, {{CapacitorParameter, 0}}},  // C, V, Symbol
+      {ResistorModel, 6, {{ResistorParameter, 0}}},    // R, Temp, Tc1, Tc2,
+                                                       // Tnom, Symbol
+      {MlinModel, 7,                                   // Subst, W, L, Model,
+                                                       // DispModel, Temp,
+                                                       // TranModel
+       {{MlinParameter, 1}, {MlinLengthParameter, 2}}},
   };
 
   QStringList outLines = schText.split(QLatin1Char('\n'));
@@ -729,24 +764,32 @@ bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
       }
     }
     if (!target) continue;
-    if (tokens.size() != 9 + 2 * target->profilePairs + 2) continue; // no Opt pair
+    const int extraTokens = tokens.size() - 9 - 2 * target->profilePairs;
+    if (extraTokens <= 0 || extraTokens % 2 != 0) continue; // no marking pair
+    const int markingPairs = extraTokens / 2;
+    if (markingPairs > target->markings.size()) continue;
 
-    AltawrOptMark mark;
-    mark.componentName = tokens.at(1).value;
-    mark.model = model;
-    mark.parameterName = QLatin1String(target->parameter);
-    mark.propertyText = tokens.at(9 + 2 * target->propertyIndex).value;
-    mark.optText = tokens.at(tokens.size() - 2).value;
-    marks->append(mark);
+    for (int index = 0; index < markingPairs; ++index) {
+      const OptMarking& marking = target->markings.at(index);
+      AltawrOptMark mark;
+      mark.componentName = tokens.at(1).value;
+      mark.model = model;
+      mark.parameterName = QLatin1String(marking.parameter);
+      mark.propertyText = tokens.at(9 + 2 * marking.propertyIndex).value;
+      mark.optText =
+          tokens.at(9 + 2 * (target->profilePairs + index)).value;
+      marks->append(mark);
+    }
 
-    // Strip the trailing Opt pair so the text matches the upstream property
-    // profile; then trim the separator space that preceded it.
-    const TextToken& valueToken = tokens.at(tokens.size() - 2);
-    const TextToken& displayToken = tokens.at(tokens.size() - 1);
-    line.remove(valueToken.begin, displayToken.end - valueToken.begin);
-    int cut = valueToken.begin;
+    // Strip the trailing marking pairs so the text matches the upstream
+    // property profile; then trim the separator space that preceded them.
+    const TextToken& firstValueToken = tokens.at(9 + 2 * target->profilePairs);
+    const TextToken& lastDisplayToken = tokens.at(tokens.size() - 1);
+    line.remove(firstValueToken.begin,
+                lastDisplayToken.end - firstValueToken.begin);
+    int cut = firstValueToken.begin;
     while (cut > 0 && line.at(cut - 1).isSpace()) --cut;
-    line.remove(cut, valueToken.begin - cut);
+    line.remove(cut, firstValueToken.begin - cut);
   }
   if (!insideComponents) {
     *error = QObject::tr("schematic text has no <Components> section");
