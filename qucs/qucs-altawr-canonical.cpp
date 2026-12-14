@@ -36,10 +36,39 @@ namespace {
 
 constexpr char InductorModel[] = "L";
 constexpr char CapacitorModel[] = "C";
+constexpr char MlinModel[] = "MLIN";
 constexpr char InductorParameter[] = "L";
 constexpr char CapacitorParameter[] = "C";
+constexpr char MlinParameter[] = "W";
 constexpr char HenryUnit[] = "henry";
 constexpr char FaradUnit[] = "farad";
+constexpr char MeterUnit[] = "meter";
+
+// The editable mapping table: canonical element kind -> Qucs-S component
+// model, editable property (by name and 0-based property position) and the
+// schematic unit suffix used to spell the SI value. Substrate records and
+// every other kind are read-only in this bridge.
+struct KindMapping {
+  const char* kind;
+  const char* model;
+  const char* parameter;
+  int propertyIndex;
+  const char* unit;          // canonical schema unit of the consumed value
+  const char* unitSuffix;    // schematic spelling suffix ("15.53 nH", "6 mm")
+};
+
+const KindMapping* kindMapping(const QString& kind)
+{
+  static const QList<KindMapping> mappings = {
+      {"inductor", InductorModel, InductorParameter, 0, HenryUnit, "H"},
+      {"capacitor", CapacitorModel, CapacitorParameter, 0, FaradUnit, "F"},
+      {"mlin", MlinModel, MlinParameter, 1, MeterUnit, "m"},
+  };
+  for (const KindMapping& mapping : mappings) {
+    if (kind == QLatin1String(mapping.kind)) return &mapping;
+  }
+  return nullptr;
+}
 
 struct TextToken {
   QString value;
@@ -190,15 +219,7 @@ double parseQucsQuantity(const QString& raw, bool* ok)
   return value;
 }
 
-QString expectedUnitForKind(const QString& kind)
-{
-  if (kind == QLatin1String("inductor")) return QLatin1String(HenryUnit);
-  if (kind == QLatin1String("capacitor")) return QLatin1String(FaradUnit);
-  return QString();
-}
-
 } // namespace
-
 bool altawrParseCanonicalElements(const QString& jsonText,
                                   QList<AltawrCanonicalElement>* elements,
                                   QString* error)
@@ -263,7 +284,6 @@ bool altawrParseCanonicalElements(const QString& jsonText,
       return false;
     }
     const QJsonArray parameterArray = parameters.toArray();
-    const QString expectedUnit = expectedUnitForKind(element.kind);
     for (int j = 0; j < parameterArray.size(); ++j) {
       const QString parameterPath =
           QStringLiteral("%1.parameters[%2]").arg(elementPath).arg(j);
@@ -296,29 +316,33 @@ bool altawrParseCanonicalElements(const QString& jsonText,
         return false;
       }
       parameter.valueType = type.toString();
-      const QJsonValue unit = valueObject.value(QLatin1String("unit"));
-      if (!unit.isString()) {
-        *error = QObject::tr("canonical JSON path %1.unit: expected a string")
-                     .arg(parameterPath);
-        return false;
+      // The schema unit belongs to the numeric spellings only: integer and
+      // real values carry a unit, text and boolean values do not (e.g. the
+      // MLIN MSUB substrate reference). Unknown extra keys stay tolerated.
+      if (parameter.valueType == QLatin1String("real") ||
+          parameter.valueType == QLatin1String("integer")) {
+        const QJsonValue unit = valueObject.value(QLatin1String("unit"));
+        if (!unit.isString()) {
+          *error = QObject::tr("canonical JSON path %1.unit: expected a string")
+                       .arg(parameterPath);
+          return false;
+        }
+        parameter.unit = unit.toString();
       }
-      parameter.unit = unit.toString();
       const QJsonValue number = valueObject.value(QLatin1String("value"));
       if (number.isDouble()) {
         parameter.siValue = number.toDouble();
         parameter.siValid = qIsFinite(parameter.siValue);
       }
 
-      // The value this import consumes (the L/C parameter of an
-      // inductor/capacitor element) must be a finite SI real in the schema
-      // unit, exactly as the export writes it. Anything else is structural
-      // damage and fails fast, naming the JSON path.
+      // The value this import consumes (the L/C/W parameter of an
+      // inductor/capacitor/mlin element) must be a finite SI real in the
+      // schema unit, exactly as the export writes it. Anything else is
+      // structural damage and fails fast, naming the JSON path.
+      const KindMapping* mapping = kindMapping(element.kind);
       const bool isConsumed =
-          !expectedUnit.isEmpty() &&
-          parameter.name ==
-              QLatin1String(element.kind == QLatin1String("inductor")
-                                ? InductorParameter
-                                : CapacitorParameter);
+          mapping != nullptr &&
+          parameter.name == QLatin1String(mapping->parameter);
       if (isConsumed) {
         if (parameter.valueType != QLatin1String("real") || !parameter.siValid) {
           *error = QObject::tr("canonical JSON path %1.value: expected a finite "
@@ -326,12 +350,12 @@ bool altawrParseCanonicalElements(const QString& jsonText,
                        .arg(parameterPath, parameter.name, element.kind);
           return false;
         }
-        if (parameter.unit != expectedUnit) {
+        if (parameter.unit != QLatin1String(mapping->unit)) {
           *error = QObject::tr("canonical JSON path %1.value: unit \"%2\" is not "
                                "valid for the \"%3\" parameter of a %4 (expected "
                                "\"%5\")")
                        .arg(parameterPath, parameter.unit, parameter.name,
-                            element.kind, expectedUnit);
+                            element.kind, QLatin1String(mapping->unit));
           return false;
         }
       }
@@ -361,21 +385,17 @@ AltawrImportPlan altawrPlanCanonicalImport(
 
   AltawrImportPlan plan;
   for (const AltawrCanonicalElement& element : elements) {
-    const QString expectedUnit = expectedUnitForKind(element.kind);
-    if (expectedUnit.isEmpty()) {
+    const KindMapping* mapping = kindMapping(element.kind);
+    if (!mapping) {
       plan.unmatched.append(
           {element.id, element.kind,
            QObject::tr("element kind \"%1\" has no Qucs-S component counterpart")
                .arg(element.kind)});
       continue;
     }
-    const bool inductor = element.kind == QLatin1String("inductor");
-    const QString propertyName =
-        QLatin1String(inductor ? InductorParameter : CapacitorParameter);
-    const QString expectedModel =
-        QLatin1String(inductor ? InductorModel : CapacitorModel);
-    const QString unitSuffix = inductor ? QStringLiteral("H")
-                                        : QStringLiteral("F");
+    const QString propertyName = QLatin1String(mapping->parameter);
+    const QString expectedModel = QLatin1String(mapping->model);
+    const QString unitSuffix = QLatin1String(mapping->unitSuffix);
 
     const AltawrCanonicalParameter* target = nullptr;
     for (const AltawrCanonicalParameter& parameter : element.parameters) {
@@ -427,6 +447,7 @@ AltawrImportPlan altawrPlanCanonicalImport(
     AltawrValueUpdate update;
     update.componentName = component->name;
     update.propertyName = propertyName;
+    update.propertyIndex = mapping->propertyIndex;
     update.oldValue = component->properties.value(propertyName);
     update.siValue = target->siValue;
     update.newValue = altawrFormatCanonicalSiValue(target->siValue, unitSuffix);
@@ -525,6 +546,17 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
     } else if (snapshot.model == QLatin1String(CapacitorModel)) {
       names = {QLatin1String(CapacitorParameter), QStringLiteral("V"),
                QStringLiteral("Symbol")};
+    } else if (snapshot.model == QLatin1String(MlinModel)) {
+      // Saved properties Subst,W,L,Model,DispModel,Temp; TranModel is saved
+      // only by versions that know the property (Component::save writes all
+      // of Props, legacy files stop at Temp).
+      names = {QStringLiteral("Subst"), QLatin1String(MlinParameter),
+               QStringLiteral("L"), QStringLiteral("Model"),
+               QStringLiteral("DispModel"), QStringLiteral("Temp")};
+      const int propertyTokens = tokens.size() - 9;
+      if (propertyTokens == 14) {
+        names.append(QStringLiteral("TranModel"));
+      }
     }
     if (!names.isEmpty()) {
       const int propertyTokens = tokens.size() - 9;
@@ -594,9 +626,17 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
     if (!pending.contains(name)) continue;
 
     const AltawrValueUpdate* update = pending.value(name);
-    const QString plannedModel = update->propertyName == QLatin1String("L")
-                                     ? QLatin1String(InductorModel)
-                                     : QLatin1String(CapacitorModel);
+    // The editable property identifies the component model: "L"/"C" for the
+    // lumped kinds, "W" for MLIN. The value token sits at the property's own
+    // position (9 + 2*index) in the record.
+    QString plannedModel;
+    if (update->propertyName == QLatin1String(InductorParameter)) {
+      plannedModel = QLatin1String(InductorModel);
+    } else if (update->propertyName == QLatin1String(CapacitorParameter)) {
+      plannedModel = QLatin1String(CapacitorModel);
+    } else if (update->propertyName == QLatin1String(MlinParameter)) {
+      plannedModel = QLatin1String(MlinModel);
+    }
     if (tokens.at(0).value != plannedModel) {
       *error = QObject::tr("schematic line %1: component \"%2\" has model "
                            "\"%3\", planned model \"%4\"")
@@ -606,7 +646,9 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
                    .arg(plannedModel);
       return false;
     }
-    if (tokens.size() < 11 || !tokens.at(9).quoted) {
+    const int valueTokenIndex = 9 + 2 * update->propertyIndex;
+    if (tokens.size() < valueTokenIndex + 1 ||
+        !tokens.at(valueTokenIndex).quoted) {
       *error = QObject::tr("schematic line %1: component \"%2\" has no quoted "
                            "\"%3\" property value to replace")
                    .arg(lineNumber)
@@ -614,7 +656,7 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
                    .arg(update->propertyName);
       return false;
     }
-    const TextToken valueToken = tokens.at(9);
+    const TextToken valueToken = tokens.at(valueTokenIndex);
     line.remove(valueToken.begin, valueToken.end - valueToken.begin);
     line.insert(valueToken.begin, quotedPropertyValue(update->newValue));
     pending.remove(name);
