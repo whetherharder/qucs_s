@@ -1116,13 +1116,368 @@ void runOptScenarios(const QString& lpfOptPath, const QString& msubOptPath,
   }
 }
 
+// Resistor scenarios on the r_opt fixture: the marked R exports "ohm"
+// metadata, unmarked and legacy resistors stay metadata-free, the import-back
+// applies patched R values to the R property, and the re-export confirms the
+// new resistance.
+void runResistorScenarios(const QString& schPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+  const QString schText = readFileOrDie(schPath);
+
+  // ---- export: marked R carries ohm metadata, others stay clean ---------
+  const QString jsonPath = dir.filePath("r_opt.altawr.json");
+  QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("export of the Opt-marked resistor succeeds (error: %1)")
+            .arg(error));
+  const QString jsonText = readFileOrDie(jsonPath);
+
+  bool rOk = false;
+  checkNear(elementParameterSi(jsonText, QLatin1String("R1"),
+                               QLatin1String("R"), &rOk),
+            50.0, "R1 R exports in SI ohms");
+  check(rOk, "exported JSON has R1 R");
+
+  bool metaOk = false;
+  const QJsonArray r1Meta =
+      elementMetadata(jsonText, QLatin1String("R1"), &metaOk);
+  check(metaOk, "R1 carries parameter_metadata");
+  checkEqInt(r1Meta.size(), 1, "R1 metadata has one entry");
+  const QJsonObject r1 = namedMetadata(r1Meta, QLatin1String("R"));
+  check(!r1.isEmpty(), "R1 metadata names the \"R\" parameter");
+  checkNear(r1.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            50.0, "R1 metadata display value");
+  checkEqString(r1.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("Ohm"), "R1 metadata display unit");
+  const QJsonObject r1Opt = r1.value(QLatin1String("optimization")).toObject();
+  check(!r1Opt.isEmpty(), "R1 metadata carries optimization");
+  check(r1Opt.value(QLatin1String("optimize")).toBool(false),
+        "R1 optimization optimize=true");
+  check(!r1Opt.contains(QLatin1String("bounded")),
+        "bounded R1 omits the bounded key");
+  checkEqString(r1Opt.value(QLatin1String("minimum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("ohm"), "R1 minimum unit");
+  checkNear(r1Opt.value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            10.0, "R1 minimum value");
+  checkEqString(r1Opt.value(QLatin1String("maximum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("ohm"), "R1 maximum unit");
+  checkNear(r1Opt.value(QLatin1String("maximum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            100.0, "R1 maximum value");
+  checkEqString(r1Opt.value(QLatin1String("display_minimum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("Ohm"), "R1 display minimum unit");
+  checkEqString(r1Opt.value(QLatin1String("display_maximum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("Ohm"), "R1 display maximum unit");
+
+  // unmarked resistors (empty Opt pair or legacy line) stay metadata-free
+  for (const QString& id : {QStringLiteral("R2"), QStringLiteral("R3")}) {
+    elementMetadata(jsonText, id, &metaOk);
+    check(!metaOk,
+          QStringLiteral("%1 has no parameter_metadata").arg(id));
+  }
+
+  // ---- snapshots recover the resistor properties ------------------------
+  QList<AltawrComponentSnapshot> components;
+  error.clear();
+  check(altawrSnapshotsFromSchematicText(schText, &components, &error),
+        QStringLiteral("snapshots parse the resistor fixture (%1)").arg(error));
+  const AltawrComponentSnapshot* r1Snap = nullptr;
+  const AltawrComponentSnapshot* r2Snap = nullptr;
+  const AltawrComponentSnapshot* r3Snap = nullptr;
+  for (const AltawrComponentSnapshot& snapshot : components) {
+    if (snapshot.name == QLatin1String("R1")) r1Snap = &snapshot;
+    if (snapshot.name == QLatin1String("R2")) r2Snap = &snapshot;
+    if (snapshot.name == QLatin1String("R3")) r3Snap = &snapshot;
+  }
+  check(r1Snap && r2Snap && r3Snap, "snapshots contain R1, R2 and R3");
+  if(r1Snap) {
+    checkEqString(r1Snap->model, QLatin1String("R"), "R1 model");
+    checkEqString(r1Snap->properties.value(QLatin1String("R")),
+                  QLatin1String("50 Ohm"), "R1 resistance string");
+    checkEqString(r1Snap->properties.value(QLatin1String("Opt")),
+                  QLatin1String("#10 50 100"), "R1 Opt text round trip");
+  }
+  if(r2Snap) {
+    checkEqString(r2Snap->properties.value(QLatin1String("Opt")),
+                  QString(), "R2 empty Opt text round trip");
+  }
+  if(r3Snap) {
+    check(!r3Snap->properties.contains(QLatin1String("Opt")),
+          "legacy R3 line has no Opt property");
+  }
+
+  // ---- patched R import-back touches only the R token -------------------
+  const QString patchedJson = patchCanonicalParameter(
+      jsonText, QLatin1String("R1"), QLatin1String("R"), 30.0);
+  const QString patchedBoth = patchCanonicalParameter(
+      patchedJson, QLatin1String("R2"), QLatin1String("R"), 60.0);
+  QList<AltawrCanonicalElement> patchedElements;
+  check(altawrParseCanonicalElements(patchedBoth, &patchedElements, &error),
+        "patched resistor JSON parses");
+  const AltawrImportPlan plan =
+      altawrPlanCanonicalImport(patchedElements, components);
+  checkEqInt(plan.updates.size(), 2, "patched resistor plan has 2 updates");
+  checkEqInt(plan.unmatched.size(), 0,
+             "patched resistor plan has no unmatched elements");
+  const AltawrValueUpdate* r1Update =
+      findUpdate(plan, QLatin1String("R1"));
+  const AltawrValueUpdate* r2Update =
+      findUpdate(plan, QLatin1String("R2"));
+  check(r1Update != nullptr && r2Update != nullptr,
+        "patched resistor plan updates R1 and R2");
+  if(r1Update) {
+    checkEqString(r1Update->propertyName, QLatin1String("R"),
+                  "R1 update property");
+    checkEqInt(r1Update->propertyIndex, 0, "R1 R sits at property index 0");
+    checkEqString(r1Update->expectedModel, QLatin1String("R"),
+                  "R1 update expected model");
+    checkEqString(r1Update->oldValue, QLatin1String("50 Ohm"),
+                  "R1 update old value");
+    checkEqString(r1Update->newValue,
+                  altawrFormatCanonicalSiValue(30.0, QStringLiteral("Ohm")),
+                  "R1 update new value");
+    checkNear(r1Update->siValue, 30.0, "R1 update SI value");
+  }
+  if(r2Update) {
+    checkEqString(r2Update->oldValue, QLatin1String("50 Ohm"),
+                  "R2 update old value");
+    checkEqString(r2Update->newValue,
+                  altawrFormatCanonicalSiValue(60.0, QStringLiteral("Ohm")),
+                  "R2 update new value");
+  }
+
+  QString patchedText;
+  check(altawrApplyPlanToSchematicText(schText, plan, &patchedText, &error),
+        "patched resistor apply succeeds");
+  check(patchedText.contains(QLatin1String("\"30 Ohm\" 1 \"26.85\"")),
+        "resistor R1 token is replaced");
+  check(patchedText.contains(QLatin1String("\"60 Ohm\" 1 \"26.85\"")),
+        "resistor R2 token is replaced");
+  check(patchedText.contains(QLatin1String("\"#10 50 100\" 0>")),
+        "resistor import-back keeps the Opt pair");
+  check(patchedText.contains(QLatin1String("<R R3 1 250 250")),
+        "resistor R3 line stays untouched");
+
+  // ---- the patched schematic re-exports with the patched resistance -----
+  const QString patchedSchPath = dir.filePath("r_opt_patched.sch");
+  {
+    QFile out(patchedSchPath);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "patched resistor file opens for writing");
+    out.write(patchedText.toUtf8());
+    out.flush();
+  }
+  const QString patchedJsonPath = dir.filePath("r_opt_patched.altawr.json");
+  error = altawrBridgeExportCanonicalJson(patchedSchPath, patchedJsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("re-export of the patched resistor succeeds (error: %1)")
+            .arg(error));
+  bool reOk = false;
+  checkNear(elementParameterSi(readFileOrDie(patchedJsonPath),
+                               QLatin1String("R1"), QLatin1String("R"), &reOk),
+            30.0, "re-exported R1 R equals the patched resistance");
+  check(reOk, "re-exported resistor JSON has R1");
+  checkNear(elementParameterSi(readFileOrDie(patchedJsonPath),
+                               QLatin1String("R2"), QLatin1String("R"), &reOk),
+            60.0, "re-exported R2 R equals the patched resistance");
+  checkNear(elementParameterSi(readFileOrDie(patchedJsonPath),
+                               QLatin1String("R3"), QLatin1String("R"), &reOk),
+            50.0, "re-exported R3 R is unchanged");
+
+  // the re-exported R1 metadata follows the new current value (nominal rule)
+  const QJsonObject r1Re = namedMetadata(
+      elementMetadata(readFileOrDie(patchedJsonPath),
+                      QLatin1String("R1"), &metaOk),
+      QLatin1String("R"));
+  check(metaOk && !r1Re.isEmpty(), "re-exported R1 keeps R metadata");
+  checkNear(r1Re.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            30.0, "re-exported R1 metadata follows the new current value");
+  checkEqString(r1Re.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("Ohm"), "re-exported R1 display unit");
+  checkNear(r1Re.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            10.0, "re-exported R1 bounds stay at the Opt text");
+
+  // ---- unusable R values go to the not-matched list ---------------------
+  {
+    const QString negative = patchCanonicalParameter(
+        jsonText, QLatin1String("R1"), QLatin1String("R"), -5.0);
+    QList<AltawrCanonicalElement> negativeElements;
+    check(altawrParseCanonicalElements(negative, &negativeElements, &error),
+          "negative R JSON parses");
+    const AltawrImportPlan negativePlan =
+        altawrPlanCanonicalImport(negativeElements, components);
+    checkEqInt(negativePlan.updates.size(), 0,
+               "negative R produces no update");
+    check(hasUnmatched(negativePlan, QLatin1String("R1")),
+          "negative R is not matched");
+  }
+}
+
+// MLIN length scenarios on the msub_mlin_lopt fixture: the "OptL" marking
+// exports L metadata next to the W metadata, the import-back of a patched L
+// touches only the L property token, and the re-export confirms the new
+// length while W and both Opt pairs stay untouched.
+void runMlinLengthScenarios(const QString& schPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+  const QString schText = readFileOrDie(schPath);
+
+  const QString jsonPath = dir.filePath("msub_mlin_lopt.altawr.json");
+  QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("export of the W+L-marked msub succeeds (error: %1)")
+            .arg(error));
+  const QString jsonText = readFileOrDie(jsonPath);
+
+  bool metaOk = false;
+  const QJsonArray tlMeta =
+      elementMetadata(jsonText, QLatin1String("TL1"), &metaOk);
+  check(metaOk, "TL1 carries parameter_metadata");
+  checkEqInt(tlMeta.size(), 2, "TL1 metadata has W and L entries");
+  const QJsonObject tlW = namedMetadata(tlMeta, QLatin1String("W"));
+  const QJsonObject tlL = namedMetadata(tlMeta, QLatin1String("L"));
+  check(!tlW.isEmpty(), "TL1 metadata names the \"W\" parameter");
+  check(!tlL.isEmpty(), "TL1 metadata names the \"L\" parameter");
+  checkNear(tlL.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            5.0, "TL1 L metadata display value");
+  checkEqString(tlL.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("mm"), "TL1 L metadata display unit");
+  checkEqString(tlL.value(QLatin1String("optimization")).toObject()
+                    .value(QLatin1String("minimum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("meter"), "TL1 L minimum unit");
+  checkNear(tlL.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            1e-3, "TL1 L minimum value");
+  checkNear(tlL.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("maximum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            2e-2, "TL1 L maximum value");
+  checkNear(tlW.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            2e-3, "TL1 W minimum stays at the Opt text");
+
+  // ---- snapshots recover the Opt and OptL texts -------------------------
+  QList<AltawrComponentSnapshot> components;
+  error.clear();
+  check(altawrSnapshotsFromSchematicText(schText, &components, &error),
+        QStringLiteral("snapshots parse the W+L-marked msub (%1)").arg(error));
+  const AltawrComponentSnapshot* tlSnap = nullptr;
+  for (const AltawrComponentSnapshot& snapshot : components) {
+    if (snapshot.name == QLatin1String("TL1")) tlSnap = &snapshot;
+  }
+  check(tlSnap != nullptr, "snapshots contain TL1");
+  if(tlSnap) {
+    checkEqString(tlSnap->properties.value(QLatin1String("Opt")),
+                  QLatin1String("#2mm 6mm 12mm"), "TL1 Opt text round trip");
+    checkEqString(tlSnap->properties.value(QLatin1String("OptL")),
+                  QLatin1String("#1mm 5mm 20mm"), "TL1 OptL text round trip");
+    checkEqString(tlSnap->properties.value(QLatin1String("L")),
+                  QLatin1String("5 mm"), "TL1 L survives the round trip");
+  }
+
+  // ---- patched L import-back touches only the L token -------------------
+  const QString patchedJson = patchCanonicalParameter(
+      jsonText, QLatin1String("TL1"), QLatin1String("L"), 8e-3);
+  QList<AltawrCanonicalElement> patchedElements;
+  check(altawrParseCanonicalElements(patchedJson, &patchedElements, &error),
+        "patched W+L msub JSON parses");
+  const AltawrImportPlan plan =
+      altawrPlanCanonicalImport(patchedElements, components);
+  checkEqInt(plan.updates.size(), 1, "patched W+L msub plan has 1 update");
+  checkEqInt(plan.unmatched.size(), 0,
+             "patched W+L msub plan has no unmatched elements");
+  if(!plan.updates.isEmpty()) {
+    const AltawrValueUpdate& update = plan.updates.first();
+    checkEqString(update.propertyName, QLatin1String("L"),
+                  "msub L update property");
+    checkEqInt(update.propertyIndex, 2, "msub L sits at property index 2");
+    checkEqString(update.expectedModel, QLatin1String("MLIN"),
+                  "msub L update expected model (not the inductor L)");
+    checkEqString(update.oldValue, QLatin1String("5 mm"),
+                  "msub L update old value");
+    checkEqString(update.newValue,
+                  altawrFormatCanonicalSiValue(8e-3, QStringLiteral("m")),
+                  "msub L update new value");
+  }
+
+  QString patchedText;
+  check(altawrApplyPlanToSchematicText(schText, plan, &patchedText, &error),
+        "patched W+L msub apply succeeds");
+  check(patchedText.contains(QLatin1String("\"6 mm\" 1 \"8 mm\" 1")),
+        "msub import-back replaces only the L token");
+  check(patchedText.contains(QLatin1String("\"#2mm 6mm 12mm\" 0 "
+                                          "\"#1mm 5mm 20mm\" 0>")),
+        "msub import-back keeps both Opt pairs");
+
+  // ---- the patched schematic re-exports with the patched length --------
+  const QString patchedSchPath = dir.filePath("msub_mlin_lopt_patched.sch");
+  {
+    QFile out(patchedSchPath);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "patched W+L msub file opens for writing");
+    out.write(patchedText.toUtf8());
+    out.flush();
+  }
+  const QString patchedJsonPath =
+      dir.filePath("msub_mlin_lopt_patched.altawr.json");
+  error = altawrBridgeExportCanonicalJson(patchedSchPath, patchedJsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("re-export of the patched W+L msub succeeds "
+                       "(error: %1)").arg(error));
+  const QString reJson = readFileOrDie(patchedJsonPath);
+  bool reOk = false;
+  checkNear(elementParameterSi(reJson, QLatin1String("TL1"),
+                               QLatin1String("L"), &reOk),
+            8e-3, "re-exported TL1 L equals the patched length");
+  check(reOk, "re-exported W+L JSON has TL1 L");
+  checkNear(elementParameterSi(reJson, QLatin1String("TL1"),
+                               QLatin1String("W"), &reOk),
+            6e-3, "re-exported TL1 W is unchanged");
+  const QJsonObject tlLRe = namedMetadata(
+      elementMetadata(reJson, QLatin1String("TL1"), &metaOk),
+      QLatin1String("L"));
+  check(metaOk && !tlLRe.isEmpty(), "re-exported TL1 keeps L metadata");
+  checkNear(tlLRe.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            8.0, "re-exported TL1 L metadata follows the new current value");
+  checkEqString(tlLRe.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("mm"), "re-exported TL1 L display unit");
+}
+
 int main(int argc, char *argv[])
 {
   QCoreApplication app(argc, argv);
-  if(argc < 6) {
+  if(argc < 8) {
     std::fprintf(stderr, "usage: altawr_bridge_test <lumped.sch> "
                          "<msub_mlin.sch> <lpf_opt.sch> <msub_mlin_opt.sch> "
-                         "<lpf_opt_bad.sch>\n");
+                         "<lpf_opt_bad.sch> <r_opt.sch> "
+                         "<msub_mlin_lopt.sch>\n");
     return 2;
   }
   runLumpedScenarios(QString::fromLocal8Bit(argv[1]));
@@ -1130,6 +1485,8 @@ int main(int argc, char *argv[])
   runOptScenarios(QString::fromLocal8Bit(argv[3]),
                   QString::fromLocal8Bit(argv[4]),
                   QString::fromLocal8Bit(argv[5]));
+  runResistorScenarios(QString::fromLocal8Bit(argv[6]));
+  runMlinLengthScenarios(QString::fromLocal8Bit(argv[7]));
 
   if(failures != 0) {
     std::printf("altawr_bridge_test: %d/%d checks FAILED\n", failures,
@@ -1142,7 +1499,9 @@ int main(int argc, char *argv[])
               "list; microstrip substrate export, W import-back, re-export; "
               "Opt markings: bounded/unbounded metadata, unmarked components, "
               "text round trip, import-back on marked files, malformed and "
-              "out-of-bounds fail-fast)\n",
+              "out-of-bounds fail-fast; resistor export with ohm metadata, "
+              "R import-back and re-export; MLIN OptL length marking export, "
+              "L import-back and re-export)\n",
               checks);
   return 0;
 }

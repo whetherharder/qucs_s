@@ -101,7 +101,9 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_opt.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/r_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_lopt.sch")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of
   # Opt-marked schematics is consumed by the real altawr core canonical JSON
@@ -127,7 +129,9 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   add_test(NAME altawr_opt_e2e_test
       COMMAND altawr_opt_e2e_test
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_opt.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/r_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_lopt.sch")
   if(NOT MSVC)
     target_compile_options(altawr_bridge_test PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(altawr_opt_e2e_test PRIVATE -Wall -Wextra -Wpedantic)

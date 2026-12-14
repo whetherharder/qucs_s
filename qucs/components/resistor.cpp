@@ -44,11 +44,22 @@ Resistor::Resistor(bool european)
   Props.append(b.property("Tnom", "26.85",
     QObject::tr("temperature at which parameters were extracted (Qucsator only)")));
 
-  // this must be the last property in the list !!!
+  // Symbol must stay addressable by name (the european/US decision below
+  // reads it via getProperty), but it no longer has to be physically last:
+  // the fork-native AltAWR "Opt" optimization marking is appended after it.
   b.hidden().simulator(spicecompat::simAll);
   Props.append(b.property("Symbol", "european",
         QObject::tr("schematic symbol")+" [european, US]"));
-  if(!european)  Props.back()->Value = "US";
+  if(!european)  getProperty("Symbol")->Value = "US";
+
+  // AltAWR optimization marking (last property: the bridge lifts this
+  // trailing pair into canonical parameter_metadata on export; it marks the
+  // R property, the canonical "resistor" resistance parameter).
+  b.hidden().simulator(spicecompat::simAll);
+  Props.append(b.property("Opt", "",
+    QObject::tr("AltAWR optimization of R: '#min nominal max' bounds in "
+    "Ohms, e.g. '#10 50 100'; single backslash for unbounded; "
+    "empty for none")));
 
   createSymbol();
   tx = x1+4;
@@ -61,7 +72,7 @@ Resistor::Resistor(bool european)
 // -------------------------------------------------------
 Component* Resistor::newOne()
 {
-  return new Resistor(Props.back()->Value != "US");
+  return new Resistor(getProperty("Symbol")->Value != "US");
 }
 
 QString Resistor::spice_netlist(spicecompat::SpiceDialect dialect /* = spicecompat::SPICEDefault */)
@@ -119,7 +130,7 @@ QString Resistor::va_code()
 // -------------------------------------------------------
 void Resistor::createSymbol()
 {
-  if(Props.back()->Value != "US") {
+  if(getProperty("Symbol")->Value != "US") {
     Lines.append(new qucs::Line(-18, -9, 18, -9,QPen(Qt::darkBlue,2)));
     Lines.append(new qucs::Line( 18, -9, 18,  9,QPen(Qt::darkBlue,2)));
     Lines.append(new qucs::Line( 18,  9,-18,  9,QPen(Qt::darkBlue,2)));

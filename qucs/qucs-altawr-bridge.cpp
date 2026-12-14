@@ -35,16 +35,20 @@
 #include "qucs-altawr-canonical.hpp"
 
 // The fork-native "Opt" optimization marking (a trailing string property on
-// L/C/MLIN components, edited in the properties dialog) travels through the
-// schematic file. This export lifts it into the canonical parameter_metadata:
-// the Opt property pairs are stripped from the schematic text (the altawr
-// core importer keeps parsing the upstream property profile), the schematic
-// is imported, and the markings are re-attached as metadata before writing.
+// L/C/R/MLIN components, edited in the properties dialog; MLIN carries a
+// second "OptL" property for its length) travels through the schematic file.
+// This export lifts it into the canonical parameter_metadata: the Opt
+// property pairs are stripped from the schematic text (the altawr core
+// importer keeps parsing the upstream property profile), the schematic is
+// imported, and the markings are re-attached as metadata before writing.
 //
 // Mapping (mirrors the bridge element identity, see qucs-altawr-canonical.hpp):
 //   component model "L"    property index 0 ("L") -> parameter "L", henry
 //   component model "C"    property index 0 ("C") -> parameter "C", farad
+//   component model "R"    property index 0 ("R") -> parameter "R", ohm
 //   component model "MLIN" property index 1 ("W") -> parameter "W", meter
+//                          property index 2 ("L") -> parameter "L", meter
+//                          (the "Opt" pair marks W, the "OptL" pair marks L)
 //
 // Grammar of the Opt text — the single source of truth for the marking
 // (the nominal shown in the metadata is the component's current parameter
@@ -65,19 +69,27 @@ namespace {
 struct OptTargetInfo {
   const char* model;      // component Model in the schematic
   const char* parameter;  // canonical parameter name
-  const char* baseSuffix; // display unit base spelling ("H", "F", "m")
+  const char* baseSuffix; // display unit base spelling ("H", "F", "Ohm", "m")
   altawr::core::Unit unit;
 };
 
-const OptTargetInfo* optTargetForModel(const QString& model)
+// The (model, parameter) pair identifies the marking target: MLIN carries two
+// ("Opt" marks W, "OptL" marks L), every other model one.
+const OptTargetInfo* optTargetForMark(const QString& model,
+                                      const QString& parameter)
 {
   static const QList<OptTargetInfo> targets = {
       {"L", "L", "H", altawr::core::Unit::henry},
       {"C", "C", "F", altawr::core::Unit::farad},
+      {"R", "R", "Ohm", altawr::core::Unit::ohm},
       {"MLIN", "W", "m", altawr::core::Unit::meter},
+      {"MLIN", "L", "m", altawr::core::Unit::meter},
   };
   for (const OptTargetInfo& candidate : targets) {
-    if (model == QLatin1String(candidate.model)) return &candidate;
+    if (model == QLatin1String(candidate.model) &&
+        parameter == QLatin1String(candidate.parameter)) {
+      return &candidate;
+    }
   }
   return nullptr;
 }
@@ -319,12 +331,13 @@ QString altawrBridgeExportCanonicalJson(const QString& schPath,
     // elements (element id == component Name).
     for (const AltawrOptMark& mark : marks) {
       if (mark.optText.trimmed().isEmpty()) continue; // not marked
-      const OptTargetInfo* target = optTargetForModel(mark.model);
+      const OptTargetInfo* target =
+          optTargetForMark(mark.model, mark.parameterName);
       if (!target) {
         throw std::runtime_error(
             QObject::tr("component %1: the AltAWR Opt marking is not "
-                        "supported for model %2")
-                .arg(mark.componentName, mark.model)
+                        "supported for model %2 parameter %3")
+                .arg(mark.componentName, mark.model, mark.parameterName)
                 .toStdString());
       }
       altawr::core::Element* element = nullptr;

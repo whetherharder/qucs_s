@@ -62,12 +62,17 @@ MSline::MSline()
   Props.append(new Property("TranModel", "DC", false,
                             QObject::tr("Transisent model") + " [DC,Full]"));
   getProperty("TranModel")->simulators = spicecompat::simNgspice;
-  // AltAWR optimization marking (last property: the bridge lifts this
-  // trailing pair into canonical parameter_metadata on export; it marks the
-  // W property, the canonical "mlin" width parameter).
+  // AltAWR optimization markings (the last property pairs: the bridge lifts
+  // them into canonical parameter_metadata on export). "Opt" marks the W
+  // property, "OptL" the L property — the canonical "mlin" width and length
+  // parameters.
   Props.append(new Property("Opt", "", false,
 	QObject::tr("AltAWR optimization of W: '#min nominal max' bounds in "
 	"meters, e.g. '#2m 6m 12m' for millimetres; single backslash for "
+	"unbounded; empty for none")));
+  Props.append(new Property("OptL", "", false,
+	QObject::tr("AltAWR optimization of L: '#min nominal max' bounds in "
+	"meters, e.g. '#1mm 5mm 20mm' for millimetres; single backslash for "
 	"unbounded; empty for none")));
 }
 
