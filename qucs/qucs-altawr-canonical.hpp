@@ -23,12 +23,15 @@
 // QucsApp touches widgets.
 //
 // Identity with the export side (qucs_s_importer of the altawr core): a
-// canonical element id is exactly the Qucs-S component Name ("L1", "C2"),
-// kind "inductor" corresponds to component Model "L" with parameter "L"
-// (unit henry) and kind "capacitor" to Model "C" with parameter "C"
-// (unit farad). Pac ports, GND and .SP analyses produce no circuit elements,
-// so only L/C components can receive values. Element parameters carry the
-// SI value (schema field value with unit henry/farad); the optional
+// canonical element id is exactly the Qucs-S component Name ("L1", "C2",
+// "TL1"), kind "inductor" corresponds to component Model "L" with parameter
+// "L" (unit henry), kind "capacitor" to Model "C" with parameter "C"
+// (unit farad) and kind "mlin" to Model "MLIN" with parameter "W"
+// (unit meter; the Subst substrate reference is read-only here — the
+// microstrip substrate itself is not editable through this import). Pac
+// ports, GND, SUBST and .SP analyses produce no editable circuit values, so
+// only L/C/W components receive updates. Element parameters carry the SI
+// value (schema field value with unit henry/farad/meter); the optional
 // parameter_metadata display block is presentation-only and is ignored here.
 
 #ifndef QUCS_ALTAWR_CANONICAL_HPP
@@ -74,7 +77,9 @@ struct AltawrComponentSnapshot {
 
 struct AltawrValueUpdate {
   QString componentName; // matched by the export identity: element id == Name
-  QString propertyName;  // "L" / "C"
+  QString propertyName;  // "L" / "C" / "W"
+  int propertyIndex = 0; // 0-based position in the component property list
+                         // (L and C are first; MLIN W is second, after Subst)
   QString oldValue;
   QString newValue;
   double siValue = 0.0;
@@ -115,7 +120,8 @@ QString altawrFormatCanonicalSiValue(double siValue, const QString& unitSuffix);
 
 // Snapshots the Components section of Qucs-S schematic file text. Property
 // names are recovered from the certified profile's component models
-// (L -> "L","I"; C -> "C","V","Symbol"), exactly as the altawr core importer
+// (L -> "L","I"; C -> "C","V","Symbol"; MLIN -> "Subst","W","L","Model",
+// "DispModel","Temp"[,"TranModel"]), exactly as the altawr core importer
 // does; other models are snapshotted with an empty property map.
 bool altawrSnapshotsFromSchematicText(const QString& schText,
                                       QList<AltawrComponentSnapshot>* out,

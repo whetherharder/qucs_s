@@ -92,7 +92,8 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   target_link_libraries(altawr_bridge_test PRIVATE qucs_altawr_bridge)
   add_test(NAME altawr_bridge_test
       COMMAND altawr_bridge_test
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin.sch")
   message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
 else()
   target_compile_definitions(qucs-s PRIVATE ALTAWR_BRIDGE=0)
