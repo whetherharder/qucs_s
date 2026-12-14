@@ -495,13 +495,11 @@ bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
   return true;
 }
 
-namespace {
-
 // The e2e core measurement kind of a goal row: the dB checkbox turns the
 // magnitude families into their DB kinds; the angle family has no dB form
 // (the dialog disables the checkbox there, and the orchestration maps the
 // plain angle kind regardless).
-altawr::tools::E2eGoalKind runoptGoalCoreKind(const AltawrRunoptGoal& goal)
+altawr::tools::E2eGoalKind altawrRunoptGoalCoreKind(const AltawrRunoptGoal& goal)
 {
   switch(goal.kind) {
   case AltawrRunoptGoalKind::SMagnitude:
@@ -516,7 +514,33 @@ altawr::tools::E2eGoalKind runoptGoalCoreKind(const AltawrRunoptGoal& goal)
   return altawr::tools::E2eGoalKind::s11_linear;
 }
 
-} // namespace
+void altawrGoalFromCoreKind(altawr::tools::E2eGoalKind kind,
+                            AltawrRunoptGoal* out)
+{
+  switch(kind) {
+  case altawr::tools::E2eGoalKind::s11_linear:
+    out->kind = AltawrRunoptGoalKind::SMagnitude;
+    out->db = false;
+    break;
+  case altawr::tools::E2eGoalKind::s11_db:
+    out->kind = AltawrRunoptGoalKind::SMagnitude;
+    out->db = true;
+    break;
+  case altawr::tools::E2eGoalKind::s11_vswr:
+    out->kind = AltawrRunoptGoalKind::Vswr;
+    out->db = false;
+    break;
+  case altawr::tools::E2eGoalKind::s11_db_vswr:
+    out->kind = AltawrRunoptGoalKind::Vswr;
+    out->db = true;
+    break;
+  case altawr::tools::E2eGoalKind::s11_angle:
+  case altawr::tools::E2eGoalKind::s11_angle_unwrapped:
+    out->kind = AltawrRunoptGoalKind::Angle;
+    out->db = false;
+    break;
+  }
+}
 
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error)
@@ -591,7 +615,7 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // edited) run grid, so the objective always contains grid points.
   for (const AltawrRunoptGoal& goal : request.goals) {
     altawr::tools::E2eGoalConfig coreGoal;
-    coreGoal.kind = runoptGoalCoreKind(goal);
+    coreGoal.kind = altawrRunoptGoalCoreKind(goal);
     coreGoal.db = false; // the row's dB checkbox already picked the kind
     coreGoal.row_port = goal.rowPort;
     coreGoal.column_port = goal.columnPort;
@@ -720,7 +744,7 @@ altawr::tools::OptCheckpointGoal checkpointGoal(
     const AltawrRunoptGoal& goal, double rangeStartHz, double rangeStopHz)
 {
   altawr::tools::E2eGoalConfig coreGoal;
-  coreGoal.kind = runoptGoalCoreKind(goal);
+  coreGoal.kind = altawrRunoptGoalCoreKind(goal);
   coreGoal.db = false; // the row's dB checkbox already picked the kind
   coreGoal.row_port = goal.rowPort;
   coreGoal.column_port = goal.columnPort;
@@ -939,29 +963,7 @@ bool altawrRequestFromCheckpoint(
       return false;
     }
     AltawrRunoptGoal goal;
-    switch (coreGoal.kind) {
-    case altawr::tools::E2eGoalKind::s11_linear:
-      goal.kind = AltawrRunoptGoalKind::SMagnitude;
-      goal.db = false;
-      break;
-    case altawr::tools::E2eGoalKind::s11_db:
-      goal.kind = AltawrRunoptGoalKind::SMagnitude;
-      goal.db = true;
-      break;
-    case altawr::tools::E2eGoalKind::s11_vswr:
-      goal.kind = AltawrRunoptGoalKind::Vswr;
-      goal.db = false;
-      break;
-    case altawr::tools::E2eGoalKind::s11_db_vswr:
-      goal.kind = AltawrRunoptGoalKind::Vswr;
-      goal.db = true;
-      break;
-    case altawr::tools::E2eGoalKind::s11_angle:
-    case altawr::tools::E2eGoalKind::s11_angle_unwrapped:
-      goal.kind = AltawrRunoptGoalKind::Angle;
-      goal.db = false;
-      break;
-    }
+    altawrGoalFromCoreKind(coreGoal.kind, &goal);
     goal.rule = runoptRule(entry.rule);
     goal.rowPort = coreGoal.row_port;
     goal.columnPort = coreGoal.column_port;

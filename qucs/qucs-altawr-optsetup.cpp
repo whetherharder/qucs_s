@@ -1,0 +1,919 @@
+/***************************************************************************
+                           qucs-altawr-optsetup.cpp
+                              ---------------------
+    begin                : Sun Dec 14 2026
+    copyright            : (C) 2026 by the Qucs-S AltAWR bridge authors
+ ***************************************************************************/
+
+/***************************************************************************
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ ***************************************************************************/
+
+#include "qucs-altawr-optsetup.hpp"
+
+#include <QDir>
+#include <QFile>
+#include <QtGlobal>
+
+#include <tools/e2e_core.hpp>
+#include <tools/opt_checkpoint.hpp>
+
+#include <charconv>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace {
+
+std::runtime_error setupError(const std::string& message)
+{
+  return std::runtime_error("altawr optsetup: " + message);
+}
+
+// Shortest round-trip decimal text of a finite double (std::to_chars
+// general form); the byte-stable number spelling of the format, identical
+// to the opt_checkpoint idiom.
+std::string formatNumber(double value)
+{
+  if(!std::isfinite(value)) {
+    throw setupError(
+        "cannot serialize a non-finite number into an optimization setup");
+  }
+  char buffer[128];
+  const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
+                                    std::chars_format::general);
+  if(result.ec != std::errc{}) {
+    throw setupError("cannot serialize an optimization setup number");
+  }
+  return std::string(buffer, result.ptr);
+}
+
+double parseNumberToken(const std::string& token)
+{
+  double value = 0.0;
+  const auto result = std::from_chars(token.data(),
+                                      token.data() + token.size(), value,
+                                      std::chars_format::general);
+  if(result.ec != std::errc{} ||
+     result.ptr != token.data() + token.size()) {
+    throw setupError("malformed optimization setup number '" + token + "'");
+  }
+  return value;
+}
+
+std::string jsonEscape(const std::string& input)
+{
+  static constexpr char hex[] = "0123456789abcdef";
+  std::string output = "\"";
+  for(const unsigned char character : input) {
+    switch(character) {
+    case '"': output += "\\\""; break;
+    case '\\': output += "\\\\"; break;
+    case '\b': output += "\\b"; break;
+    case '\f': output += "\\f"; break;
+    case '\n': output += "\\n"; break;
+    case '\r': output += "\\r"; break;
+    case '\t': output += "\\t"; break;
+    default:
+      if(character < 0x20U) {
+        output += "\\u00";
+        output.push_back(hex[(character >> 4U) & 0x0fU]);
+        output.push_back(hex[character & 0x0fU]);
+      } else {
+        output.push_back(static_cast<char>(character));
+      }
+    }
+  }
+  output.push_back('"');
+  return output;
+}
+
+// ---- strict single-pass JSON parser (the RFC 8259 subset the writer
+// emits, with duplicate-key and trailing-content rejection). Self-contained
+// mirror of the opt_checkpoint parser: this module stays a fork-side,
+// dependency-free unit. ----
+
+struct SetupJson {
+  enum class Kind { null, boolean, number, string, array, object };
+
+  Kind kind = Kind::null;
+  bool boolean = false;
+  std::string number_token; // the verbatim number spelling
+  std::string text;
+  std::vector<SetupJson> items;
+  std::vector<std::pair<std::string, SetupJson>> members;
+  std::size_t offset = 0;
+
+  const SetupJson* find(std::string_view key) const
+  {
+    for(const auto& member : members) {
+      if(member.first == key) return &member.second;
+    }
+    return nullptr;
+  }
+};
+
+[[noreturn]] void parseFail(std::size_t offset, const std::string& message)
+{
+  throw setupError("offset " + std::to_string(offset) + ": " + message);
+}
+
+const char* kindName(SetupJson::Kind kind)
+{
+  switch(kind) {
+  case SetupJson::Kind::null: return "null";
+  case SetupJson::Kind::boolean: return "boolean";
+  case SetupJson::Kind::number: return "number";
+  case SetupJson::Kind::string: return "string";
+  case SetupJson::Kind::array: return "array";
+  case SetupJson::Kind::object: return "object";
+  }
+  return "unknown";
+}
+
+class SetupParser {
+ public:
+  explicit SetupParser(std::string_view input) : input_(input) {}
+
+  SetupJson parseDocument()
+  {
+    SetupJson value = parseValue();
+    skipWhitespace();
+    if(position_ != input_.size()) {
+      parseFail(position_, "trailing content after the JSON document");
+    }
+    return value;
+  }
+
+ private:
+  std::string_view input_;
+  std::size_t position_ = 0;
+  int depth_ = 0;
+
+  void skipWhitespace()
+  {
+    while(position_ < input_.size()) {
+      const char character = input_[position_];
+      if(character == ' ' || character == '\t' || character == '\n' ||
+         character == '\r') {
+        ++position_;
+      } else {
+        break;
+      }
+    }
+  }
+
+  char peek()
+  {
+    if(position_ >= input_.size()) {
+      parseFail(position_, "unexpected end of input");
+    }
+    return input_[position_];
+  }
+
+  void expect(char character)
+  {
+    if(position_ >= input_.size() || input_[position_] != character) {
+      parseFail(position_, std::string("expected '") + character + "'");
+    }
+    ++position_;
+  }
+
+  bool literal(std::string_view word)
+  {
+    if(input_.substr(position_, word.size()) == word) {
+      position_ += word.size();
+      return true;
+    }
+    return false;
+  }
+
+  SetupJson parseValue()
+  {
+    // Setups nest at most ~3 levels; a hard bound turns adversarial deep
+    // nesting into a parse error instead of stack exhaustion.
+    static constexpr int kMaxDepth = 64;
+    if(depth_ == kMaxDepth) {
+      parseFail(position_, "JSON nesting deeper than 64");
+    }
+    ++depth_;
+    struct DepthGuard {
+      int& depth;
+      ~DepthGuard() { --depth; }
+    } guard{depth_};
+    skipWhitespace();
+    SetupJson value;
+    value.offset = position_;
+    switch(peek()) {
+    case '{': return parseObject();
+    case '[': return parseArray();
+    case '"':
+      value.kind = SetupJson::Kind::string;
+      value.text = parseString();
+      return value;
+    case 't':
+      if(literal("true")) return makeBoolean(value, true);
+      parseFail(position_, "malformed literal");
+    case 'f':
+      if(literal("false")) return makeBoolean(value, false);
+      parseFail(position_, "malformed literal");
+    case 'n':
+      if(literal("null")) {
+        value.kind = SetupJson::Kind::null;
+        return value;
+      }
+      parseFail(position_, "malformed literal");
+    default:
+      return parseNumber();
+    }
+  }
+
+  SetupJson makeBoolean(SetupJson value, bool state)
+  {
+    value.kind = SetupJson::Kind::boolean;
+    value.boolean = state;
+    return value;
+  }
+
+  SetupJson parseObject()
+  {
+    SetupJson value;
+    value.kind = SetupJson::Kind::object;
+    expect('{');
+    skipWhitespace();
+    if(peek() == '}') {
+      ++position_;
+      return value;
+    }
+    while(true) {
+      skipWhitespace();
+      if(peek() != '"') {
+        parseFail(position_, "expected an object key string");
+      }
+      const std::size_t keyOffset = position_;
+      const std::string key = parseString();
+      skipWhitespace();
+      expect(':');
+      SetupJson member = parseValue();
+      if(value.find(key) != nullptr) {
+        parseFail(keyOffset, "duplicate object key '" + key + "'");
+      }
+      value.members.emplace_back(std::move(key), std::move(member));
+      skipWhitespace();
+      const char separator = peek();
+      if(separator == ',') {
+        ++position_;
+        continue;
+      }
+      if(separator == '}') {
+        ++position_;
+        return value;
+      }
+      parseFail(position_, "expected ',' or '}' in an object");
+    }
+  }
+
+  SetupJson parseArray()
+  {
+    SetupJson value;
+    value.kind = SetupJson::Kind::array;
+    expect('[');
+    skipWhitespace();
+    if(peek() == ']') {
+      ++position_;
+      return value;
+    }
+    while(true) {
+      value.items.push_back(parseValue());
+      skipWhitespace();
+      const char separator = peek();
+      if(separator == ',') {
+        ++position_;
+        continue;
+      }
+      if(separator == ']') {
+        ++position_;
+        return value;
+      }
+      parseFail(position_, "expected ',' or ']' in an array");
+    }
+  }
+
+  std::string parseString()
+  {
+    expect('"');
+    std::string output;
+    while(true) {
+      if(position_ >= input_.size()) {
+        parseFail(position_, "unterminated string");
+      }
+      const unsigned char character =
+          static_cast<unsigned char>(input_[position_++]);
+      if(character == '"') return output;
+      if(character < 0x20U) {
+        parseFail(position_ - 1, "control character inside a string");
+      }
+      if(character != '\\') {
+        output.push_back(static_cast<char>(character));
+        continue;
+      }
+      if(position_ >= input_.size()) {
+        parseFail(position_, "unterminated escape");
+      }
+      const char escape = input_[position_++];
+      switch(escape) {
+      case '"': output.push_back('"'); break;
+      case '\\': output.push_back('\\'); break;
+      case '/': output.push_back('/'); break;
+      case 'b': output.push_back('\b'); break;
+      case 'f': output.push_back('\f'); break;
+      case 'n': output.push_back('\n'); break;
+      case 'r': output.push_back('\r'); break;
+      case 't': output.push_back('\t'); break;
+      case 'u': output += parseUnicodeEscape(); break;
+      default:
+        parseFail(position_ - 1,
+                  std::string("invalid escape '\\") + escape + "'");
+      }
+    }
+  }
+
+  std::string parseUnicodeEscape()
+  {
+    const std::uint32_t first = parseHexQuad();
+    std::uint32_t codePoint = first;
+    if(first >= 0xD800U && first <= 0xDBFFU) {
+      if(input_.substr(position_, 2) != std::string_view("\\u")) {
+        parseFail(position_, "unpaired UTF-16 high surrogate");
+      }
+      const std::size_t lowOffset = position_;
+      position_ += 2;
+      const std::uint32_t second = parseHexQuad();
+      if(second < 0xDC00U || second > 0xDFFFU) {
+        parseFail(lowOffset, "unpaired UTF-16 high surrogate");
+      }
+      codePoint =
+          0x10000U + ((first - 0xD800U) << 10U) + (second - 0xDC00U);
+    } else if(first >= 0xDC00U && first <= 0xDFFFU) {
+      parseFail(position_ - 6, "unpaired UTF-16 low surrogate");
+    }
+    std::string encoded;
+    if(codePoint < 0x80U) {
+      encoded.push_back(static_cast<char>(codePoint));
+    } else if(codePoint < 0x800U) {
+      encoded.push_back(static_cast<char>(0xC0U | (codePoint >> 6U)));
+      encoded.push_back(static_cast<char>(0x80U | (codePoint & 0x3FU)));
+    } else if(codePoint < 0x10000U) {
+      encoded.push_back(static_cast<char>(0xE0U | (codePoint >> 12U)));
+      encoded.push_back(static_cast<char>(0x80U | ((codePoint >> 6U) & 0x3FU)));
+      encoded.push_back(static_cast<char>(0x80U | (codePoint & 0x3FU)));
+    } else {
+      encoded.push_back(static_cast<char>(0xF0U | (codePoint >> 18U)));
+      encoded.push_back(static_cast<char>(0x80U | ((codePoint >> 12U) & 0x3FU)));
+      encoded.push_back(
+          static_cast<char>(0x80U | ((codePoint >> 6U) & 0x3FU)));
+      encoded.push_back(static_cast<char>(0x80U | (codePoint & 0x3FU)));
+    }
+    return encoded;
+  }
+
+  std::uint32_t parseHexQuad()
+  {
+    std::uint32_t value = 0;
+    for(int index = 0; index < 4; ++index) {
+      if(position_ >= input_.size()) {
+        parseFail(position_, "truncated \\u escape");
+      }
+      const char character = input_[position_++];
+      value <<= 4U;
+      if(character >= '0' && character <= '9') {
+        value |= static_cast<std::uint32_t>(character - '0');
+      } else if(character >= 'a' && character <= 'f') {
+        value |= static_cast<std::uint32_t>(character - 'a' + 10);
+      } else if(character >= 'A' && character <= 'F') {
+        value |= static_cast<std::uint32_t>(character - 'A' + 10);
+      } else {
+        parseFail(position_ - 1, "malformed \\u escape");
+      }
+    }
+    return value;
+  }
+
+  SetupJson parseNumber()
+  {
+    const std::size_t start = position_;
+    if(peek() == '-') ++position_;
+    bool digits = false;
+    while(position_ < input_.size() && input_[position_] >= '0' &&
+          input_[position_] <= '9') {
+      ++position_;
+      digits = true;
+    }
+    if(!digits) parseFail(start, "malformed number");
+    if(peek() == '.') {
+      ++position_;
+      bool fraction = false;
+      while(position_ < input_.size() && input_[position_] >= '0' &&
+            input_[position_] <= '9') {
+        ++position_;
+        fraction = true;
+      }
+      if(!fraction) parseFail(start, "malformed number fraction");
+    }
+    if(peek() == 'e' || peek() == 'E') {
+      ++position_;
+      if(peek() == '+' || peek() == '-') ++position_;
+      bool exponent = false;
+      while(position_ < input_.size() && input_[position_] >= '0' &&
+            input_[position_] <= '9') {
+        ++position_;
+        exponent = true;
+      }
+      if(!exponent) parseFail(start, "malformed number exponent");
+    }
+    SetupJson value;
+    value.kind = SetupJson::Kind::number;
+    value.number_token =
+        std::string(input_.substr(start, position_ - start));
+    return value;
+  }
+};
+
+// ---- typed readers over the parsed document ----
+
+// Both validators return a pointer (never a reference bound inside a call
+// expression): gcc's -Wdangling-reference heuristic cannot see through the
+// borrowed-result pattern, so the setup readers stay warning-clean.
+const SetupJson* requireMember(const SetupJson& object, const char* key)
+{
+  const SetupJson* found = object.find(key);
+  if(found == nullptr) {
+    throw setupError(std::string("the setup object is missing the '") + key +
+                     "' member");
+  }
+  return found;
+}
+
+const SetupJson* requireKind(const SetupJson& value, SetupJson::Kind kind,
+                             const std::string& where)
+{
+  if(value.kind != kind) {
+    throw setupError(where + " must be a " + std::string(kindName(kind)) +
+                     ", got " + kindName(value.kind));
+  }
+  return &value;
+}
+
+double requireNumber(const SetupJson& object, const char* key,
+                     const std::string& where)
+{
+  const SetupJson* const member = requireMember(object, key);
+  const SetupJson* const value =
+      requireKind(*member, SetupJson::Kind::number, where + " '" + key + "'");
+  const double number = parseNumberToken(value->number_token);
+  if(!std::isfinite(number)) {
+    throw setupError(where + " '" + key + "' is not a finite number");
+  }
+  return number;
+}
+
+std::string requireString(const SetupJson& object, const char* key,
+                          const std::string& where)
+{
+  const SetupJson* const member = requireMember(object, key);
+  const SetupJson* const value =
+      requireKind(*member, SetupJson::Kind::string, where + " '" + key + "'");
+  return value->text;
+}
+
+std::uint64_t requireUnsigned(const SetupJson& object, const char* key,
+                              const std::string& where)
+{
+  const SetupJson* const member = requireMember(object, key);
+  const SetupJson* const value =
+      requireKind(*member, SetupJson::Kind::number, where + " '" + key + "'");
+  // Unsigned fields reject fractional and negative spellings outright.
+  if(!value->number_token.empty() && value->number_token.front() == '-') {
+    throw setupError(where + " '" + key + "' must be a non-negative integer");
+  }
+  if(value->number_token.find('.') != std::string::npos ||
+     value->number_token.find('e') != std::string::npos ||
+     value->number_token.find('E') != std::string::npos) {
+    throw setupError(where + " '" + key + "' must be a plain integer");
+  }
+  const double number = parseNumberToken(value->number_token);
+  if(number < 0.0 || number > 1.0e18) {
+    throw setupError(where + " '" + key + "' is out of range");
+  }
+  return static_cast<std::uint64_t>(number);
+}
+
+bool requireBoolean(const SetupJson& object, const char* key,
+                    const std::string& where)
+{
+  const SetupJson* const member = requireMember(object, key);
+  const SetupJson* const value =
+      requireKind(*member, SetupJson::Kind::boolean, where + " '" + key + "'");
+  return value->boolean;
+}
+
+// The canonical goal row of an AltAWR goal row: the certified AWR spelling
+// of the row's measurement (+ ports), with the row/col/db members derived
+// from the spelling (the spelling is the single source of truth — the
+// canonical row_port/column_port/db values it parses to are exactly what
+// the writer records, so writer output round-trips byte-stably).
+struct CanonicalGoal {
+  std::string measurement;
+  std::string rule;
+  double target = 0.0;
+  double weight = 1.0;
+  std::uint32_t row_port = 1;
+  std::uint32_t column_port = 1;
+  bool db = false;
+};
+
+CanonicalGoal canonicalGoal(const AltawrRunoptGoal& goal)
+{
+  altawr::tools::E2eGoalConfig coreGoal;
+  coreGoal.kind = altawrRunoptGoalCoreKind(goal);
+  coreGoal.db = false; // the row's dB checkbox already picked the kind
+  coreGoal.row_port = goal.rowPort;
+  coreGoal.column_port = goal.columnPort;
+  switch(goal.rule) {
+  case AltawrRunoptRule::Equal:
+    coreGoal.rule = altawr::optimizer::GoalType::equal;
+    break;
+  case AltawrRunoptRule::LessThan:
+    coreGoal.rule = altawr::optimizer::GoalType::less_than;
+    break;
+  case AltawrRunoptRule::GreaterThan:
+    coreGoal.rule = altawr::optimizer::GoalType::greater_than;
+    break;
+  }
+  coreGoal.target = goal.target;
+  coreGoal.weight = goal.weight;
+
+  CanonicalGoal entry;
+  entry.measurement = altawr::tools::goalSpelling(coreGoal);
+  std::uint32_t row = 0;
+  std::uint32_t column = 0;
+  const altawr::tools::E2eGoalKind kind =
+      altawr::tools::goalKindFromSpelling(entry.measurement, &row, &column);
+  entry.row_port = row;
+  entry.column_port = column;
+  entry.db = kind == altawr::tools::E2eGoalKind::s11_db ||
+             kind == altawr::tools::E2eGoalKind::s11_db_vswr;
+  switch(goal.rule) {
+  case AltawrRunoptRule::Equal: entry.rule = "equal"; break;
+  case AltawrRunoptRule::LessThan: entry.rule = "less_than"; break;
+  case AltawrRunoptRule::GreaterThan: entry.rule = "greater_than"; break;
+  }
+  entry.target = goal.target;
+  entry.weight = goal.weight;
+  return entry;
+}
+
+AltawrRunoptGoal parseGoal(const SetupJson& object)
+{
+  const std::string where = "goal";
+  const std::string measurement = requireString(object, "measurement", where);
+  const std::string rule = requireString(object, "rule", where);
+  const double target = requireNumber(object, "target", where);
+  const double weight = requireNumber(object, "weight", where);
+  const std::uint64_t storedRowPort =
+      requireUnsigned(object, "row_port", where);
+  const std::uint64_t storedColumnPort =
+      requireUnsigned(object, "column_port", where);
+  const bool storedDb = requireBoolean(object, "db", where);
+
+  // The measurement spelling is authoritative: parse it through the same
+  // certified rules the orchestration uses (ports and dB come from the
+  // spelling, the unwrapped angle normalizes onto the angle family like a
+  // continued checkpoint run does).
+  AltawrRunoptGoal goal;
+  std::uint32_t row = 0;
+  std::uint32_t column = 0;
+  altawr::tools::E2eGoalKind kind = altawr::tools::E2eGoalKind::s11_linear;
+  try {
+    kind = altawr::tools::goalKindFromSpelling(measurement, &row, &column);
+  } catch(const std::exception& e) {
+    throw setupError("goal measurement: " + std::string(e.what()));
+  }
+  altawrGoalFromCoreKind(kind, &goal);
+  goal.rowPort = row;
+  goal.columnPort = column;
+
+  if(rule != "equal" && rule != "less_than" && rule != "greater_than") {
+    throw setupError(
+        "goal rule '" + rule + "' is not one of equal/less_than/greater_than");
+  }
+  if(rule == "less_than") {
+    goal.rule = AltawrRunoptRule::LessThan;
+  } else if(rule == "greater_than") {
+    goal.rule = AltawrRunoptRule::GreaterThan;
+  } else {
+    goal.rule = AltawrRunoptRule::Equal;
+  }
+  goal.target = target;
+  goal.weight = weight;
+
+  // The recorded row/db members must agree with the spelling (the writer
+  // always writes the canonical values); the VSWR families' column port is
+  // dead (the spelling reads |S_row,row| and defines the parsed column as
+  // 1), so a stored column value is tolerated there like the checkpoint
+  // tolerates it.
+  if(storedRowPort != row) {
+    throw setupError(
+        "goal 'row_port' " + std::to_string(storedRowPort) +
+        " does not match the measurement spelling '" + measurement + "'");
+  }
+  const bool vswrFamily = kind == altawr::tools::E2eGoalKind::s11_vswr ||
+                          kind == altawr::tools::E2eGoalKind::s11_db_vswr;
+  if(!vswrFamily && storedColumnPort != column) {
+    throw setupError(
+        "goal 'column_port' " + std::to_string(storedColumnPort) +
+        " does not match the measurement spelling '" + measurement + "'");
+  }
+  if(storedDb != goal.db) {
+    throw setupError("goal 'db' does not match the measurement spelling '" +
+                     measurement + "'");
+  }
+  return goal;
+}
+
+} // namespace
+
+QString altawrOptSetupPath(const QString& schematicPath)
+{
+  return schematicPath + QStringLiteral(".altawr.optsetup.json");
+}
+
+bool altawrHasOptSetup(const QString& schematicPath)
+{
+  if(schematicPath.isEmpty()) {
+    return false;
+  }
+  std::error_code error;
+  return std::filesystem::is_regular_file(
+      std::filesystem::path(altawrOptSetupPath(schematicPath).toStdString()),
+      error);
+}
+
+bool altawrSerializeOptSetup(const AltawrRunSettings& state,
+                             std::string* text, QString* error)
+{
+  // Clean gate before any bytes are produced: the same validation the run
+  // itself applies (the setup always describes a runnable configuration).
+  if(!qIsFinite(state.gridStartHz) || state.gridStartHz < 0.0 ||
+     !qIsFinite(state.gridStopHz) || state.gridStopHz <= state.gridStartHz) {
+    *error = QStringLiteral(
+        "the optimization setup grid is degenerate; it must satisfy "
+        "0 <= Start < Stop");
+    return false;
+  }
+  if(state.gridPoints < 2) {
+    *error = QStringLiteral(
+        "the optimization setup grid is degenerate; at least two points "
+        "are required");
+    return false;
+  }
+  if(!altawrValidateRunoptGoals(state.goals, error)) {
+    return false;
+  }
+
+  std::string algorithmName;
+  try {
+    altawr::tools::E2eAlgorithm coreAlgorithm =
+        altawr::tools::E2eAlgorithm::grid;
+    switch(state.algorithm) {
+    case AltawrRunoptAlgorithm::Grid: coreAlgorithm = altawr::tools::E2eAlgorithm::grid; break;
+    case AltawrRunoptAlgorithm::Random: coreAlgorithm = altawr::tools::E2eAlgorithm::random; break;
+    case AltawrRunoptAlgorithm::Nlopt: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt; break;
+    }
+    algorithmName = altawr::tools::checkpointAlgorithmName(coreAlgorithm);
+  } catch(const std::exception& e) {
+    *error = QStringLiteral("cannot serialize the algorithm: %1")
+                 .arg(QString::fromUtf8(e.what()));
+    return false;
+  }
+
+  try {
+    std::ostringstream out;
+    out << "{\n";
+    out << "  \"schema\": " << jsonEscape(kAltawrOptSetupSchema) << ",\n";
+    out << "  \"format_version\": " << kAltawrOptSetupFormatVersion << ",\n";
+    out << "  \"grid\": {\"start_hz\": " << formatNumber(state.gridStartHz)
+        << ", \"stop_hz\": " << formatNumber(state.gridStopHz)
+        << ", \"points\": " << state.gridPoints << "},\n";
+    out << "  \"algorithm\": " << jsonEscape(algorithmName) << ",\n";
+    out << "  \"goals\": [";
+    for(int index = 0; index < state.goals.size(); ++index) {
+      const CanonicalGoal goal = canonicalGoal(state.goals.at(index));
+      out << (index == 0 ? "\n" : ",\n");
+      out << "    {\"measurement\": " << jsonEscape(goal.measurement)
+          << ", \"rule\": " << jsonEscape(goal.rule)
+          << ", \"target\": " << formatNumber(goal.target)
+          << ", \"weight\": " << formatNumber(goal.weight)
+          << ", \"row_port\": " << goal.row_port
+          << ", \"column_port\": " << goal.column_port
+          << ", \"db\": " << (goal.db ? "true" : "false") << "}";
+    }
+    out << "\n  ]\n";
+    out << "}\n";
+    *text = out.str();
+  } catch(const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
+  }
+  return true;
+}
+
+bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
+                         QString* error)
+{
+  AltawrRunSettings settings;
+  try {
+    SetupParser parser(text);
+    const SetupJson root = parser.parseDocument();
+
+    const std::string schema = requireString(root, "schema", "setup");
+    if(schema != kAltawrOptSetupSchema) {
+      throw setupError("schema '" + schema + "' is not '" +
+                       kAltawrOptSetupSchema + "'");
+    }
+    const std::uint64_t formatVersion =
+        requireUnsigned(root, "format_version", "setup");
+    if(formatVersion !=
+       static_cast<std::uint64_t>(kAltawrOptSetupFormatVersion)) {
+      throw setupError(
+          "format_version " + std::to_string(formatVersion) +
+          " is not supported (this build reads format " +
+          std::to_string(kAltawrOptSetupFormatVersion) + ")");
+    }
+
+    const SetupJson* const grid = requireKind(
+        *requireMember(root, "grid"), SetupJson::Kind::object, "setup 'grid'");
+    settings.gridStartHz = requireNumber(*grid, "start_hz", "grid");
+    settings.gridStopHz = requireNumber(*grid, "stop_hz", "grid");
+    const std::uint64_t points = requireUnsigned(*grid, "points", "grid");
+    if(!std::isfinite(settings.gridStartHz) || settings.gridStartHz < 0.0 ||
+       !std::isfinite(settings.gridStopHz) ||
+       settings.gridStopHz <= settings.gridStartHz) {
+      throw setupError(
+          "the setup grid is degenerate; it must satisfy 0 <= start < stop");
+    }
+    if(points < 2) {
+      throw setupError(
+          "the setup grid is degenerate; at least two points are required");
+    }
+    settings.gridPoints = points;
+
+    const std::string algorithm = requireString(root, "algorithm", "setup");
+    try {
+      switch(altawr::tools::checkpointAlgorithmFromName(algorithm)) {
+      case altawr::tools::E2eAlgorithm::grid:
+        settings.algorithm = AltawrRunoptAlgorithm::Grid;
+        break;
+      case altawr::tools::E2eAlgorithm::random:
+        settings.algorithm = AltawrRunoptAlgorithm::Random;
+        break;
+      case altawr::tools::E2eAlgorithm::nlopt:
+        settings.algorithm = AltawrRunoptAlgorithm::Nlopt;
+        break;
+      }
+    } catch(const std::exception& e) {
+      throw setupError(std::string(e.what()));
+    }
+
+    const SetupJson* const goals = requireKind(
+        *requireMember(root, "goals"), SetupJson::Kind::array,
+        "setup 'goals'");
+    if(goals->items.empty()) {
+      throw setupError("the setup carries no goals");
+    }
+    settings.goals.reserve(static_cast<int>(goals->items.size()));
+    for(std::size_t index = 0; index < goals->items.size(); ++index) {
+      const SetupJson& entry = goals->items.at(index);
+      try {
+        settings.goals.append(parseGoal(
+            *requireKind(entry, SetupJson::Kind::object, "goal entry")));
+      } catch(const std::exception& e) {
+        throw setupError(
+            "goal " + std::to_string(index + 1) + ": " + e.what());
+      }
+    }
+  } catch(const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
+  }
+  // The shared per-row validation (ports, finiteness, positive weights):
+  // fail-fast per row, the error names the one-based row.
+  if(!altawrValidateRunoptGoals(settings.goals, error)) {
+    return false;
+  }
+  *out = settings;
+  return true;
+}
+
+bool altawrLoadOptSetup(const QString& schematicPath, AltawrRunSettings* out,
+                        QString* error)
+{
+  const QString path = altawrOptSetupPath(schematicPath);
+  QFile file(path);
+  if(!file.exists()) {
+    *error = QStringLiteral(
+                 "no AltAWR optimization setup file at %1")
+                 .arg(QDir::toNativeSeparators(path));
+    return false;
+  }
+  if(!file.open(QIODevice::ReadOnly)) {
+    *error = QStringLiteral("cannot open %1: %2")
+                 .arg(QDir::toNativeSeparators(path), file.errorString());
+    return false;
+  }
+  const QByteArray bytes = file.readAll();
+  if(file.error() != QFileDevice::NoError) {
+    *error = QStringLiteral("cannot read %1: %2")
+                 .arg(QDir::toNativeSeparators(path), file.errorString());
+    return false;
+  }
+  AltawrRunSettings loaded;
+  QString parseError;
+  if(!altawrParseOptSetup(std::string(bytes.constData(),
+                                      static_cast<std::size_t>(bytes.size())),
+                          &loaded, &parseError)) {
+    *error = QStringLiteral("%1: %2")
+                 .arg(QDir::toNativeSeparators(path), parseError);
+    return false;
+  }
+  *out = loaded;
+  return true;
+}
+
+bool altawrStoreOptSetup(const QString& schematicPath,
+                         const AltawrRunSettings& state, QString* error)
+{
+  std::string text;
+  if(!altawrSerializeOptSetup(state, &text, error)) {
+    return false;
+  }
+  const QString path = altawrOptSetupPath(schematicPath);
+  const std::filesystem::path target(
+      path.toStdString());
+  const std::filesystem::path parent =
+      target.has_parent_path() ? target.parent_path()
+                               : std::filesystem::path(".");
+  std::error_code ioError;
+  if(!std::filesystem::is_directory(parent, ioError) || ioError) {
+    *error = QStringLiteral(
+                 "the optimization setup directory does not exist: %1")
+                 .arg(QString::fromStdString(parent.string()));
+    return false;
+  }
+  // Atomic publish (the opt_checkpoint idiom): write a temporary in the
+  // target directory, then rename over the final path. A crash leaves
+  // either the old setup or a complete new one, never a truncated file at
+  // the final path. A stale temporary from a crashed writer is replaced.
+  const std::filesystem::path temporary =
+      parent / (target.filename().string() + ".tmp");
+  if(std::filesystem::exists(temporary, ioError)) {
+    std::filesystem::remove(temporary, ioError);
+  }
+  {
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    if(!stream) {
+      *error = QStringLiteral("cannot create %1")
+                   .arg(QString::fromStdString(temporary.string()));
+      return false;
+    }
+    stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+    stream.flush();
+    if(!stream) {
+      *error = QStringLiteral("cannot write %1")
+                   .arg(QString::fromStdString(temporary.string()));
+      std::filesystem::remove(temporary, ioError);
+      return false;
+    }
+  }
+  std::filesystem::rename(temporary, target, ioError);
+  if(ioError) {
+    std::filesystem::remove(temporary, ioError);
+    *error = QStringLiteral("cannot publish the optimization setup at %1: %2")
+                 .arg(QDir::toNativeSeparators(path),
+                      QString::fromStdString(ioError.message()));
+    return false;
+  }
+  return true;
+}

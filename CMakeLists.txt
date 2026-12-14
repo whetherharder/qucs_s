@@ -121,6 +121,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-optsetup.cpp
     qucs/qucs-altawr-resultplot.cpp
     qucs/qucs-altawr-runopt.cpp
     qucs/qucs-altawr-rundialog.cpp

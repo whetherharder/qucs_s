@@ -37,10 +37,18 @@
 //   dialog       the goals table edits rows (add/remove, kind-dependent dB
 //                and column-port enablement) and maps the rows onto the
 //                request;
+//   optsetup     the per-project setup file (<sch>.altawr.optsetup.json):
+//                byte-stable serialize/parse round trip, all six certified
+//                measurement spellings, strict named rejections, atomic
+//                store (no partial files), the dialog prefill precedence
+//                (project file > QSettings last-state > .SP/Opt defaults),
+//                the corrupt-file warning path (named, not overwritten)
+//                and the save -> reopen -> identical-plan chain;
 //   algorithms   the build's algorithm list matches the compiled-in NLopt
 //                state.
 
 #include "qucs-altawr-bridge.hpp"
+#include "qucs-altawr-optsetup.hpp"
 #include "qucs-altawr-resultplot.hpp"
 #include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-rundialog.hpp"
@@ -52,6 +60,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -70,6 +80,7 @@
 #include <complex>
 #include <cstdio>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -1467,6 +1478,749 @@ void runSettingsPersistenceRoundTrip()
                 "the weight error names the row problem");
 }
 
+// ---- project setup file (altawr-goals) ----------------------------------
+//
+// The per-schematic optimization setup (<schematic>.altawr.optsetup.json):
+// byte-stable serialize/parse of the goals + grid + algorithm, strict named
+// rejections, atomic store, the dialog prefill precedence
+// (project file > QSettings last-state > .SP/Opt defaults), the corrupt-file
+// warning path and the full save -> reopen -> run chain.
+
+// A setup state exercising every goal family the dialog can produce, over a
+// distinctive grid, with a distinctive algorithm.
+AltawrRunSettings richSetupState()
+{
+  AltawrRunSettings state;
+  state.gridStartHz = 10.0e6;
+  state.gridStopHz = 2.0e9;
+  state.gridPoints = 201;
+  AltawrRunoptGoal linear; // |S(2,3)| equal 0
+  linear.rowPort = 2;
+  linear.columnPort = 3;
+  AltawrRunoptGoal dbMagnitude; // DB(|S(2,1)|) greater_than -20
+  dbMagnitude.db = true;
+  dbMagnitude.rowPort = 2;
+  dbMagnitude.columnPort = 1;
+  dbMagnitude.rule = AltawrRunoptRule::GreaterThan;
+  dbMagnitude.target = -20.0;
+  dbMagnitude.weight = 0.5;
+  AltawrRunoptGoal vswr; // VSWR(2) less_than 1.5 weight 2.5
+  vswr.kind = AltawrRunoptGoalKind::Vswr;
+  vswr.rowPort = 2;
+  vswr.rule = AltawrRunoptRule::LessThan;
+  vswr.target = 1.5;
+  vswr.weight = 2.5;
+  AltawrRunoptGoal dbVswr; // DB(VSWR(1)) greater_than 1
+  dbVswr.kind = AltawrRunoptGoalKind::Vswr;
+  dbVswr.db = true;
+  dbVswr.rule = AltawrRunoptRule::GreaterThan;
+  dbVswr.target = 1.0;
+  dbVswr.weight = 3.0;
+  AltawrRunoptGoal angle; // Ang(S(1,2)) equal 0
+  angle.kind = AltawrRunoptGoalKind::Angle;
+  angle.rowPort = 1;
+  angle.columnPort = 2;
+  angle.weight = 4.0;
+  state.goals = {linear, dbMagnitude, vswr, dbVswr, angle};
+  state.algorithm = AltawrRunoptAlgorithm::Random;
+  return state;
+}
+
+void checkSameGoal(const AltawrRunoptGoal& expected,
+                   const AltawrRunoptGoal& actual,
+                   const std::string& what)
+{
+  check(actual.kind == expected.kind && actual.db == expected.db &&
+            actual.rowPort == expected.rowPort &&
+            actual.columnPort == expected.columnPort &&
+            actual.rule == expected.rule &&
+            actual.target == expected.target &&
+            actual.weight == expected.weight,
+        what);
+}
+
+// Round trip through the pure text layer: parse(serialize(x)) restores x
+// field for field and serialize(parse(serialize(x))) reproduces the bytes
+// exactly (byte stability of writer output).
+void runOptSetupRoundTrip()
+{
+  const AltawrRunSettings state = richSetupState();
+  std::string text;
+  QString error;
+  check(altawrSerializeOptSetup(state, &text, &error),
+        "the rich setup state serializes: " + error.toStdString());
+  check(text.find("\"schema\": \"altawr-goals\"") != std::string::npos,
+        "the serialized setup carries the altawr-goals schema marker");
+  check(text.find("\"format_version\": 1") != std::string::npos,
+        "the serialized setup carries format_version 1");
+
+  AltawrRunSettings parsed;
+  check(altawrParseOptSetup(text, &parsed, &error),
+        "the serialized setup parses back: " + error.toStdString());
+  check(parsed.gridStartHz == state.gridStartHz &&
+            parsed.gridStopHz == state.gridStopHz &&
+            parsed.gridPoints == state.gridPoints,
+        "the parse restores the grid");
+  check(parsed.algorithm == state.algorithm,
+        "the parse restores the algorithm");
+  check(parsed.goals.size() == state.goals.size(),
+        "the parse restores the goal count");
+  for(int index = 0; index < state.goals.size(); ++index) {
+    checkSameGoal(state.goals.at(index), parsed.goals.at(index),
+                  "the parse restores goal row " + std::to_string(index + 1));
+  }
+
+  std::string reparsed;
+  check(altawrSerializeOptSetup(parsed, &reparsed, &error),
+        "the parsed state re-serializes");
+  check(reparsed == text,
+        "the setup round trip is byte-stable (serialize/parse/serialize)");
+
+  // File layer: store -> has -> load -> equal; atomic publish leaves no
+  // temporary behind.
+  const QTemporaryDir directory;
+  check(directory.isValid(), "setup round trip: the temp directory is valid");
+  const QString workPath = directory.filePath(QStringLiteral("proj.sch"));
+  check(altawrStoreOptSetup(workPath, state, &error),
+        "the setup stores next to the schematic: " + error.toStdString());
+  check(altawrHasOptSetup(workPath), "the stored setup file exists");
+  check(altawrOptSetupPath(workPath) ==
+            workPath + QStringLiteral(".altawr.optsetup.json"),
+        "the setup path is <schematic>.altawr.optsetup.json");
+  QFile stored(altawrOptSetupPath(workPath));
+  check(stored.open(QIODevice::ReadOnly), "the stored file opens");
+  const QByteArray bytes = stored.readAll();
+  check(bytes == QByteArray(text.c_str(), static_cast<int>(text.size())),
+        "the stored file bytes equal the serialized text exactly");
+  AltawrRunSettings loaded;
+  check(altawrLoadOptSetup(workPath, &loaded, &error),
+        "the stored setup loads: " + error.toStdString());
+  check(loaded.gridPoints == state.gridPoints &&
+            loaded.goals.size() == state.goals.size() &&
+            loaded.algorithm == state.algorithm,
+        "the file round trip restores the state");
+  const QStringList tmpLeftovers = QDir(directory.path()).entryList(
+      QStringList{QStringLiteral("*.tmp")}, QDir::Files | QDir::Hidden);
+  check(tmpLeftovers.isEmpty(),
+        "no temporary files remain after the atomic store");
+}
+
+// Every certified measurement kind parses through the setup file with the
+// same spelling rules the orchestration uses; the unwrapped angle
+// normalizes onto the dialog's angle family exactly like a continued
+// checkpoint run, and the normalization is byte-stable.
+void runOptSetupSixMeasurementKinds()
+{
+  AltawrRunSettings state;
+  state.gridStartHz = 100.0e6;
+  state.gridStopHz = 1000.0e6;
+  state.gridPoints = 91;
+  state.algorithm = AltawrRunoptAlgorithm::Grid;
+  AltawrRunoptGoal linear; // 1: |S(2,3)|
+  linear.rowPort = 2;
+  linear.columnPort = 3;
+  AltawrRunoptGoal dbMagnitude; // 2: DB(|S(2,1)|)
+  dbMagnitude.db = true;
+  dbMagnitude.rowPort = 2;
+  dbMagnitude.columnPort = 1;
+  dbMagnitude.rule = AltawrRunoptRule::GreaterThan;
+  dbMagnitude.target = -30.0;
+  AltawrRunoptGoal vswr; // 3: VSWR(2)
+  vswr.kind = AltawrRunoptGoalKind::Vswr;
+  vswr.rowPort = 2;
+  vswr.rule = AltawrRunoptRule::LessThan;
+  vswr.target = 2.0;
+  AltawrRunoptGoal dbVswr; // 4: DB(VSWR(1))
+  dbVswr.kind = AltawrRunoptGoalKind::Vswr;
+  dbVswr.db = true;
+  dbVswr.rule = AltawrRunoptRule::GreaterThan;
+  dbVswr.target = -1.0;
+  AltawrRunoptGoal angle; // 5: Ang(S(1,2))
+  angle.kind = AltawrRunoptGoalKind::Angle;
+  angle.rowPort = 1;
+  angle.columnPort = 2;
+  angle.target = 0.5;
+  AltawrRunoptGoal unwrapped; // 6: AngU(S(1,2)) — not dialog-producible
+  unwrapped.kind = AltawrRunoptGoalKind::Angle;
+  unwrapped.rowPort = 1;
+  unwrapped.columnPort = 2;
+  unwrapped.target = 0.25;
+  state.goals = {linear, dbMagnitude, vswr, dbVswr, angle, unwrapped};
+
+  std::string text;
+  QString error;
+  check(altawrSerializeOptSetup(state, &text, &error),
+        "the six-kind state serializes (AngU serializes as Ang)");
+  // Patch the last angle spelling onto the unwrapped form: the exact
+  // bytes the certified parser accepts beyond the writer's own output.
+  const std::string needle = "Ang(S(1,2))";
+  const std::size_t at = text.rfind(needle);
+  check(at != std::string::npos, "the sixth goal serializes as Ang(S(1,2))");
+  const std::string patched = text.substr(0, at) + "AngU(S(1,2))" +
+                              text.substr(at + needle.size());
+
+  AltawrRunSettings parsed;
+  check(altawrParseOptSetup(patched, &parsed, &error),
+        "all six certified measurement spellings parse: " +
+            error.toStdString());
+  if(parsed.goals.size() != 6) {
+    check(parsed.goals.size() == 6, "the six-kind parse carries six goals");
+    return;
+  }
+  check(parsed.goals.at(0).kind == AltawrRunoptGoalKind::SMagnitude &&
+            !parsed.goals.at(0).db && parsed.goals.at(0).rowPort == 2 &&
+            parsed.goals.at(0).columnPort == 3,
+        "|S(i,j)| parses as the linear magnitude family");
+  check(parsed.goals.at(1).kind == AltawrRunoptGoalKind::SMagnitude &&
+            parsed.goals.at(1).db && parsed.goals.at(1).rowPort == 2 &&
+            parsed.goals.at(1).columnPort == 1,
+        "DB(|S(i,j)|) parses as the dB magnitude family");
+  check(parsed.goals.at(2).kind == AltawrRunoptGoalKind::Vswr &&
+            !parsed.goals.at(2).db && parsed.goals.at(2).rowPort == 2 &&
+            parsed.goals.at(2).columnPort == 1,
+        "VSWR(i) parses as the VSWR family (the dead column port is 1)");
+  check(parsed.goals.at(3).kind == AltawrRunoptGoalKind::Vswr &&
+            parsed.goals.at(3).db && parsed.goals.at(3).rowPort == 1,
+        "DB(VSWR(i)) parses as the dB VSWR family");
+  check(parsed.goals.at(4).kind == AltawrRunoptGoalKind::Angle &&
+            parsed.goals.at(4).rowPort == 1 &&
+            parsed.goals.at(4).columnPort == 2,
+        "Ang(S(i,j)) parses as the angle family");
+  check(parsed.goals.at(5).kind == AltawrRunoptGoalKind::Angle &&
+            parsed.goals.at(5).rowPort == 1 &&
+            parsed.goals.at(5).columnPort == 2,
+        "AngU(S(i,j)) parses through the certified spelling and normalizes "
+        "onto the angle family");
+  check(parsed.goals.at(5).target == 0.25,
+        "the AngU goal keeps its target");
+
+  // The normalization is byte-stable: re-serializing the parsed state
+  // reproduces the writer's canonical text (with the plain Ang spelling).
+  std::string reserialized;
+  check(altawrSerializeOptSetup(parsed, &reserialized, &error),
+        "the parsed six-kind state re-serializes");
+  check(reserialized == text,
+        "the AngU normalization round-trips onto the canonical bytes");
+}
+
+// Strict parse: unknown schema/version, degenerate grids, unknown
+// algorithm, empty goals, uncertified spellings, disagreeing stored fields,
+// malformed JSON — each rejected with a named error.
+void runOptSetupFailFasts()
+{
+  AltawrRunSettings parsed;
+  QString error;
+
+  const auto parseFails = [&](const std::string& doc,
+                              const std::string& needle,
+                              const std::string& what) {
+    error.clear();
+    const bool accepted = altawrParseOptSetup(doc, &parsed, &error);
+    ++checks;
+    if(accepted) {
+      ++failures;
+      std::fprintf(stderr, "FAIL: %s — the document was accepted\n",
+                   what.c_str());
+      return;
+    }
+    ++checks;
+    if(!error.contains(QLatin1String(needle.c_str()))) {
+      ++failures;
+      std::fprintf(stderr,
+                   "FAIL: %s — error \"%s\" does not mention \"%s\"\n",
+                   what.c_str(), error.toStdString().c_str(),
+                   needle.c_str());
+    }
+  };
+
+  const std::string head =
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, "
+      "\"grid\": {\"start_hz\": 100000000, \"stop_hz\": 1000000000, "
+      "\"points\": 91}, \"algorithm\": \"grid\", \"goals\": [";
+
+  parseFails(
+      "{\"schema\": \"other\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "is not 'altawr-goals'", "an unknown schema is rejected by name");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 2, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "format_version 2 is not supported",
+      "an unknown format version is rejected by name");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 2, \"stop_hz\": 1, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "degenerate", "a stop-below-start grid is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": -1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "degenerate", "a negative start is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 1}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "two points", "a one-point grid is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"bogo\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "algorithm 'bogo'", "an unknown algorithm is rejected by name");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": []}",
+      "no goals", "an empty goal list is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\"}",
+      "missing the 'goals' member", "a missing goals member is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"rule\": \"equal\", \"target\": 0, "
+      "\"weight\": 1, \"row_port\": 1, \"column_port\": 1, \"db\": false}]}",
+      "missing the 'measurement' member",
+      "a goal without a measurement is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"MAG(1,1)\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "unsupported goal measurement spelling",
+      "an uncertified measurement spelling is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"at_most\", \"target\": 0, \"weight\": 1, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "not one of equal/less_than/greater_than",
+      "an unknown rule is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(2,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 9, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "'row_port'", "a row port disagreeing with the spelling is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(2,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 2, "
+      "\"column_port\": 9, \"db\": false}]}",
+      "'column_port'",
+      "a column port disagreeing with the spelling is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"DB(|S(2,1)|)\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 1, \"row_port\": 2, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "'db'", "a dB flag disagreeing with the spelling is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": \"|S(1,1)|\", \"rule\": "
+      "\"equal\", \"target\": 0, \"weight\": 0, \"row_port\": 1, "
+      "\"column_port\": 1, \"db\": false}]}",
+      "positive", "a zero weight is rejected with the row named");
+  parseFails(head + "}]}", "malformed number",
+             "a truncated document is rejected");
+  parseFails(
+      std::string(
+          "{\"schema\": \"altawr-goals\", \"schema\": \"altawr-goals\", "
+          "\"format_version\": 1, \"grid\": {\"start_hz\": 1, \"stop_hz\": "
+          "2, \"points\": 3}, \"algorithm\": \"grid\", \"goals\": []}"),
+      "duplicate object key", "a duplicate key is rejected");
+  parseFails(
+      std::string(
+          "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+          "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+          "\"grid\", \"goals\": []} trailing"),
+      "trailing content", "trailing content is rejected");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1.5.5, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": []}",
+      "offset", "a malformed number names its byte offset");
+  parseFails(
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, \"grid\": "
+      "{\"start_hz\": 1, \"stop_hz\": 2, \"points\": 3}, \"algorithm\": "
+      "\"grid\", \"goals\": [{\"measurement\": 3, \"rule\": \"equal\", "
+      "\"target\": 0, \"weight\": 1, \"row_port\": 1, \"column_port\": 1, "
+      "\"db\": false}]}",
+      "goal 1", "a wrong-typed goal member names the goal");
+
+  // The VSWR families tolerate a stored (dead) column port, exactly like
+  // the checkpoint tolerates the dialog's disabled spinbox value.
+  AltawrRunSettings parsed2;
+  check(altawrParseOptSetup(
+            "{\"schema\": \"altawr-goals\", \"format_version\": 1, "
+            "\"grid\": {\"start_hz\": 1000000, \"stop_hz\": 2000000, "
+            "\"points\": 11}, \"algorithm\": \"grid\", \"goals\": "
+            "[{\"measurement\": \"VSWR(2)\", \"rule\": \"less_than\", "
+            "\"target\": 2, \"weight\": 1, \"row_port\": 2, "
+            "\"column_port\": 7, \"db\": false}]}",
+            &parsed2, &error),
+        "a dead VSWR column port is tolerated: " + error.toStdString());
+  check(parsed2.goals.size() == 1 && parsed2.goals.at(0).columnPort == 1,
+        "the dead VSWR column port normalizes to the spelling's 1");
+}
+
+// The file layer's named failures: a missing file, a corrupt file, atomic
+// store failures that leave no partial files behind.
+void runOptSetupFileFailFasts()
+{
+  const QTemporaryDir directory;
+  check(directory.isValid(), "setup files: the temp directory is valid");
+  const QString workPath = directory.filePath(QStringLiteral("proj.sch"));
+  const AltawrRunSettings state = richSetupState();
+  QString error;
+
+  check(!altawrHasOptSetup(workPath), "no setup file exists yet");
+  AltawrRunSettings loaded;
+  check(!altawrLoadOptSetup(workPath, &loaded, &error),
+        "a missing setup file fails the load");
+  checkContains(error, "no AltAWR optimization setup file",
+                "the missing error says so");
+
+  // A corrupt file: the load fails with the parse error AND the path.
+  const QString setupPath = altawrOptSetupPath(workPath);
+  {
+    QFile corrupt(setupPath);
+    check(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "the corrupt fixture opens");
+    corrupt.write("{\"schema\": \"altawr-goals\", ");
+    corrupt.close();
+  }
+  error.clear();
+  check(!altawrLoadOptSetup(workPath, &loaded, &error),
+        "a corrupt setup file fails the load");
+  checkContains(error, ".altawr.optsetup.json",
+                "the corrupt error names the setup file");
+  checkContains(error, "altawr optsetup",
+                "the corrupt error names the setup format");
+
+  // Atomic store failure 1: the target directory does not exist.
+  const QString missingDirPath =
+      directory.filePath(QStringLiteral("no/such/dir/proj.sch"));
+  error.clear();
+  check(!altawrStoreOptSetup(missingDirPath, state, &error),
+        "storing into a missing directory fails");
+  checkContains(error, "directory does not exist",
+                "the missing-directory error says so");
+  check(!altawrHasOptSetup(missingDirPath),
+        "no setup file appeared in the failed store");
+
+  // Atomic store failure 2: the final path is occupied by a directory, so
+  // the publish rename fails — the temporary is cleaned up and the failure
+  // is named.
+  const QString occupiedPath = directory.filePath(QStringLiteral("occupied.sch"));
+  const QString occupiedSetup = altawrOptSetupPath(occupiedPath);
+  check(QDir(directory.path()).mkpath(
+            QFileInfo(occupiedSetup).fileName()),
+        "the occupied-path fixture directory is created");
+  error.clear();
+  check(!altawrStoreOptSetup(occupiedPath, state, &error),
+        "storing over a directory fails");
+  checkContains(error, "cannot publish",
+                "the occupied-path error names the publish failure");
+  const QStringList leftovers = QDir(directory.path()).entryList(
+      QStringList{QStringLiteral("*.tmp")}, QDir::Files | QDir::Hidden);
+  check(leftovers.isEmpty(),
+        "the failed publish leaves no temporary file behind");
+
+  // An invalid state never produces a file (the validation precedes the
+  // I/O).
+  AltawrRunSettings invalid = state;
+  invalid.goals.first().target = std::nan("");
+  error.clear();
+  check(!altawrStoreOptSetup(workPath, invalid, &error),
+        "an invalid state fails the store");
+  checkContains(error, "finite", "the invalid-state error names the target");
+}
+
+// Headless prefill precedence: project setup file > QSettings last-state >
+// .SP/Opt defaults; the checkpoint never prefills; a corrupt setup file
+// warns by name, is not overwritten silently, and an explicit Run replaces
+// it; the full save -> reopen -> run chain reproduces the same plan.
+void runOptSetupPrecedence(const QString& schPath)
+{
+  const QString schText = readText(schPath);
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightRunopt(schText, QFileInfo(schPath).fileName(),
+                              &preflight, &error),
+        "precedence: pre-flight succeeds");
+  if(failures != 0) return;
+
+  const QTemporaryDir directory;
+  check(directory.isValid(), "precedence: the temp directory is valid");
+  const QString workPath = directory.filePath(QFileInfo(schPath).fileName());
+  check(QFile::copy(schPath, workPath), "precedence: the fixture copies");
+  const QString setupPath = altawrOptSetupPath(workPath);
+
+  // The last-used application state (distinctive grid, single goal).
+  QSettings settings(directory.filePath(QStringLiteral("laststate.ini")),
+                     QSettings::IniFormat);
+  AltawrRunSettings lastState;
+  lastState.gridStartHz = 100.0e6;
+  lastState.gridStopHz = 1000.0e6;
+  lastState.gridPoints = 91;
+  lastState.goals = {defaultGoal()};
+  lastState.algorithm = AltawrRunoptAlgorithm::Grid;
+  altawrStoreRunSettings(settings, lastState);
+
+  // 3) no project file, valid QSettings -> the last state prefills.
+  {
+    AltawrRunDialog dialog(preflight, workPath, &settings);
+    check(dialog.setupLoadWarning().isEmpty(),
+          "a clean open records no setup warning");
+    AltawrRunoptRequest request;
+    dialog.fillRequest(&request);
+    check(request.gridStartHz == lastState.gridStartHz &&
+              request.gridPoints == lastState.gridPoints,
+          "with no project file the QSettings last state prefills");
+    check(request.goals.size() == 1 &&
+              request.goals.at(0).kind == AltawrRunoptGoalKind::SMagnitude,
+          "the QSettings last state's single goal prefills");
+    check(request.algorithm == AltawrRunoptAlgorithm::Grid,
+          "the QSettings last state's algorithm prefills");
+  }
+
+  // The project setup (distinctive grid, two goals, distinctive algorithm).
+  AltawrRunSettings projectSetup;
+  projectSetup.gridStartHz = 20.0e6;
+  projectSetup.gridStopHz = 40.0e6;
+  projectSetup.gridPoints = 41;
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::LessThan;
+  vswrGoal.target = 1.5;
+  vswrGoal.weight = 2.0;
+  projectSetup.goals = {defaultGoal(), vswrGoal};
+  projectSetup.algorithm = AltawrRunoptAlgorithm::Random;
+  check(altawrStoreOptSetup(workPath, projectSetup, &error),
+        "precedence: the project setup stores: " + error.toStdString());
+
+  // 1) project file + QSettings -> the project file wins.
+  {
+    AltawrRunDialog dialog(preflight, workPath, &settings);
+    check(dialog.setupLoadWarning().isEmpty(),
+          "a project-file open records no warning");
+    AltawrRunoptRequest request;
+    dialog.fillRequest(&request);
+    check(request.gridStartHz == 20.0e6 && request.gridStopHz == 40.0e6 &&
+              request.gridPoints == 41,
+          "the project setup file outranks the QSettings last state");
+    check(request.goals.size() == 2 &&
+              request.goals.at(1).kind == AltawrRunoptGoalKind::Vswr,
+          "the project setup's goal rows prefill");
+    check(request.algorithm == AltawrRunoptAlgorithm::Random,
+          "the project setup's algorithm prefills");
+  }
+
+  // 1, still: with BOTH a setup file and a stop checkpoint present, the
+  // dialog prefills from the setup file (the checkpoint is run-state resume
+  // for the Continue action and never prefills).
+  {
+    altawr::tools::OptCheckpoint checkpoint;
+    checkpoint.algorithm = "grid";
+    checkpoint.fstart_hz = 100.0e6;
+    checkpoint.fstop_hz = 1000.0e6;
+    checkpoint.points = 91;
+    altawr::tools::OptCheckpointGoal checkpointGoal;
+    checkpointGoal.measurement = "|S(1,1)|";
+    checkpointGoal.rule = "equal";
+    checkpointGoal.range_start_hz = 100.0e6;
+    checkpointGoal.range_stop_hz = 1000.0e6;
+    checkpoint.goals.push_back(checkpointGoal);
+    altawr::tools::OptCheckpointVariable variable;
+    variable.element = "L1";
+    variable.parameter = "L";
+    variable.minimum = 8e-9;
+    variable.maximum = 30e-9;
+    variable.minimum_display = "8 nH";
+    variable.maximum_display = "30 nH";
+    checkpoint.variables.push_back(variable);
+    checkpoint.best_values.push_back(8e-9);
+    checkpoint.best_cost = 1.0;
+    checkpoint.evaluations_consumed = 3;
+    checkpoint.engine = "AwrClosedFormEngine";
+    checkpoint.provenance_engine = "AwrClosedFormEngine";
+    checkpoint.run_id = "qucs-s-runopt";
+    try {
+      altawr::tools::storeOptCheckpoint(
+          std::filesystem::path(
+              altawrCheckpointPath(workPath).toStdString()),
+          checkpoint);
+    } catch(const std::exception& e) {
+      check(false, std::string("the coexistence checkpoint stores: ") +
+                       e.what());
+    }
+    check(altawrHasValidCheckpoint(workPath),
+          "the coexistence checkpoint is valid");
+
+    AltawrRunDialog dialog(preflight, workPath, &settings);
+    check(dialog.setupLoadWarning().isEmpty(),
+          "the coexistence open records no warning");
+    AltawrRunoptRequest request;
+    dialog.fillRequest(&request);
+    check(request.gridStartHz == 20.0e6 && request.gridPoints == 41,
+          "with a checkpoint present the setup file still prefills");
+    QFile::remove(altawrCheckpointPath(workPath));
+  }
+
+  // The corrupt-file path: named warning, fallback prefill, the file is
+  // NOT overwritten by opening — only an explicit Run replaces it.
+  {
+    const QByteArray corruptBytes("{ broken");
+    QFile file(setupPath);
+    check(file.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "the corrupt setup opens for writing");
+    file.write(corruptBytes);
+    file.close();
+
+    AltawrRunDialog dialog(preflight, workPath, &settings);
+    check(!dialog.setupLoadWarning().isEmpty(),
+          "a corrupt project setup records a warning");
+    checkContains(dialog.setupLoadWarning(), "optsetup",
+                  "the warning names the setup file");
+    checkContains(dialog.setupLoadWarning(), "expected an object key string",
+                  "the warning carries the named parse error");
+    AltawrRunoptRequest request;
+    dialog.fillRequest(&request);
+    check(request.gridStartHz == lastState.gridStartHz &&
+              request.gridPoints == lastState.gridPoints,
+          "the corrupt fallback prefills the QSettings last state");
+    QFile reopened(setupPath);
+    check(reopened.open(QIODevice::ReadOnly) &&
+              reopened.readAll() == corruptBytes,
+          "opening a corrupt setup does not overwrite it");
+
+    // Explicit Run/Accept: the dialog's accepted state replaces the corrupt
+    // file (named store failures are non-fatal; this store succeeds).
+    auto* buttons = dialog.findChild<QDialogButtonBox*>();
+    check(buttons != nullptr, "the dialog has the button box");
+    if(buttons) {
+      buttons->button(QDialogButtonBox::Ok)->click();
+      AltawrRunSettings afterAccept;
+      check(altawrLoadOptSetup(workPath, &afterAccept, &error),
+            "the explicit run replaces the corrupt file: " +
+                error.toStdString());
+      check(afterAccept.gridStartHz == lastState.gridStartHz &&
+                afterAccept.gridPoints == lastState.gridPoints &&
+                afterAccept.algorithm == AltawrRunoptAlgorithm::Grid,
+            "the accepted state is what the replaced file carries");
+    }
+  }
+
+  // The full chain: save setup -> reopen schematic -> the dialog prefills
+  // from the project file -> the run plans exactly like a direct run of the
+  // saved state (Grid is deterministic).
+  {
+    QFile::remove(setupPath);
+    AltawrRunSettings saved;
+    saved.gridStartHz = preflight.gridStartHz;
+    saved.gridStopHz = preflight.gridStopHz;
+    saved.gridPoints = preflight.gridPoints;
+    saved.goals = {defaultGoal()};
+    saved.algorithm = AltawrRunoptAlgorithm::Grid;
+
+    AltawrRunDialog firstDialog(preflight, workPath, &settings);
+    firstDialog.applySettings(saved);
+    auto* buttons = firstDialog.findChild<QDialogButtonBox*>();
+    check(buttons != nullptr, "the chain: the dialog has the button box");
+    if(!buttons) return;
+    buttons->button(QDialogButtonBox::Ok)->click();
+    AltawrRunSettings stored;
+    check(altawrLoadOptSetup(workPath, &stored, &error),
+          "the chain: the run saved the project setup: " +
+              error.toStdString());
+    check(stored.gridPoints == saved.gridPoints &&
+              stored.goals.size() == 1 &&
+              stored.algorithm == AltawrRunoptAlgorithm::Grid,
+          "the chain: the saved setup equals the accepted state");
+
+    // Reopen: the dialog prefills from the project file.
+    AltawrRunDialog secondDialog(preflight, workPath, &settings);
+    check(secondDialog.setupLoadWarning().isEmpty(),
+          "the chain: the reopen records no warning");
+    AltawrRunoptRequest viaDialog;
+    secondDialog.fillRequest(&viaDialog);
+    check(viaDialog.gridStartHz == saved.gridStartHz &&
+              viaDialog.gridStopHz == saved.gridStopHz &&
+              viaDialog.gridPoints == saved.gridPoints &&
+              viaDialog.algorithm == saved.algorithm &&
+              viaDialog.goals.size() == saved.goals.size(),
+          "the chain: the reopened dialog prefills the saved setup");
+    checkSameGoal(saved.goals.at(0), viaDialog.goals.at(0),
+                  "the chain: the reopened goal row equals the saved row");
+
+    // The run through the reopened dialog vs the direct run of the saved
+    // state: the same plan, exactly.
+    viaDialog.schematicPath = workPath;
+    viaDialog.schematicText = schText;
+    AltawrRunoptRequest direct;
+    direct.schematicPath = workPath;
+    direct.schematicText = schText;
+    direct.gridStartHz = saved.gridStartHz;
+    direct.gridStopHz = saved.gridStopHz;
+    direct.gridPoints = saved.gridPoints;
+    direct.goals = saved.goals;
+    direct.algorithm = saved.algorithm;
+
+    AltawrRunoptReport dialogReport;
+    check(altawrRunOptimization(viaDialog, &dialogReport, &error),
+          "the chain: the dialog-driven run succeeds: " +
+              error.toStdString());
+    AltawrRunoptReport directReport;
+    check(altawrRunOptimization(direct, &directReport, &error),
+          "the chain: the direct run succeeds");
+    check(dialogReport.changes.size() == directReport.changes.size(),
+          "the chain: both runs plan the same number of changes");
+    check(dialogReport.changes.size() <= 2,
+          "the chain: at most the marked parameters change");
+    for(int index = 0;
+        index < dialogReport.changes.size() &&
+        index < directReport.changes.size();
+        ++index) {
+      const AltawrRunoptChange& via = dialogReport.changes.at(index);
+      const AltawrRunoptChange& directChange = directReport.changes.at(index);
+      check(via.componentName == directChange.componentName &&
+                via.propertyName == directChange.propertyName &&
+                via.oldValue == directChange.oldValue &&
+                via.newValue == directChange.newValue &&
+                via.siValue == directChange.siValue,
+            "the chain: change " + std::to_string(index + 1) +
+                " is identical in both runs");
+    }
+    check(dialogReport.bestCost == directReport.bestCost,
+          "the chain: both runs reach the same best cost");
+    check(dialogReport.bestCost <= dialogReport.initialCost,
+          "the chain: the dialog-driven run does not regress the cost");
+  }
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -1505,6 +2259,11 @@ int main(int argc, char* argv[])
   runStopMidwayCheckpointResume(runoptPath);
   runStaleCheckpointFailFasts(runoptPath);
   runSettingsPersistenceRoundTrip();
+  runOptSetupRoundTrip();
+  runOptSetupSixMeasurementKinds();
+  runOptSetupFailFasts();
+  runOptSetupFileFailFasts();
+  runOptSetupPrecedence(runoptPath);
   runDbConversion();
   runDatasetWriter();
   runCurveCollectorFailFasts();
@@ -1520,8 +2279,12 @@ int main(int argc, char* argv[])
               "multi-goal collection with per-goal costs, closed-loop "
               "import-back, budget termination, stop mid-way + checkpoint "
               "+ warm-started continuation, stale-checkpoint fail-fasts, "
-              "QSettings run-settings persistence, fail-fasts incl. "
-              "per-row goal validation, before/after S curves vs the "
+              "QSettings run-settings persistence, per-project optsetup "
+              "persistence (byte-stable round trip, six certified "
+              "measurement kinds, strict fail-fasts, atomic store, prefill "
+              "precedence project > QSettings > defaults, corrupt-file "
+              "warning, save -> reopen -> identical-plan chain), fail-fasts "
+              "incl. per-row goal validation, before/after S curves vs the "
               "engine, dB conversion, dataset writer, results-view smoke, "
               "algorithm list)\n",
               checks);

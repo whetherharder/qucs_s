@@ -113,6 +113,20 @@ struct AltawrRunoptGoal {
 bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
                                QString* error);
 
+// The e2e core measurement kind of a goal row: the dB checkbox turns the
+// magnitude families into their DB kinds; the angle family has no dB form.
+// The single source of truth for the certified kind mapping — shared by the
+// orchestration, the checkpoint writer and the project setup file.
+altawr::tools::E2eGoalKind altawrRunoptGoalCoreKind(const AltawrRunoptGoal& goal);
+
+// The goal row of an e2e core measurement kind: the parse-back mapping of the
+// checkpoint and the project setup file. Maps the certified kind onto the
+// dialog's family (+ dB flag); the unwrapped angle normalizes onto the plain
+// angle family exactly like a continued checkpoint run does. Ports and the
+// rest of the row stay caller-owned (the measurement spelling parses them).
+void altawrGoalFromCoreKind(altawr::tools::E2eGoalKind kind,
+                            AltawrRunoptGoal* out);
+
 // The optimization algorithm, limited to what the altawr e2e core certifies.
 enum class AltawrRunoptAlgorithm {
   Grid,   // deterministic full-lattice grid (e2e "grid")

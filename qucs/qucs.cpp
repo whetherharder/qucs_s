@@ -2285,7 +2285,7 @@ void QucsApp::slotAltawrRunOptimization()
   if(!altawrPrepareRunSchematic(title, &schPath, &schText, &preflight))
     return;
 
-  AltawrRunDialog dialog(preflight, this);
+  AltawrRunDialog dialog(preflight, schPath, nullptr, this);
   if(dialog.exec() != QDialog::Accepted) {
     statusBar()->showMessage(tr("Ready."));
     return;
