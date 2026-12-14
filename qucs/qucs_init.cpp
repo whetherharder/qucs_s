@@ -369,6 +369,18 @@ void QucsApp::initActions() {
       "the schematic components by name, and applies the optimized values"));
   connect(fileAltawrImport, &QAction::triggered, this,
           &QucsApp::slotAltawrImportCanonicalJson);
+
+  fileAltawrRun = new QAction(tr("Run AltAWR optimization..."), this);
+  fileAltawrRun->setStatusTip(
+      tr("Optimizes the Opt-marked parameters of the current schematic with "
+         "the AltAWR optimizer"));
+  fileAltawrRun->setWhatsThis(tr(
+      "Run AltAWR optimization\n\nChecks the schematic pre-flight (one .SP "
+      "analysis, Opt-marked parameters with bounds), then runs the AltAWR "
+      "optimizer in-process on the exported canonical JSON and applies the "
+      "optimized values to the schematic"));
+  connect(fileAltawrRun, &QAction::triggered, this,
+          &QucsApp::slotAltawrRunOptimization);
 #endif
 
   // cursor left/right/up/down to move marker on a graph
@@ -914,6 +926,7 @@ void QucsApp::initMenuBar() {
 #if ALTAWR_BRIDGE
   fileMenu->addAction(fileAltawrExport);
   fileMenu->addAction(fileAltawrImport);
+  fileMenu->addAction(fileAltawrRun);
 #endif
   fileMenu->addAction(exportAsImage);
   fileMenu->addAction(filePrint);

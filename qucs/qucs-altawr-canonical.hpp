@@ -143,6 +143,62 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
                                     const AltawrImportPlan& plan,
                                     QString* outText, QString* error);
 
+// ---- shared Opt-marking helpers (the export bridge and the Run AltAWR
+// optimization pre-flight parse the same grammar; the single source of truth
+// for it lives here so the two consumers cannot diverge) ----
+
+// One token of an angle-bracket schematic record line, tracking the token
+// span so a single quoted value can be replaced without touching any other
+// byte. Quoting discipline mirrors the altawr core importer; quoted values
+// are unescaped like QucsApp's Component::load does.
+struct AltawrTextToken {
+  QString value;
+  bool quoted = false;
+  int begin = 0; // token span in the line, including the quotes when quoted
+  int end = 0;
+};
+
+// Tokenizes one angle-bracket record ("<...>") of a Qucs-S schematic file.
+// Malformed records fail with *error naming the problem.
+bool altawrTokenizeRecordLine(const QString& line,
+                              QList<AltawrTextToken>* tokens, QString* error);
+
+// Parses a Qucs-S quantity string such as "15.53 nH", "9.596 pF" or "1e-08"
+// into SI (the same grammar misc::str2num accepts: number, optional SI prefix
+// letter, arbitrary unit tail).
+double altawrParseQucsQuantity(const QString& raw, bool* ok);
+
+// One quantity of an Opt text or property value: the number as spelled (in
+// prefix units) and its SI expansion.
+struct AltawrOptQuantity {
+  double displayValue = 0.0;
+  double prefixFactor = 1.0;
+  double siValue = 0.0;
+  QString prefix; // "" or a single SI prefix letter, as spelled
+};
+
+// Parses one quantity spelling like "8n", "15.53nH", "0.5mm", "30" against
+// the parameter's base unit suffix. Spaces are ignored ("15.53 nH"). The
+// optional letters after the SI prefix must spell the base suffix
+// (case-insensitive): "8n" and "8nH" are both fine for henry, "8nF" is not.
+// Returns false with *errorDetail naming the problem.
+bool altawrParseOptQuantity(const QString& rawToken, const QString& baseSuffix,
+                            AltawrOptQuantity* out, QString* errorDetail);
+
+// One Opt marking target: component model, canonical parameter name and the
+// display unit base suffix of that parameter ("H", "F", "Ohm", "m").
+struct AltawrOptTarget {
+  QString model;     // component Model in the schematic
+  QString parameter; // canonical parameter name
+  QString unitSuffix;
+};
+
+// The (model, parameter) pair identifies the marking target: MLIN carries two
+// ("Opt" marks W, "OptL" marks L), every other model one. Returns nullptr for
+// pairs the certified profile does not cover.
+const AltawrOptTarget* altawrOptTargetForMark(const QString& model,
+                                              const QString& parameter);
+
 // ---- AltAWR "Opt" optimization marking (export side) ----
 
 // One Opt marking recovered from schematic file text.

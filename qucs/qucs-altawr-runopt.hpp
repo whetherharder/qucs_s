@@ -1,0 +1,144 @@
+/***************************************************************************
+                           qucs-altawr-runopt.hpp
+                              ---------------------
+    begin                : Sun Dec 14 2026
+    copyright            : (C) 2026 by the Qucs-S AltAWR bridge authors
+ ***************************************************************************/
+
+/***************************************************************************
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ ***************************************************************************/
+
+// Pure QtCore orchestration of the "File -> Run AltAWR optimization..."
+// action: pre-flight checks on the current schematic text, the in-process
+// export -> altawr core optimize -> patched-JSON run, and the import-back
+// plan against the current schematic. GUI-free on purpose (exercised by the
+// altawr_runopt_test ctest); only the thin QAction wiring in QucsApp and the
+// code-built AltawrRunDialog touch widgets.
+
+#ifndef QUCS_ALTAWR_RUNOPT_HPP
+#define QUCS_ALTAWR_RUNOPT_HPP
+
+#include "qucs-altawr-canonical.hpp"
+
+#include <QList>
+#include <QString>
+
+// One Opt-marked parameter of the current schematic, with the bounds spelled
+// in its Opt marking. Everything is in the parameter's display unit ("8 nH")
+// except the *Si doubles, which are SI.
+struct AltawrRunoptVariable {
+  QString componentName;   // "L1"
+  QString model;           // "L" / "C" / "R" / "MLIN"
+  QString parameter;       // "L" / "C" / "R" / "W"
+  QString unitSuffix;      // "H" / "F" / "Ohm" / "m"
+  QString valueText;       // current property spelling, e.g. "15.53 nH"
+  bool valueSiValid = false;
+  double valueSi = 0.0;    // current value in SI (when valueSiValid)
+  QString minimumText;     // Opt minimum spelling, e.g. "8 nH"
+  QString maximumText;     // Opt maximum spelling, e.g. "30 nH"
+  double minimumSi = 0.0;
+  double maximumSi = 0.0;
+};
+
+// The pre-flight result: the .SP analysis grid of the current schematic plus
+// every Opt-marked parameter (in schematic order).
+struct AltawrRunoptPreflight {
+  QString schematicName;   // as spelled in errors
+  double gridStartHz = 0.0;
+  double gridStopHz = 0.0;
+  quint64 gridPoints = 0;
+  QList<AltawrRunoptVariable> variables;
+};
+
+// Pre-flight of the Run AltAWR optimization: detects the .SP analysis grid
+// and enumerates the Opt-marked parameters of the current schematic text.
+// Fails fast (returns false with *error naming the schematic and, where
+// applicable, the component) when
+//   - the schematic has no Components section, no or several .SP analyses,
+//     a non-linear sweep, noise or characteristic-values output enabled,
+//     or a degenerate grid (unparsable start/stop/points, start <= 0,
+//     stop < start, fewer than two points);
+//   - no component carries an Opt marking;
+//   - a marking is malformed, unbounded, unsupported for its component, or
+//     the current value lies outside the marking's bounds.
+// The exported .SP properties must follow the certified profile (a
+// fork-saved .SP record: Type/Start/Stop/Points in property positions 0..3).
+bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
+                           AltawrRunoptPreflight* out, QString* error);
+
+// The goal rule of the certified |S(1,1)| measurement.
+enum class AltawrRunoptRule {
+  Equal,       // penalize |M - target| (AWR equal-type goal)
+  LessThan,    // penalize max(0, M - target)
+  GreaterThan, // penalize max(0, target - M)
+};
+
+// The optimization algorithm, limited to what the altawr e2e core certifies.
+enum class AltawrRunoptAlgorithm {
+  Grid,   // deterministic full-lattice grid (e2e "grid")
+  Random, // random search with local steps (e2e "random")
+  Nlopt,  // NLopt LN_SBPLX (e2e "nlopt_ln_sbplx"; only in NLopt-enabled builds)
+};
+
+// The algorithms available in this build, in menu order. NLopt LN_SBPLX is
+// listed only when the altawr core was compiled with ALTAWR_WITH_NLOPT.
+QList<QPair<AltawrRunoptAlgorithm, QString>> altawrRunoptAlgorithms();
+
+// The default algorithm of this build: NLopt LN_SBPLX when available, the
+// deterministic Grid otherwise.
+AltawrRunoptAlgorithm altawrRunoptDefaultAlgorithm();
+
+// Everything the one-click run needs besides the dialog inputs.
+struct AltawrRunoptRequest {
+  QString schematicPath;  // the saved .sch file (the export input)
+  QString schematicText;  // the same file's text (the import-back reference)
+  // Frequency grid of the run: the evaluation grid of the exported canonical
+  // JSON is overridden with these values when they differ from the exported
+  // .SP grid. The goal window covers the whole grid.
+  double gridStartHz = 0.0;
+  double gridStopHz = 0.0;
+  quint64 gridPoints = 0;
+  AltawrRunoptRule rule = AltawrRunoptRule::Equal;
+  double target = 0.0;
+  bool db = false;
+  double weight = 1.0;
+  AltawrRunoptAlgorithm algorithm = AltawrRunoptAlgorithm::Grid;
+  quint64 maxEvals = 200;
+};
+
+// One schematic value the run wants to replace: the full AltawrValueUpdate
+// of the import-back plan (component name, property name and position, the
+// expected model, the old property spelling and the new spelling with unit),
+// so the caller can apply the same plan the manual import action uses.
+using AltawrRunoptChange = AltawrValueUpdate;
+
+// The run result for the report dialog.
+struct AltawrRunoptReport {
+  QString engine;            // evaluation backend, e.g. "AwrClosedFormEngine"
+  QString algorithm;         // e2e algorithm name, e.g. "grid" /
+                             // "nlopt_ln_sbplx"
+  QString termination;       // e.g. "grid_exhausted" / "budget_exhausted"
+  QString terminationDetail; // adapter detail (may be empty)
+  double initialCost = 0.0;
+  double bestCost = 0.0;
+  quint64 evaluations = 0;
+  QList<AltawrRunoptChange> changes;          // old -> new, with units
+  QList<AltawrUnmatchedElement> unmatched;    // elements that could not apply
+};
+
+// One-click run: exports the saved schematic as canonical JSON (bridge
+// export), runs the altawr e2e chain in-process (import -> optimize -> patch
+// the optimized values into a patched canonical JSON; nothing outside the
+// temporary directory is written), and plans the import-back of the patched
+// values against the current schematic text. Returns false with *error
+// naming the problem; the schematic is never touched by this function.
+bool altawrRunOptimization(const AltawrRunoptRequest& request,
+                           AltawrRunoptReport* report, QString* error);
+
+#endif // QUCS_ALTAWR_RUNOPT_HPP

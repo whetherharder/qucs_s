@@ -64,25 +64,140 @@ add_subdirectory( qucs )
 # ------------------------------------------------------------------
 # Optional AltAWR bridge (canonical JSON export/import of the current
 # schematic). Point ALTAWR_CORE_DIR at the altawr repository to enable the
-# "File -> Export AltAWR canonical JSON..." and "File -> Import AltAWR
-# canonical JSON (patched)..." menu actions and the altawr_bridge_test
-# ctest. Without it the fork builds exactly like upstream: no altawr
-# sources are compiled and the menu items stay absent.
+# "File -> Export AltAWR canonical JSON...", "File -> Import AltAWR
+# canonical JSON (patched)..." and "File -> Run AltAWR optimization..."
+# menu actions and the altawr_bridge_test / altawr_opt_e2e_test /
+# altawr_runopt_test ctests. Without it the fork builds exactly like
+# upstream: no altawr sources are compiled and the menu items stay absent.
 set(ALTAWR_CORE_DIR "" CACHE PATH
     "Path to the altawr repository (provides the canonical schematic importer)")
 
+# The Run AltAWR optimization dialog lists NLopt LN_SBPLX only when the
+# altawr e2e core was compiled with its NLopt adapter (ALTAWR_WITH_NLOPT).
+# OFF by default so the default fork build stays offline-reproducible.
+option(ALTAWR_ENABLE_NLOPT
+    "Build the Run AltAWR optimization with the pinned serial NLopt adapter"
+    OFF)
+
 if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
+  find_package(ZLIB REQUIRED)
+
+  # The in-process e2e core (Run AltAWR optimization) links the full altawr
+  # import chain, including the AWR netlist importer and its expression
+  # evaluator. The evaluator embeds the declarative grammar
+  # (${ALTAWR_CORE_DIR}/src/core/awr_expr.peg) at configure time — the same
+  # embed the altawr repository's cmake/ExprGrammar.cmake performs — and
+  # parses it with the vendored cpp-peglib header.
+  set(ALTAWR_PEGLIB_DIR "${ALTAWR_CORE_DIR}/vendor/source/cpp-peglib")
+  file(SHA256 "${ALTAWR_PEGLIB_DIR}/peglib.h" ALTAWR_PEGLIB_ACTUAL_SHA256)
+  if(NOT ALTAWR_PEGLIB_ACTUAL_SHA256 STREQUAL
+      "27f9d4fd75e717422b94bd8c57c6c1ca41694ab604550caa67902724b811d2ec")
+    message(FATAL_ERROR
+        "Vendored cpp-peglib peglib.h sha256 mismatch: "
+        "${ALTAWR_PEGLIB_ACTUAL_SHA256} (pinned Release v1.31.0, "
+        "commit 8bf60e6df2659fe8a6c39f338f559a6f30493d46)")
+  endif()
+  file(READ "${ALTAWR_CORE_DIR}/src/core/awr_expr.peg"
+      ALTAWR_EXPR_GRAMMAR_TEXT)
+  if(ALTAWR_EXPR_GRAMMAR_TEXT MATCHES "\\)AWRPEG\"")
+    message(FATAL_ERROR
+        "awr_expr.peg contains the raw-string terminator; rename the delimiter")
+  endif()
+  set(ALTAWR_EXPR_GRAMMAR_EMBEDDED
+      "R\"AWRPEG(${ALTAWR_EXPR_GRAMMAR_TEXT})AWRPEG\"")
+  file(GENERATE
+      OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/core/awr_expr_grammar.hpp"
+      CONTENT " // Generated at configure time from altawr src/core/awr_expr.peg. DO NOT EDIT.
+// The committed .peg file is the auditable grammar artifact; this header
+// embeds it byte-for-byte for the cpp-peglib parser generator.
+#pragma once
+#include <string_view>
+namespace altawr::core {
+inline constexpr std::string_view kAwrExprGrammar =
+    ${ALTAWR_EXPR_GRAMMAR_EMBEDDED};
+} // namespace altawr::core
+")
+
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-runopt.cpp
+    qucs/qucs-altawr-rundialog.cpp
     "${ALTAWR_CORE_DIR}/src/core/ast.cpp"
     "${ALTAWR_CORE_DIR}/src/core/circuit.cpp"
     "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.cpp"
+    "${ALTAWR_CORE_DIR}/src/core/canonical_json_importer.cpp"
+    "${ALTAWR_CORE_DIR}/src/core/awr_netlist_importer.cpp"
+    "${ALTAWR_CORE_DIR}/src/core/expression.cpp"
+    "${ALTAWR_CORE_DIR}/src/optimizer/objective.cpp"
+    "${ALTAWR_CORE_DIR}/src/optimizer/optimization.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/evaluation.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/detail/mna.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
+    "${ALTAWR_CORE_DIR}/src/emp_patcher/emp_patcher.cpp"
+    "${ALTAWR_CORE_DIR}/src/tools/e2e_core.cpp"
   )
-  target_include_directories(qucs_altawr_bridge PUBLIC "${ALTAWR_CORE_DIR}/src")
+  target_include_directories(qucs_altawr_bridge PUBLIC
+      "${ALTAWR_CORE_DIR}/src"
+      "${CMAKE_CURRENT_BINARY_DIR}/generated")
+  target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
+      "${ALTAWR_PEGLIB_DIR}")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
   target_compile_features(qucs_altawr_bridge PUBLIC cxx_std_17)
-  target_link_libraries(qucs_altawr_bridge PUBLIC Qt6::Core)
+  set_target_properties(qucs_altawr_bridge PROPERTIES AUTOMOC ON)
+  target_link_libraries(qucs_altawr_bridge PUBLIC
+      Qt6::Core Qt6::Widgets ZLIB::ZLIB)
+  if(ALTAWR_ENABLE_NLOPT)
+    enable_language(C)
+    find_package(Git REQUIRED)
+    # The same pinned serial NLopt build the altawr repository's
+    # cmake/OptimizationDependencies.cmake fetches (official NLopt CMake
+    # build, reduced to its C library).
+    set(ALTAWR_NLOPT_VERSION "2.10.0")
+    set(ALTAWR_NLOPT_COMMIT "7d04da19236148f9ae9d8dfa470a2264f5d2aa33")
+    set(NLOPT_CXX OFF CACHE BOOL "AltAWR uses the NLopt C API" FORCE)
+    set(NLOPT_FORTRAN OFF CACHE BOOL "" FORCE)
+    set(NLOPT_PYTHON OFF CACHE BOOL "" FORCE)
+    set(NLOPT_OCTAVE OFF CACHE BOOL "" FORCE)
+    set(NLOPT_MATLAB OFF CACHE BOOL "" FORCE)
+    set(NLOPT_GUILE OFF CACHE BOOL "" FORCE)
+    set(NLOPT_JAVA OFF CACHE BOOL "" FORCE)
+    set(NLOPT_SWIG OFF CACHE BOOL "" FORCE)
+    set(NLOPT_LUKSAN OFF CACHE BOOL "" FORCE)
+    set(NLOPT_TESTS OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF)
+    include(FetchContent)
+    FetchContent_Declare(nlopt
+        GIT_REPOSITORY https://github.com/stevengj/nlopt.git
+        GIT_TAG "${ALTAWR_NLOPT_COMMIT}"
+        GIT_SHALLOW FALSE
+        GIT_PROGRESS TRUE
+    )
+    FetchContent_MakeAvailable(nlopt)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+        WORKING_DIRECTORY "${nlopt_SOURCE_DIR}"
+        OUTPUT_VARIABLE ALTAWR_NLOPT_ACTUAL_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    if(NOT ALTAWR_NLOPT_ACTUAL_COMMIT STREQUAL ALTAWR_NLOPT_COMMIT)
+      message(FATAL_ERROR
+          "NLopt source pin mismatch: ${ALTAWR_NLOPT_ACTUAL_COMMIT} != ${ALTAWR_NLOPT_COMMIT}")
+    endif()
+    # Mirrors the PRIVATE defines the altawr repository sets on its optimizer
+    # library: the e2e core dispatches the nlopt algorithm on them, the run
+    # dialog lists the NLopt entry on them, and the adapter reports the
+    # pinned source version/commit through them.
+    target_compile_definitions(qucs_altawr_bridge PUBLIC
+        ALTAWR_WITH_NLOPT=1
+        ALTAWR_NLOPT_SOURCE_VERSION="${ALTAWR_NLOPT_VERSION}"
+        ALTAWR_NLOPT_SOURCE_COMMIT="${ALTAWR_NLOPT_COMMIT}")
+    target_link_libraries(qucs_altawr_bridge PUBLIC nlopt)
+  endif()
   # plain signature: qucs/CMakeLists.txt links qucs-s with the plain form
   target_link_libraries(qucs-s qucs_altawr_bridge)
   if(NOT MSVC)
@@ -135,6 +250,25 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   if(NOT MSVC)
     target_compile_options(altawr_bridge_test PRIVATE -Wall -Wextra -Wpedantic)
     target_compile_options(altawr_opt_e2e_test PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+
+  # Headless proof of the one-click run: pre-flight of the current schematic
+  # text -> in-process e2e run (Grid, deterministic) -> import-back plan.
+  # Same sources as the bridge library (the orchestration under test lives
+  # there); no widgets are involved.
+  add_executable(altawr_runopt_test test/altawr/altawr_runopt_test.cpp)
+  target_include_directories(altawr_runopt_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs" "${ALTAWR_CORE_DIR}/src")
+  target_compile_features(altawr_runopt_test PUBLIC cxx_std_17)
+  target_link_libraries(altawr_runopt_test PRIVATE qucs_altawr_bridge)
+  add_test(NAME altawr_runopt_test
+      COMMAND altawr_runopt_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch")
+  if(NOT MSVC)
+    target_compile_options(altawr_runopt_test PRIVATE -Wall -Wextra -Wpedantic)
   endif()
   message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
 else()
