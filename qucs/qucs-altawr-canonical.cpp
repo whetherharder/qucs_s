@@ -554,19 +554,24 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
                QStringLiteral("L"), QStringLiteral("Model"),
                QStringLiteral("DispModel"), QStringLiteral("Temp")};
       const int propertyTokens = tokens.size() - 9;
-      if (propertyTokens == 14) {
+      if (propertyTokens >= 14) {
         names.append(QStringLiteral("TranModel"));
       }
     }
     if (!names.isEmpty()) {
       const int propertyTokens = tokens.size() - 9;
-      if (propertyTokens != names.size() * 2) {
+      const int expectedTokens = names.size() * 2;
+      if (propertyTokens == expectedTokens + 2) {
+        // One trailing extra pair: the fork-native AltAWR "Opt" optimization
+        // marking property (always appended last by the L/C/MLIN components).
+        names.append(QStringLiteral("Opt"));
+      } else if (propertyTokens != expectedTokens) {
         *error = QObject::tr("schematic line %1: component \"%2\" has %3 "
                              "property tokens, expected %4")
                      .arg(lineNumber)
                      .arg(snapshot.name)
                      .arg(propertyTokens)
-                     .arg(names.size() * 2);
+                     .arg(expectedTokens);
         return false;
       }
       for (int k = 0; k < names.size(); ++k) {
@@ -669,5 +674,84 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
     return false;
   }
   *outText = lines.join(QLatin1Char('\n'));
+  return true;
+}
+
+// ---- AltAWR "Opt" optimization marking (export side) ----
+
+bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
+                           QList<AltawrOptMark>* marks, QString* error)
+{
+  // model -> (canonical parameter name, 0-based index of that parameter's
+  // property, number of property pairs of the upstream profile). The Opt
+  // marking is the pair after the profile pairs.
+  struct OptTarget {
+    const char* model;
+    const char* parameter;
+    int propertyIndex;
+    int profilePairs;
+  };
+  static const QList<OptTarget> targets = {
+      {InductorModel, InductorParameter, 0, 2},   // L, I
+      {CapacitorModel, CapacitorParameter, 0, 3}, // C, V, Symbol
+      {MlinModel, MlinParameter, 1, 7},           // Subst, W, L, Model,
+                                                  // DispModel, Temp, TranModel
+  };
+
+  QStringList outLines = schText.split(QLatin1Char('\n'));
+  bool insideComponents = false;
+  int lineNumber = 0;
+  for (QString& line : outLines) {
+    ++lineNumber;
+    const QString trimmed = line.trimmed();
+    if (!insideComponents) {
+      if (trimmed == QLatin1String("<Components>")) insideComponents = true;
+      continue;
+    }
+    if (trimmed == QLatin1String("</Components>")) break;
+    if (trimmed.isEmpty()) continue;
+
+    QList<TextToken> tokens;
+    QString tokenError;
+    if (!tokenizeRecordLine(line, &tokens, &tokenError)) {
+      *error = QObject::tr("schematic line %1: %2")
+                   .arg(lineNumber)
+                   .arg(tokenError);
+      return false;
+    }
+    if (tokens.size() < 9) continue;
+    const QString model = tokens.at(0).value;
+    const OptTarget* target = nullptr;
+    for (const OptTarget& candidate : targets) {
+      if (model == QLatin1String(candidate.model)) {
+        target = &candidate;
+        break;
+      }
+    }
+    if (!target) continue;
+    if (tokens.size() != 9 + 2 * target->profilePairs + 2) continue; // no Opt pair
+
+    AltawrOptMark mark;
+    mark.componentName = tokens.at(1).value;
+    mark.model = model;
+    mark.parameterName = QLatin1String(target->parameter);
+    mark.propertyText = tokens.at(9 + 2 * target->propertyIndex).value;
+    mark.optText = tokens.at(tokens.size() - 2).value;
+    marks->append(mark);
+
+    // Strip the trailing Opt pair so the text matches the upstream property
+    // profile; then trim the separator space that preceded it.
+    const TextToken& valueToken = tokens.at(tokens.size() - 2);
+    const TextToken& displayToken = tokens.at(tokens.size() - 1);
+    line.remove(valueToken.begin, displayToken.end - valueToken.begin);
+    int cut = valueToken.begin;
+    while (cut > 0 && line.at(cut - 1).isSpace()) --cut;
+    line.remove(cut, valueToken.begin - cut);
+  }
+  if (!insideComponents) {
+    *error = QObject::tr("schematic text has no <Components> section");
+    return false;
+  }
+  *strippedText = outLines.join(QLatin1Char('\n'));
   return true;
 }
