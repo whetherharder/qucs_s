@@ -381,6 +381,19 @@ void QucsApp::initActions() {
       "optimized values to the schematic"));
   connect(fileAltawrRun, &QAction::triggered, this,
           &QucsApp::slotAltawrRunOptimization);
+
+  fileAltawrResults = new QAction(
+      tr("Show last AltAWR optimization results"), this);
+  fileAltawrResults->setStatusTip(
+      tr("Reopens the S-parameter curves view of the last AltAWR "
+         "optimization run in the current project"));
+  fileAltawrResults->setWhatsThis(tr(
+      "Show last AltAWR optimization results\n\nReopens the before/after "
+      "S-parameter curves of the last \"Run AltAWR optimization\" of the "
+      "current project. The results are kept in memory for the current "
+      "session only"));
+  connect(fileAltawrResults, &QAction::triggered, this,
+          &QucsApp::slotAltawrShowResults);
 #endif
 
   // cursor left/right/up/down to move marker on a graph
@@ -927,6 +940,7 @@ void QucsApp::initMenuBar() {
   fileMenu->addAction(fileAltawrExport);
   fileMenu->addAction(fileAltawrImport);
   fileMenu->addAction(fileAltawrRun);
+  fileMenu->addAction(fileAltawrResults);
 #endif
   fileMenu->addAction(exportAsImage);
   fileMenu->addAction(filePrint);

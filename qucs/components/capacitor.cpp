@@ -98,7 +98,12 @@ QString Capacitor::va_code()
 
 void Capacitor::createSymbol()
 {
-  if(Props.back()->Value.at(0) == 'n') {
+  // the symbol selection is the "Symbol" property, read by name like the
+  // resistor does: since the AltAWR "Opt" marking was appended after it
+  // (the trailing pair the bridge lifts into parameter_metadata), it is no
+  // longer the last property, and Props.back() read the empty Opt value,
+  // which asserted here at startup
+  if(getProperty("Symbol")->Value.at(0) == 'n') {
     Lines.append(new qucs::Line( -4,-11, -4, 11,QPen(Qt::darkBlue,4)));
     Lines.append(new qucs::Line(  4,-11,  4, 11,QPen(Qt::darkBlue,4)));
   }

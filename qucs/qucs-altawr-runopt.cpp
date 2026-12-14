@@ -624,7 +624,17 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
     return false;
   }
 
-  // 4) import-back plan: match the patched canonical JSON to the current
+  // 4) collect the before/after S curves of the finished run for the results
+  // view: the exported canonical JSON (initial values) and the patched one
+  // (best values), evaluated on the run grid through the run's engine. A
+  // collection failure never discards the run: the report stays complete and
+  // curvesError carries the named message.
+  altawrCollectResultCurves(jsonIn, jsonPatched, request.gridStartHz,
+                            request.gridStopHz, request.gridPoints,
+                            &report->curvesBefore, &report->curvesAfter,
+                            &report->curvesError);
+
+  // 5) import-back plan: match the patched canonical JSON to the current
   // schematic (the same pure plan the manual import action uses).
   QFile patchedFile(jsonPatched);
   if (!patchedFile.open(QIODevice::ReadOnly)) {

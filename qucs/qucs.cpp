@@ -58,6 +58,7 @@
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-runopt.hpp"
 #include "qucs-altawr-rundialog.hpp"
 #endif
@@ -2181,6 +2182,36 @@ void QucsApp::slotAltawrRunOptimization()
                   QMessageBox::Ok, this);
   box.setDetailedText(details.trimmed());
   box.exec();
+
+  // Keep the results available for this project ("Show last AltAWR
+  // optimization results") and open the before/after curves view. The store
+  // key identifies the project (its name when one is open, otherwise the
+  // schematic path); a later run replaces the stored result.
+  altawrStoreRunResults(altawrResultsStoreKey(), report);
+  altawrShowResultDialog(this, report);
+}
+
+// The store key of the "AltAWR optimization results" in-memory store: the
+// open project's name, or the schematic path when no project is open. Must
+// be stable between the run and the later "Show last..." lookups.
+QString QucsApp::altawrResultsStoreKey()
+{
+  if(!ProjName.isEmpty())
+    return QStringLiteral("project:") + ProjName;
+  QucsDoc *Doc = getDoc();
+  return Doc ? Doc->getDocName() : QString();
+}
+
+// File -> Show last AltAWR optimization results: reopens the before/after
+// S-parameter curves view of the last run in the current project (in-memory,
+// current session).
+void QucsApp::slotAltawrShowResults()
+{
+  if(altawrShowStoredResultDialog(this, altawrResultsStoreKey()))
+    return;
+  QMessageBox::information(this, tr("AltAWR optimization results"),
+      tr("No AltAWR optimization has run for the current project in this "
+         "session. Run \"File -> Run AltAWR optimization...\" first."));
 }
 #endif
 

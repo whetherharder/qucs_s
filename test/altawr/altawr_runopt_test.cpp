@@ -40,6 +40,9 @@
 //   algorithms   the build's algorithm list matches the compiled-in NLopt
 //                state.
 
+#include "qucs-altawr-bridge.hpp"
+#include "qucs-altawr-resultplot.hpp"
+#include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-rundialog.hpp"
 #include "qucs-altawr-runopt.hpp"
 
@@ -48,13 +51,21 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFile>
+#include <QImage>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
 
+#include <core/canonical_json_importer.hpp>
+#include <engine/awr_closed_form.hpp>
+#include <optimizer/objective.hpp>
+
+#include <array>
+#include <complex>
 #include <cstdio>
 #include <cmath>
+#include <limits>
 #include <string>
 
 namespace {
@@ -78,6 +89,48 @@ void check(bool condition, const std::string& what)
 AltawrRunoptGoal defaultGoal()
 {
   return AltawrRunoptGoal();
+}
+
+// The certified objective of the happy-path run: the single |S(1,1)| linear
+// equal-at-zero goal over the whole run grid, norm 2, weight 1 (exactly what
+// the default goal row maps onto).
+altawr::optimizer::Objective happyPathObjective()
+{
+  altawr::optimizer::Goal item;
+  item.selector.row_port = 1;
+  item.selector.column_port = 1;
+  item.selector.measurement =
+      altawr::optimizer::SParameterMeasurement::linear_magnitude;
+  item.type = altawr::optimizer::GoalType::equal;
+  item.target = 0.0;
+  item.frequency_range =
+      altawr::optimizer::FrequencyRange{100.0e6, 1000.0e6};
+  item.weight = 1.0;
+  item.norm = 2.0;
+  return altawr::optimizer::Objective({item});
+}
+
+// Rebuilds an engine EvaluationResult from the pure fork curve struct (the
+// inverse of the report mapping), so the objective can be re-evaluated on
+// the plotted curves.
+altawr::engine::EvaluationResult curvesToResult(
+    const AltawrRunoptSCurves& curves)
+{
+  altawr::engine::EvaluationResult result;
+  result.port_numbers = {1, 2};
+  result.reference_impedances_ohm = {50.0, 50.0};
+  result.points.reserve(static_cast<std::size_t>(curves.points.size()));
+  for(const AltawrRunoptSPoint& point : curves.points) {
+    altawr::engine::SParameterPoint out;
+    out.frequency_hz = point.frequencyHz;
+    out.s = altawr::engine::SParameterMatrix(2);
+    out.s(0, 0) = point.s[AltawrS11Index];
+    out.s(1, 0) = point.s[AltawrS21Index];
+    out.s(0, 1) = point.s[AltawrS12Index];
+    out.s(1, 1) = point.s[AltawrS22Index];
+    result.points.push_back(out);
+  }
+  return result;
 }
 
 void checkContains(const QString& error, const std::string& needle,
@@ -173,6 +226,81 @@ void runHappyPath(const QString& schPath)
           "the goal cost names the equal rule");
     check(report.goalCosts.at(0).cost == report.bestCost,
           "the single goal cost equals the total best cost");
+  }
+
+  // The before/after S curves of the results view: the run collects both on
+  // the run grid, and the initial curves equal a direct engine evaluation of
+  // an independent export of the same fixture bitwise.
+  check(report.curvesError.isEmpty(),
+        "the run collects the S curves without an error: " +
+            report.curvesError.toStdString());
+  check(report.curvesBefore.points.size() == 91,
+        "the initial curves carry the 91-point run grid");
+  check(report.curvesAfter.points.size() == 91,
+        "the optimized curves carry the 91-point run grid");
+  if(report.curvesBefore.points.size() == 91 &&
+     report.curvesAfter.points.size() == 91) {
+    check(report.curvesBefore.points.first().frequencyHz == 100e6 &&
+              report.curvesBefore.points.last().frequencyHz == 1e9,
+          "the initial curves span the 100 MHz .. 1 GHz run grid");
+    check(report.curvesAfter.points.first().frequencyHz == 100e6 &&
+              report.curvesAfter.points.last().frequencyHz == 1e9,
+          "the optimized curves span the same run grid");
+    // before curves differ from the after curves somewhere (the fixture
+    // value changed and the grid optimizer moved it)
+    bool differ = false;
+    for(int index = 0; index < 91 && !differ; ++index) {
+      differ = report.curvesBefore.points.at(index).s[AltawrS11Index] !=
+               report.curvesAfter.points.at(index).s[AltawrS11Index];
+    }
+    check(differ, "the optimized S11 curves differ from the initial ones");
+  }
+
+  // Ground truth vs engine: an independent bridge export of the fixture,
+  // evaluated by the closed-form engine on the run grid, must equal the
+  // reported initial curves bitwise (same file content, same engine).
+  {
+    QTemporaryDir truthDir;
+    check(truthDir.isValid(), "temporary directory for the curve truth");
+    const QString truthJson = truthDir.filePath(
+        QStringLiteral("truth.altawr.json"));
+    check(altawrBridgeExportCanonicalJson(schPath, truthJson).isEmpty(),
+          "the independent truth export succeeds");
+    const auto schematic =
+        altawr::core::loadCanonicalSchematic(truthJson.toStdString());
+    altawr::engine::AwrClosedFormEngine engine;
+    const altawr::engine::EvaluationResult truth =
+        engine.evaluate(schematic.circuit, schematic.analysis);
+    check(static_cast<int>(truth.points.size()) ==
+              report.curvesBefore.points.size(),
+          "the engine truth carries the same point count");
+    if(static_cast<int>(truth.points.size()) ==
+           report.curvesBefore.points.size()) {
+      bool allEqual = true;
+      for(int index = 0; index < report.curvesBefore.points.size(); ++index) {
+        const altawr::engine::SParameterPoint& expected = truth.points[static_cast<std::size_t>(index)];
+        const AltawrRunoptSPoint& actual =
+            report.curvesBefore.points.at(index);
+        allEqual &= actual.frequencyHz == expected.frequency_hz &&
+            actual.s[AltawrS11Index] == expected.s11() &&
+            actual.s[AltawrS21Index] == expected.s21() &&
+            actual.s[AltawrS12Index] == expected.s12() &&
+            actual.s[AltawrS22Index] == expected.s22();
+      }
+      check(allEqual, "the initial curves equal the engine truth bitwise");
+    }
+
+    // The certified objective on the truth equals the reported initial cost,
+    // and on the optimized curves equals the reported best cost: the plotted
+    // curves are exactly the ones the reported costs came from.
+    const auto objective = happyPathObjective();
+    check(objective.evaluate(truth).total_cost == report.initialCost,
+          "the objective on the initial curves equals the reported initial "
+          "cost");
+    check(objective.evaluate(curvesToResult(report.curvesAfter)).total_cost ==
+              report.bestCost,
+          "the objective on the optimized curves equals the reported best "
+          "cost");
   }
 
   // the import-back plan targets exactly the marked parameters: the fixture
@@ -656,6 +784,272 @@ void runGoalValidationFailFasts()
         "the default goal row validates: " + error.toStdString());
 }
 
+// A synthetic two-point before/after curve set for the dataset writer tests.
+void makeSyntheticCurves(AltawrRunoptSCurves* before,
+                         AltawrRunoptSCurves* after)
+{
+  AltawrRunoptSPoint first;
+  first.frequencyHz = 1.0e6;
+  first.s[AltawrS11Index] = {1.0, 2.0};
+  first.s[AltawrS21Index] = {0.5, 0.0};
+  first.s[AltawrS12Index] = {0.0, 0.0};
+  first.s[AltawrS22Index] = {-1.0, 0.5};
+  AltawrRunoptSPoint second;
+  second.frequencyHz = 2.0e6;
+  second.s[AltawrS11Index] = {0.0, -1.0};
+  second.s[AltawrS21Index] = {0.0, 0.0};
+  second.s[AltawrS12Index] = {0.25, 0.0};
+  second.s[AltawrS22Index] = {0.25, -0.25};
+  before->points = {first, second};
+  after->points = before->points;
+  // Exactly representable values only, so the expected dataset bytes are
+  // hand-writable below without double round-trip subtleties.
+  after->points[0].s[AltawrS11Index] = {0.25, 0.5};
+  after->points[1].s[AltawrS22Index] = {0.5, 0.0};
+}
+
+// The dB magnitude conversion of the results view.
+void runDbConversion()
+{
+  check(altawrSMagnitudeDb({1.0, 0.0}) == 0.0, "dB(|S|=1) is exactly 0 dB");
+  check(altawrSMagnitudeDb({0.1, 0.0}) == -20.0,
+        "dB(|S|=0.1) is exactly -20 dB");
+  const double half = 0.5; // |{0.5, 0.5}| = sqrt(1/2)
+  check(std::abs(altawrSMagnitudeDb({half, half}) +
+                 3.0102999566398) < 1e-11,
+        "dB(|S|=sqrt(1/2)) is the -3.0103 dB magnitude");
+  const double zero = altawrSMagnitudeDb({0.0, 0.0});
+  check(std::isinf(zero) && zero < 0.0,
+        "dB(|S|=0) is negative infinity");
+  check(std::abs(altawrSMagnitudeDb({3.0, 4.0}) - 13.9794000867204) < 1e-11,
+        "dB(|3+4j| = 5) is the 20*log10(5) magnitude");
+}
+
+// The dataset writer of the results view: byte-stable output in the exact
+// Qucs dataset grammar the native diagram classes parse, with named
+// fail-fasts.
+void runDatasetWriter()
+{
+  AltawrRunoptSCurves before;
+  AltawrRunoptSCurves after;
+  makeSyntheticCurves(&before, &after);
+
+  QString text;
+  QString error;
+  check(altawrResultDatasetText(before, after, &text, &error),
+        "the synthetic dataset text builds: " + error.toStdString());
+
+  QString textAgain;
+  QString ignored;
+  check(altawrResultDatasetText(before, after, &textAgain, &ignored),
+        "the second dataset build succeeds");
+  check(text == textAgain,
+        "the dataset text is byte-stable across identical calls");
+
+  // The exact bytes of the two-point synthetic example (the dataset grammar
+  // Graph::loadDatFile parses: '+re+jim' with the unsigned magnitude after
+  // the 'j', real-only values without the imaginary part).
+  const QString expected = QStringLiteral(
+      "<Qucs Dataset 0.0.18>\n"
+      "<indep frequency 2>\n"
+      "  +1.00000000000000000e+06\n"
+      "  +2.00000000000000000e+06\n"
+      "</indep>\n"
+      "<dep S[1,1].opt_before frequency>\n"
+      "  +1.00000000000000000e+00+j2.00000000000000000e+00\n"
+      "  +0.00000000000000000e+00-j1.00000000000000000e+00\n"
+      "</dep>\n"
+      "<dep S[2,1].opt_before frequency>\n"
+      "  +5.00000000000000000e-01\n"
+      "  +0.00000000000000000e+00\n"
+      "</dep>\n"
+      "<dep S[1,2].opt_before frequency>\n"
+      "  +0.00000000000000000e+00\n"
+      "  +2.50000000000000000e-01\n"
+      "</dep>\n"
+      "<dep S[2,2].opt_before frequency>\n"
+      "  -1.00000000000000000e+00+j5.00000000000000000e-01\n"
+      "  +2.50000000000000000e-01-j2.50000000000000000e-01\n"
+      "</dep>\n"
+      "<dep S[1,1].opt_after frequency>\n"
+      "  +2.50000000000000000e-01+j5.00000000000000000e-01\n"
+      "  +0.00000000000000000e+00-j1.00000000000000000e+00\n"
+      "</dep>\n"
+      "<dep S[2,1].opt_after frequency>\n"
+      "  +5.00000000000000000e-01\n"
+      "  +0.00000000000000000e+00\n"
+      "</dep>\n"
+      "<dep S[1,2].opt_after frequency>\n"
+      "  +0.00000000000000000e+00\n"
+      "  +2.50000000000000000e-01\n"
+      "</dep>\n"
+      "<dep S[2,2].opt_after frequency>\n"
+      "  -1.00000000000000000e+00+j5.00000000000000000e-01\n"
+      "  +5.00000000000000000e-01\n"
+      "</dep>\n");
+  check(text == expected,
+        "the synthetic dataset text matches the expected bytes");
+
+  // All eight variable blocks plus the shared frequency axis are present.
+  const QStringList labels = altawrResultLegendLabels();
+  check(labels.size() == 8, "the legend lists exactly eight curves");
+  check(labels.at(0) == QLatin1String("S[1,1] before") &&
+            labels.at(7) == QLatin1String("S[2,2] after"),
+        "the legend labels follow the dataset order");
+
+  // Named fail-fasts.
+  AltawrRunoptSCurves empty;
+  error.clear();
+  check(!altawrResultDatasetText(empty, after, &text, &error),
+        "empty initial curves fail the dataset build");
+  checkContains(error, "initial-value S curves are empty",
+                "the empty-before error explains the stage");
+  error.clear();
+  check(!altawrResultDatasetText(before, empty, &text, &error),
+        "empty optimized curves fail the dataset build");
+  checkContains(error, "optimized-value S curves are empty",
+                "the empty-after error explains the stage");
+
+  AltawrRunoptSCurves wrongGrid = after;
+  wrongGrid.points[1].frequencyHz = 3.0e6;
+  error.clear();
+  check(!altawrResultDatasetText(before, wrongGrid, &text, &error),
+        "a differing grid fails the dataset build");
+  checkContains(error, "grids differ at point 2",
+                "the grid mismatch error names the point");
+
+  AltawrRunoptSCurves descending = before;
+  descending.points[1].frequencyHz = 0.5e6;
+  error.clear();
+  check(!altawrResultDatasetText(descending, after, &text, &error),
+        "a non-ascending grid fails the dataset build");
+  checkContains(error, "not strictly ascending",
+                "the non-ascending error names the grid");
+
+  AltawrRunoptSCurves nonFinite = before;
+  nonFinite.points[0].s[AltawrS11Index] =
+      {std::numeric_limits<double>::quiet_NaN(), 0.0};
+  error.clear();
+  check(!altawrResultDatasetText(nonFinite, after, &text, &error),
+        "a non-finite value fails the dataset build");
+  checkContains(error, "non-finite S value",
+                "the non-finite error names the value");
+}
+
+// The collector of the run's before/after curves: named fail-fasts when an
+// evaluation fails (the report still shows; the curves stay empty).
+void runCurveCollectorFailFasts()
+{
+  AltawrRunoptSCurves before;
+  AltawrRunoptSCurves after;
+  QString error;
+  check(!altawrCollectResultCurves(
+            QStringLiteral("/nonexistent/before.altawr.json"),
+            QStringLiteral("/nonexistent/after.altawr.json"),
+            100e6, 1e9, 91, &before, &after, &error),
+        "a missing canonical file fails the collector");
+  checkContains(error, "S-curve evaluation of the initial schematic failed",
+                "the collector error names the initial stage");
+  checkContains(error, "before.altawr.json",
+                "the collector error names the file");
+  check(before.points.isEmpty() && after.points.isEmpty(),
+        "a failed collection leaves both curve lists empty");
+}
+
+// A strictly non-zero-magnitude curve set for the view smoke: the diagram
+// layer's logarithmic y axis (the dB display) declares a zero magnitude
+// invalid, exactly like any native Qucs diagram, so the render test uses
+// physically nonzero samples.
+void makePlotCurves(AltawrRunoptSCurves* before, AltawrRunoptSCurves* after)
+{
+  for(int index = 0; index < 3; ++index) {
+    AltawrRunoptSPoint point;
+    point.frequencyHz = 1.0e6 + 1.0e6 * index;
+    point.s[AltawrS11Index] = {0.5 - 0.1 * index, 0.2 + 0.05 * index};
+    point.s[AltawrS21Index] = {0.7, 0.1 * (index + 1)};
+    point.s[AltawrS12Index] = {0.1 * (3 - index), 0.3};
+    point.s[AltawrS22Index] = {0.6, -0.2};
+    before->points.append(point);
+    AltawrRunoptSPoint optimized = point;
+    optimized.s[AltawrS11Index] = {0.3, 0.1};
+    optimized.s[AltawrS22Index] = {0.4, 0.1};
+    after->points.append(optimized);
+  }
+}
+
+// Headless smoke of the results view (offscreen platform): the plot widget
+// loads the synthetic curves into the native RectDiagram and paints
+// non-blank output; the per-project store round-trips.
+void runResultViewSmoke()
+{
+  AltawrRunoptSCurves before;
+  AltawrRunoptSCurves after;
+  makeSyntheticCurves(&before, &after);
+  AltawrRunoptSCurves plotBefore;
+  AltawrRunoptSCurves plotAfter;
+  makePlotCurves(&plotBefore, &plotAfter);
+
+  AltawrResultPlotWidget plot;
+  QString error;
+  check(plot.setCurves(plotBefore, plotAfter, &error),
+        "the plot widget accepts the synthetic curves: " +
+            error.toStdString());
+
+  // Rendering (dB mode is the default): the painted plot must be non-blank
+  // and carry curve pixels of the first curve color (blue).
+  QImage image(715, 460, QImage::Format_ARGB32);
+  image.fill(0xffffffff);
+  plot.render(&image);
+  int dark = 0;
+  int blue = 0;
+  for(int y = 0; y < image.height(); ++y) {
+    for(int x = 0; x < image.width(); ++x) {
+      const QRgb pixel = image.pixel(x, y);
+      if(qGray(pixel) < 128) ++dark;
+      if(qBlue(pixel) > 200 && qRed(pixel) < 100 && qGreen(pixel) < 100) {
+        ++blue;
+      }
+    }
+  }
+  check(dark > 500, "the painted results plot is non-blank");
+  check(blue > 10, "the painted plot carries the before-curve blue pixels");
+
+  // The linear mode switch paints as well.
+  plot.setMode(AltawrResultPlotWidget::Mode::Linear);
+  image.fill(0xffffffff);
+  plot.render(&image);
+  dark = 0;
+  for(int y = 0; y < image.height(); ++y) {
+    for(int x = 0; x < image.width(); ++x) {
+      if(qGray(image.pixel(x, y)) < 128) ++dark;
+    }
+  }
+  check(dark > 500, "the linear-mode plot is non-blank");
+
+  // Invalid curves fail with a named error.
+  AltawrRunoptSCurves empty;
+  error.clear();
+  check(!plot.setCurves(empty, after, &error),
+        "the plot widget rejects empty curves");
+  checkContains(error, "initial-value S curves are empty",
+                "the plot widget error names the problem");
+
+  // The per-project store: store, lookup, miss, and the dialog open path.
+  AltawrRunoptReport report;
+  report.engine = QStringLiteral("AwrClosedFormEngine");
+  report.curvesBefore = before;
+  report.curvesAfter = after;
+  altawrStoreRunResults(QStringLiteral("project:demo"), report);
+  check(altawrHasStoredRunResults(QStringLiteral("project:demo")),
+        "the stored results are found by key");
+  check(!altawrHasStoredRunResults(QStringLiteral("project:other")),
+        "an unknown key has no stored results");
+  check(!altawrShowStoredResultDialog(nullptr, QStringLiteral("project:other")),
+        "an unknown key opens no dialog");
+  check(altawrShowStoredResultDialog(nullptr, QStringLiteral("project:demo")),
+        "the stored results open the dialog");
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -691,6 +1085,10 @@ int main(int argc, char* argv[])
   runEditedGrid(runoptPath);
   runFailFasts(optPath, badPath, unmarkedPath, runoptPath);
   runGoalValidationFailFasts();
+  runDbConversion();
+  runDatasetWriter();
+  runCurveCollectorFailFasts();
+  runResultViewSmoke();
 
   if(failures != 0) {
     std::printf("altawr_runopt_test: %d/%d checks FAILED\n", failures,
@@ -701,7 +1099,9 @@ int main(int argc, char* argv[])
               "(pre-flight .SP grid + Opt variables, in-process Grid run, "
               "multi-goal collection with per-goal costs, closed-loop "
               "import-back, budget termination, fail-fasts incl. per-row "
-              "goal validation, goals-table dialog smoke, algorithm list)\n",
+              "goal validation, before/after S curves vs the engine, dB "
+              "conversion, dataset writer, results-view smoke, algorithm "
+              "list)\n",
               checks);
   return 0;
 }
