@@ -21,12 +21,22 @@
 //                variables) -> in-process e2e run (Grid, deterministic) ->
 //                the patched JSON plans onto the schematic text (closed
 //                loop: applying the planned values and re-planning is a
-//                no-op) -> costs do not increase, report data is complete;
+//                no-op) -> costs do not increase, report data is complete
+//                with the per-goal cost list;
+//   multi-goal   a three-row goal collection (|S(1,1)| equal + VSWR(1)
+//                less_than + DB(|S(2,1)|) greater_than) runs headless and
+//                the report lists the per-goal costs summing into the
+//                total;
 //   budget       a one-evaluation budget terminates cleanly with
 //                budget_exhausted;
 //   fail-fasts   no Opt markings, no .SP analysis, non-linear sweep, too few
 //                points, an unbounded marking (names the component), a
-//                malformed marking (names the component);
+//                malformed marking (names the component), and per-row goal
+//                validation (empty list, zero ports, non-positive weight,
+//                non-finite target — each names the row);
+//   dialog       the goals table edits rows (add/remove, kind-dependent dB
+//                and column-port enablement) and maps the rows onto the
+//                request;
 //   algorithms   the build's algorithm list matches the compiled-in NLopt
 //                state.
 
@@ -34,9 +44,13 @@
 #include "qucs-altawr-runopt.hpp"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFile>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTableWidget>
 #include <QTemporaryDir>
 
 #include <cstdio>
@@ -57,6 +71,13 @@ void check(bool condition, const std::string& what)
     ++failures;
     std::fprintf(stderr, "FAIL: %s\n", what.c_str());
   }
+}
+
+// The historical single-goal default the dialog starts with: the certified
+// |S(1,1)| goal, equal at target 0, weight 1.
+AltawrRunoptGoal defaultGoal()
+{
+  return AltawrRunoptGoal();
 }
 
 void checkContains(const QString& error, const std::string& needle,
@@ -125,6 +146,7 @@ void runHappyPath(const QString& schPath)
   request.gridStartHz = preflight.gridStartHz;
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
+  request.goals.append(defaultGoal());
   request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
 
   AltawrRunoptReport report;
@@ -142,6 +164,16 @@ void runHappyPath(const QString& schPath)
   check(report.bestCost < report.initialCost,
         "the best cost strictly improves on the initial cost");
   check(!report.termination.isEmpty(), "the termination reason is present");
+  check(report.goalCosts.size() == 1,
+        "the single-goal run reports exactly one goal cost");
+  if(report.goalCosts.size() == 1) {
+    check(report.goalCosts.at(0).measurement == QLatin1String("|S(1,1)|"),
+          "the goal cost names the |S(1,1)| measurement");
+    check(report.goalCosts.at(0).rule == QLatin1String("equal"),
+          "the goal cost names the equal rule");
+    check(report.goalCosts.at(0).cost == report.bestCost,
+          "the single goal cost equals the total best cost");
+  }
 
   // the import-back plan targets exactly the marked parameters: the fixture
   // C1 nominal is deliberately off-optimal, so the run changes values
@@ -212,6 +244,7 @@ void runBudgetTerminated(const QString& schPath)
   request.gridStartHz = preflight.gridStartHz;
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
+  request.goals.append(defaultGoal());
   request.algorithm = AltawrRunoptAlgorithm::Grid;
   request.maxEvals = 1;
 
@@ -292,9 +325,101 @@ void runFailFasts(const QString& unboundedPath, const QString& badPath,
   checkContains(error, "degenerate", "the degenerate error names the grid");
 }
 
+// Headless dialog smoke, goals-table part: the table starts with the
+// historical default row, add/remove work (never below one row), the kind
+// combo drives the dB and column-port enablement, and the rows map onto the
+// request.
+void runGoalsDialogSmoke(AltawrRunDialog& dialog)
+{
+  auto* table = dialog.findChild<QTableWidget*>(QStringLiteral("altawrGoalsTable"));
+  check(table != nullptr, "the dialog has the goals table");
+  if(!table) return;
+  check(table->rowCount() == 1, "the goals table starts with one row");
+
+  AltawrRunoptRequest request;
+  dialog.fillRequest(&request);
+  check(request.goals.size() == 1, "the default request carries one goal");
+  if(request.goals.size() == 1) {
+    const AltawrRunoptGoal& goal = request.goals.at(0);
+    check(goal.kind == AltawrRunoptGoalKind::SMagnitude && !goal.db &&
+              goal.rowPort == 1 && goal.columnPort == 1 &&
+              goal.rule == AltawrRunoptRule::Equal && goal.target == 0.0 &&
+              goal.weight == 1.0,
+          "the default goal row is |S(1,1)| equal 0 dB-off weight 1");
+  }
+
+  auto* add = dialog.findChild<QPushButton*>(QStringLiteral("altawrGoalAdd"));
+  auto* remove = dialog.findChild<QPushButton*>(QStringLiteral("altawrGoalRemove"));
+  check(add != nullptr && remove != nullptr, "the dialog has add/remove buttons");
+  if(add && remove) {
+    add->click();
+    add->click();
+    check(table->rowCount() == 3, "two Add clicks produce three rows");
+    request = AltawrRunoptRequest();
+    dialog.fillRequest(&request);
+    check(request.goals.size() == 3,
+          "three table rows map onto three request goals");
+
+    table->setCurrentCell(2, 0);
+    remove->click();
+    check(table->rowCount() == 2, "Remove deletes the current row");
+    table->setCurrentCell(0, 0);
+    remove->click();
+    check(table->rowCount() == 1, "Remove deletes the first row");
+    remove->click();
+    check(table->rowCount() == 1,
+          "Remove keeps at least one goal row");
+    request = AltawrRunoptRequest();
+    dialog.fillRequest(&request);
+    check(request.goals.size() == 1,
+          "the request follows the single remaining row");
+  }
+
+  // Kind-dependent enablement: VSWR kills the column port, Angle kills the
+  // dB checkbox.
+  auto* kindCombo =
+      qobject_cast<QComboBox*>(table->cellWidget(0, 0));
+  auto* columnPort =
+      qobject_cast<QSpinBox*>(table->cellWidget(0, 2));
+  auto* dbCheck = qobject_cast<QCheckBox*>(table->cellWidget(0, 6));
+  check(kindCombo != nullptr && columnPort != nullptr && dbCheck != nullptr,
+        "the goal row carries the kind/port/dB editors");
+  if(kindCombo && columnPort && dbCheck) {
+    const int vswrIndex = kindCombo->findText(QStringLiteral("VSWR(i)"));
+    check(vswrIndex >= 0, "the kind combo lists VSWR(i)");
+    if(vswrIndex >= 0) {
+      kindCombo->setCurrentIndex(vswrIndex);
+      check(!columnPort->isEnabled(),
+            "the VSWR kind disables the column port");
+      check(dbCheck->isEnabled(), "the VSWR kind keeps the dB checkbox");
+      request = AltawrRunoptRequest();
+      dialog.fillRequest(&request);
+      check(request.goals.size() == 1 &&
+                request.goals.at(0).kind == AltawrRunoptGoalKind::Vswr,
+            "the VSWR kind maps onto the request");
+    }
+    const int angleIndex = kindCombo->findText(QStringLiteral("Ang(S(i,j))"));
+    check(angleIndex >= 0, "the kind combo lists Ang(S(i,j))");
+    if(angleIndex >= 0) {
+      dbCheck->setChecked(true);
+      kindCombo->setCurrentIndex(angleIndex);
+      check(columnPort->isEnabled(),
+            "the Angle kind keeps the column port");
+      check(!dbCheck->isEnabled() && !dbCheck->isChecked(),
+            "the Angle kind disables and clears the dB checkbox");
+      request = AltawrRunoptRequest();
+      dialog.fillRequest(&request);
+      check(request.goals.size() == 1 &&
+                request.goals.at(0).kind == AltawrRunoptGoalKind::Angle &&
+                !request.goals.at(0).db,
+            "the Angle kind maps onto the request without dB");
+    }
+  }
+}
+
 // Headless dialog smoke (offscreen platform): the code-built dialog
-// prefills the pre-flight grid, defaults the goal and algorithm, and maps
-// the combo selections onto the request.
+// prefills the pre-flight grid, defaults the goal rows and the algorithm,
+// and maps the combo selections onto the request.
 void runDialogSmoke(const AltawrRunoptPreflight& preflight)
 {
   AltawrRunDialog dialog(preflight);
@@ -303,9 +428,6 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
   check(request.gridStartHz == 100e6 && request.gridStopHz == 1e9 &&
             request.gridPoints == 91,
         "the dialog prefills the .SP grid into the request");
-  check(request.rule == AltawrRunoptRule::Equal && request.target == 0.0 &&
-            request.db == false && request.weight == 1.0,
-        "the dialog goal defaults are equal / target 0 / dB off / weight 1");
   check(request.algorithm == altawrRunoptDefaultAlgorithm(),
         "the dialog preselects the build default algorithm");
   check(request.maxEvals == 200, "the dialog budget is the certified 200");
@@ -323,17 +445,25 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
           "the algorithm combo selection maps onto the request");
   }
 
-  QComboBox* rule =
-      dialog.findChild<QComboBox*>(QStringLiteral("altawrRuleCombo"));
-  check(rule != nullptr, "the dialog has the rule combo");
-  if(rule) {
-    const int lessIndex = rule->findText(QStringLiteral("less than"));
+  // The goals-table behavior (default row, add/remove, enablement, request
+  // mapping), exercised on this dialog instance.
+  runGoalsDialogSmoke(dialog);
+
+  // A less-than rule edit of the surviving default row maps onto the
+  // request (the per-row rule combo).
+  auto* table = dialog.findChild<QTableWidget*>(QStringLiteral("altawrGoalsTable"));
+  auto* ruleCombo =
+      table ? qobject_cast<QComboBox*>(table->cellWidget(0, 3)) : nullptr;
+  check(ruleCombo != nullptr, "the goal row carries the rule combo");
+  if(ruleCombo) {
+    const int lessIndex = ruleCombo->findText(QStringLiteral("less than"));
     check(lessIndex >= 0, "the rule combo lists 'less than'");
-    rule->setCurrentIndex(lessIndex);
+    ruleCombo->setCurrentIndex(lessIndex);
     AltawrRunoptRequest ruleRequest;
     dialog.fillRequest(&ruleRequest);
-    check(ruleRequest.rule == AltawrRunoptRule::LessThan,
-          "the rule combo selection maps onto the request");
+    check(ruleRequest.goals.size() == 1 &&
+              ruleRequest.goals.at(0).rule == AltawrRunoptRule::LessThan,
+          "the rule combo selection maps onto the request goal");
   }
 }
 
@@ -381,6 +511,7 @@ void runEditedGrid(const QString& schPath)
   request.gridStartHz = preflight.gridStartHz;
   request.gridStopHz = 500e6; // the edit
   request.gridPoints = 41;
+  request.goals.append(defaultGoal());
   request.algorithm = AltawrRunoptAlgorithm::Grid;
 
   AltawrRunoptReport report;
@@ -388,6 +519,141 @@ void runEditedGrid(const QString& schPath)
         "the edited-grid run succeeds: " + error.toStdString());
   check(report.bestCost <= report.initialCost,
         "the edited-grid run cost does not increase");
+}
+
+// Multi-goal orchestration: a three-row collection of mixed kinds runs
+// headless and the report lists every per-goal cost summing into the total.
+void runMultiGoal(const QString& schPath)
+{
+  const QString schText = readText(schPath);
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightRunopt(schText, QLatin1String(RunoptFixtureName),
+                              &preflight, &error),
+        "multi-goal: pre-flight succeeds");
+  if(failures != 0) return;
+
+  AltawrRunoptGoal reflection; // |S(1,1)| equal 0 (the default row)
+  AltawrRunoptGoal match;      // VSWR(1) less_than 1.5, weight 2
+  match.kind = AltawrRunoptGoalKind::Vswr;
+  match.rule = AltawrRunoptRule::LessThan;
+  match.target = 1.5;
+  match.weight = 2.0;
+  AltawrRunoptGoal transmission; // DB(|S(2,1)|) greater_than -40
+  transmission.kind = AltawrRunoptGoalKind::SMagnitude;
+  transmission.db = true;
+  transmission.rowPort = 2;
+  transmission.columnPort = 1;
+  transmission.rule = AltawrRunoptRule::GreaterThan;
+  transmission.target = -40.0;
+
+  AltawrRunoptRequest request;
+  request.schematicPath = schPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  request.goals.append(reflection);
+  request.goals.append(match);
+  request.goals.append(transmission);
+  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
+
+  AltawrRunoptReport report;
+  check(altawrRunOptimization(request, &report, &error),
+        "the three-goal run succeeds: " + error.toStdString());
+  if(failures != 0) return;
+
+  check(report.goalCosts.size() == 3,
+        "the report lists exactly three per-goal costs");
+  if(report.goalCosts.size() == 3) {
+    check(report.goalCosts.at(0).measurement == QLatin1String("|S(1,1)|") &&
+              report.goalCosts.at(0).rule == QLatin1String("equal") &&
+              report.goalCosts.at(0).target == 0.0 &&
+              report.goalCosts.at(0).weight == 1.0,
+          "goal 1 reports |S(1,1)| equal 0 weight 1");
+    check(report.goalCosts.at(1).measurement == QLatin1String("VSWR(1)") &&
+              report.goalCosts.at(1).rule == QLatin1String("less_than") &&
+              report.goalCosts.at(1).target == 1.5 &&
+              report.goalCosts.at(1).weight == 2.0,
+          "goal 2 reports VSWR(1) less_than 1.5 weight 2");
+    check(report.goalCosts.at(2).measurement == QLatin1String("DB(|S(2,1)|)") &&
+              report.goalCosts.at(2).rule == QLatin1String("greater_than") &&
+              report.goalCosts.at(2).target == -40.0,
+          "goal 3 reports DB(|S(2,1)|) greater_than -40");
+    double sum = 0.0;
+    for(const AltawrRunoptGoalCost& goal : report.goalCosts) {
+      check(std::isfinite(goal.cost) && goal.cost >= 0.0,
+            "every per-goal cost is finite and non-negative");
+      sum += goal.cost;
+    }
+    check(sum == report.bestCost,
+          "the per-goal costs sum exactly into the total best cost");
+  }
+  check(report.bestCost <= report.initialCost,
+        "the multi-goal cost does not increase");
+  std::printf("  multi-goal: evaluations=%llu, cost %.6g -> %.6g, "
+              "goal costs",
+              static_cast<unsigned long long>(report.evaluations),
+              report.initialCost, report.bestCost);
+  for(const AltawrRunoptGoalCost& goal : report.goalCosts) {
+    std::printf(" %s=%.6g", goal.measurement.toStdString().c_str(), goal.cost);
+  }
+  std::printf("\n");
+}
+
+// Per-row goal validation fail-fasts: each error names the one-based row.
+void runGoalValidationFailFasts()
+{
+  QString error;
+
+  check(!altawrValidateRunoptGoals(QList<AltawrRunoptGoal>(), &error),
+        "an empty goal list fails validation");
+  checkContains(error, "at least one goal row", "the empty error explains");
+
+  AltawrRunoptGoal zeroRowPort;
+  zeroRowPort.rowPort = 0;
+  error.clear();
+  check(!altawrValidateRunoptGoals({defaultGoal(), zeroRowPort}, &error),
+        "a zero row port fails validation");
+  checkContains(error, "goal 2 (row 2)",
+                "the zero row-port error names the second row");
+
+  AltawrRunoptGoal zeroColumnPort;
+  zeroColumnPort.columnPort = 0;
+  error.clear();
+  check(!altawrValidateRunoptGoals({zeroColumnPort}, &error),
+        "a zero column port fails validation");
+  checkContains(error, "goal 1 (row 1)",
+                "the zero column-port error names the first row");
+
+  // The VSWR family ignores the column port (AWR ignores the second VSWR
+  // argument), so a zero column port must not fail there.
+  AltawrRunoptGoal vswr;
+  vswr.kind = AltawrRunoptGoalKind::Vswr;
+  vswr.columnPort = 0;
+  error.clear();
+  check(altawrValidateRunoptGoals({vswr}, &error),
+        "the VSWR family ignores the column port");
+
+  AltawrRunoptGoal badWeight;
+  badWeight.weight = 0.0;
+  error.clear();
+  check(!altawrValidateRunoptGoals({defaultGoal(), defaultGoal(), badWeight},
+                                   &error),
+        "a non-positive weight fails validation");
+  checkContains(error, "goal 3 (row 3)", "the weight error names the row");
+
+  AltawrRunoptGoal nanTarget;
+  nanTarget.target = std::nan("");
+  error.clear();
+  check(!altawrValidateRunoptGoals({nanTarget}, &error),
+        "a non-finite target fails validation");
+  checkContains(error, "goal 1 (row 1)", "the target error names the row");
+
+  // The valid default passes.
+  error.clear();
+  check(altawrValidateRunoptGoals({defaultGoal()}, &error),
+        "the default goal row validates: " + error.toStdString());
 }
 
 } // namespace
@@ -420,9 +686,11 @@ int main(int argc, char* argv[])
     }
   }
   runHappyPath(runoptPath);
+  runMultiGoal(runoptPath);
   runBudgetTerminated(runoptPath);
   runEditedGrid(runoptPath);
   runFailFasts(optPath, badPath, unmarkedPath, runoptPath);
+  runGoalValidationFailFasts();
 
   if(failures != 0) {
     std::printf("altawr_runopt_test: %d/%d checks FAILED\n", failures,
@@ -431,8 +699,9 @@ int main(int argc, char* argv[])
   }
   std::printf("altawr_runopt_test: OK — %d checks passed "
               "(pre-flight .SP grid + Opt variables, in-process Grid run, "
-              "closed-loop import-back, budget termination, fail-fasts, "
-              "algorithm list)\n",
+              "multi-goal collection with per-goal costs, closed-loop "
+              "import-back, budget termination, fail-fasts incl. per-row "
+              "goal validation, goals-table dialog smoke, algorithm list)\n",
               checks);
   return 0;
 }

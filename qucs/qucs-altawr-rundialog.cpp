@@ -27,11 +27,39 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QtGlobal>
 
 #include <cmath>
+
+namespace {
+
+// The column order of the Goal table.
+enum GoalColumn {
+  GoalKindColumn = 0,
+  GoalRowPortColumn,
+  GoalColumnPortColumn,
+  GoalRuleColumn,
+  GoalTargetColumn,
+  GoalWeightColumn,
+  GoalDbColumn,
+};
+
+// The certified measurement kinds of a goal row, in combo order.
+struct GoalKindEntry {
+  AltawrRunoptGoalKind kind;
+  const char* label;
+};
+
+const GoalKindEntry GoalKinds[] = {
+    {AltawrRunoptGoalKind::SMagnitude, "|S(i,j)|"},
+    {AltawrRunoptGoalKind::Vswr, "VSWR(i)"},
+    {AltawrRunoptGoalKind::Angle, "Ang(S(i,j))"},
+};
+
+} // namespace
 
 AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
                                  QWidget* parent)
@@ -43,7 +71,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   QVBoxLayout* mainLayout = new QVBoxLayout(this);
 
   // Frequency grid (.SP), prefilled and editable; the run evaluates (and
-  // sets the goal window over) exactly this grid.
+  // sets every goal window over) exactly this grid.
   QGroupBox* gridGroup = new QGroupBox(tr("Frequency grid (.SP)"), this);
   QFormLayout* gridForm = new QFormLayout(gridGroup);
   startEdit = new QLineEdit(gridGroup);
@@ -84,27 +112,41 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   variableLayout->addWidget(variableTable);
   mainLayout->addWidget(variableGroup);
 
-  // Goal: the certified |S(1,1)| measurement with a caller-chosen rule and
-  // flat target.
-  QGroupBox* goalGroup = new QGroupBox(tr("Goal"), this);
-  QFormLayout* goalForm = new QFormLayout(goalGroup);
-  goalForm->addRow(tr("Measurement"), new QLabel(QStringLiteral("|S(1,1)|"), goalGroup));
-  QHBoxLayout* goalRow = new QHBoxLayout;
-  ruleCombo = new QComboBox(goalGroup);
-  ruleCombo->setObjectName(QStringLiteral("altawrRuleCombo"));
-  ruleCombo->addItem(tr("equal"), static_cast<int>(AltawrRunoptRule::Equal));
-  ruleCombo->addItem(tr("less than"),
-                     static_cast<int>(AltawrRunoptRule::LessThan));
-  ruleCombo->addItem(tr("greater than"),
-                     static_cast<int>(AltawrRunoptRule::GreaterThan));
-  goalRow->addWidget(ruleCombo);
-  targetEdit = new QLineEdit(QStringLiteral("0"), goalGroup);
-  goalRow->addWidget(targetEdit);
-  dbCheck = new QCheckBox(tr("dB"), goalGroup);
-  goalRow->addWidget(dbCheck);
-  goalForm->addRow(tr("Rule and target"), goalRow);
-  weightEdit = new QLineEdit(QStringLiteral("1"), goalGroup);
-  goalForm->addRow(tr("Weight"), weightEdit);
+  // Goals: one editable row per objective goal (add/remove rows; per row the
+  // certified measurement kind, the one-based S(i,j) ports where applicable,
+  // the rule, the flat target, the weight and the dB checkbox of the
+  // magnitude kinds). Every goal window covers the whole run grid.
+  QGroupBox* goalGroup = new QGroupBox(tr("Goals"), this);
+  QVBoxLayout* goalLayout = new QVBoxLayout(goalGroup);
+  goalsTable = new QTableWidget(goalGroup);
+  goalsTable->setObjectName(QStringLiteral("altawrGoalsTable"));
+  goalsTable->setColumnCount(7);
+  goalsTable->setHorizontalHeaderLabels(QStringList{
+      tr("Measurement"), tr("Port i"), tr("Port j"), tr("Rule"),
+      tr("Target"), tr("Weight"), tr("dB")});
+  goalsTable->horizontalHeader()->setStretchLastSection(false);
+  goalsTable->verticalHeader()->setVisible(false);
+  goalsTable->setMinimumHeight(120);
+  goalLayout->addWidget(goalsTable);
+  QHBoxLayout* goalButtons = new QHBoxLayout;
+  addGoalButton = new QPushButton(tr("Add goal"), goalGroup);
+  addGoalButton->setObjectName(QStringLiteral("altawrGoalAdd"));
+  removeGoalButton = new QPushButton(tr("Remove goal"), goalGroup);
+  removeGoalButton->setObjectName(QStringLiteral("altawrGoalRemove"));
+  goalButtons->addWidget(addGoalButton);
+  goalButtons->addWidget(removeGoalButton);
+  goalButtons->addStretch(1);
+  goalLayout->addLayout(goalButtons);
+  connect(addGoalButton, &QPushButton::clicked, this,
+          [this]() { addGoalRow(); });
+  connect(removeGoalButton, &QPushButton::clicked, this, [this]() {
+    const int row = goalsTable->currentRow();
+    if(goalsTable->rowCount() > 1 && row >= 0) {
+      goalsTable->removeRow(row);
+    }
+  });
+  // The historical default: the certified |S(1,1)| goal, equal at target 0.
+  addGoalRow();
   mainLayout->addWidget(goalGroup);
 
   // Algorithm: limited to what the altawr e2e core certifies in this build.
@@ -137,6 +179,78 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   mainLayout->addWidget(buttons);
 }
 
+void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
+                                 quint32 rowPort, quint32 columnPort,
+                                 AltawrRunoptRule rule, double target,
+                                 double weight)
+{
+  const int row = goalsTable->rowCount();
+  goalsTable->insertRow(row);
+
+  auto* kindCombo = new QComboBox(goalsTable);
+  for (const GoalKindEntry& entry : GoalKinds) {
+    kindCombo->addItem(QLatin1String(entry.label),
+                       static_cast<int>(entry.kind));
+    if (entry.kind == kind) {
+      kindCombo->setCurrentIndex(kindCombo->count() - 1);
+    }
+  }
+  goalsTable->setCellWidget(row, GoalKindColumn, kindCombo);
+
+  auto* rowPortEdit = new QSpinBox(goalsTable);
+  rowPortEdit->setRange(1, 999);
+  rowPortEdit->setValue(static_cast<int>(rowPort));
+  goalsTable->setCellWidget(row, GoalRowPortColumn, rowPortEdit);
+
+  auto* columnPortEdit = new QSpinBox(goalsTable);
+  columnPortEdit->setRange(1, 999);
+  columnPortEdit->setValue(static_cast<int>(columnPort));
+  goalsTable->setCellWidget(row, GoalColumnPortColumn, columnPortEdit);
+
+  auto* ruleCombo = new QComboBox(goalsTable);
+  ruleCombo->addItem(tr("equal"), static_cast<int>(AltawrRunoptRule::Equal));
+  ruleCombo->addItem(tr("less than"),
+                     static_cast<int>(AltawrRunoptRule::LessThan));
+  ruleCombo->addItem(tr("greater than"),
+                     static_cast<int>(AltawrRunoptRule::GreaterThan));
+  const int ruleIndex =
+      ruleCombo->findData(static_cast<int>(rule));
+  if (ruleIndex >= 0) {
+    ruleCombo->setCurrentIndex(ruleIndex);
+  }
+  goalsTable->setCellWidget(row, GoalRuleColumn, ruleCombo);
+
+  auto* targetEdit = new QLineEdit(goalsTable);
+  targetEdit->setText(QString::number(target, 'g', 10));
+  goalsTable->setCellWidget(row, GoalTargetColumn, targetEdit);
+
+  auto* weightEdit = new QLineEdit(goalsTable);
+  weightEdit->setText(QString::number(weight, 'g', 10));
+  goalsTable->setCellWidget(row, GoalWeightColumn, weightEdit);
+
+  auto* dbCheck = new QCheckBox(goalsTable);
+  dbCheck->setChecked(db);
+  goalsTable->setCellWidget(row, GoalDbColumn, dbCheck);
+
+  // Enablement follows the kind: the dB checkbox exists only for the
+  // magnitude families, and the VSWR family reads |S_row,row| so its column
+  // port is dead.
+  const auto updateEnablement = [kindCombo, columnPortEdit, dbCheck]() {
+    const auto selected =
+        static_cast<AltawrRunoptGoalKind>(kindCombo->currentData().toInt());
+    const bool magnitude = selected != AltawrRunoptGoalKind::Angle;
+    dbCheck->setEnabled(magnitude);
+    if (!magnitude) {
+      dbCheck->setChecked(false);
+    }
+    columnPortEdit->setEnabled(selected != AltawrRunoptGoalKind::Vswr);
+  };
+  connect(kindCombo, &QComboBox::currentIndexChanged, kindCombo,
+          updateEnablement);
+  updateEnablement();
+  goalsTable->resizeColumnsToContents();
+}
+
 bool AltawrRunDialog::parseGrid(double* startHz, double* stopHz,
                                 quint64* points, QString* error) const
 {
@@ -163,22 +277,58 @@ bool AltawrRunDialog::parseGrid(double* startHz, double* stopHz,
   return true;
 }
 
-bool AltawrRunDialog::parseGoal(double* target, double* weight,
-                                QString* error) const
+bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
+                                 QString* error) const
 {
-  bool targetOk = false;
-  bool weightOk = false;
-  *target = targetEdit->text().toDouble(&targetOk);
-  *weight = weightEdit->text().toDouble(&weightOk);
-  if (!targetOk || !qIsFinite(*target)) {
-    *error = tr("The goal target must be a finite number.");
-    return false;
+  *goals = QList<AltawrRunoptGoal>();
+  for (int row = 0; row < goalsTable->rowCount(); ++row) {
+    const QString what = tr("Goal %1 (row %2): ").arg(row + 1).arg(row + 1);
+    const auto* kindCombo =
+        qobject_cast<const QComboBox*>(goalsTable->cellWidget(row, GoalKindColumn));
+    const auto* rowPortEdit =
+        qobject_cast<const QSpinBox*>(goalsTable->cellWidget(row, GoalRowPortColumn));
+    const auto* columnPortEdit =
+        qobject_cast<const QSpinBox*>(goalsTable->cellWidget(row, GoalColumnPortColumn));
+    const auto* ruleCombo =
+        qobject_cast<const QComboBox*>(goalsTable->cellWidget(row, GoalRuleColumn));
+    const auto* targetEdit =
+        qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalTargetColumn));
+    const auto* weightEdit =
+        qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalWeightColumn));
+    const auto* dbCheck =
+        qobject_cast<const QCheckBox*>(goalsTable->cellWidget(row, GoalDbColumn));
+    // The rows are built exclusively by addGoalRow; a missing editor is a
+    // programming error, not a user input problem.
+    if (!kindCombo || !rowPortEdit || !columnPortEdit || !ruleCombo ||
+        !targetEdit || !weightEdit || !dbCheck) {
+      *error = tr("%1 the row is incomplete.").arg(what);
+      return false;
+    }
+
+    AltawrRunoptGoal goal;
+    goal.kind = static_cast<AltawrRunoptGoalKind>(kindCombo->currentData().toInt());
+    goal.rowPort = static_cast<quint32>(rowPortEdit->value());
+    goal.columnPort = static_cast<quint32>(columnPortEdit->value());
+    goal.rule = static_cast<AltawrRunoptRule>(ruleCombo->currentData().toInt());
+    goal.db = dbCheck->isChecked();
+    bool targetOk = false;
+    goal.target = targetEdit->text().toDouble(&targetOk);
+    if (!targetOk || !qIsFinite(goal.target)) {
+      *error = tr("%1 the target \"%2\" must be a finite number.")
+                   .arg(what, targetEdit->text());
+      return false;
+    }
+    bool weightOk = false;
+    goal.weight = weightEdit->text().toDouble(&weightOk);
+    if (!weightOk || goal.weight <= 0.0 || !qIsFinite(goal.weight)) {
+      *error = tr("%1 the weight \"%2\" must be a positive finite number.")
+                   .arg(what, weightEdit->text());
+      return false;
+    }
+    goals->append(goal);
   }
-  if (!weightOk || !(*weight > 0.0) || !qIsFinite(*weight)) {
-    *error = tr("The goal weight must be a positive finite number.");
-    return false;
-  }
-  return true;
+  // Shared per-row validation (ports, finiteness): fail-fast per row.
+  return altawrValidateRunoptGoals(*goals, error);
 }
 
 void AltawrRunDialog::slotRun()
@@ -186,14 +336,13 @@ void AltawrRunDialog::slotRun()
   double startHz = 0.0;
   double stopHz = 0.0;
   quint64 points = 0;
-  double target = 0.0;
-  double weight = 0.0;
   QString error;
   if (!parseGrid(&startHz, &stopHz, &points, &error)) {
     QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
     return;
   }
-  if (!parseGoal(&target, &weight, &error)) {
+  QList<AltawrRunoptGoal> goals;
+  if (!parseGoals(&goals, &error)) {
     QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
     return;
   }
@@ -205,20 +354,16 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
   double startHz = 0.0;
   double stopHz = 0.0;
   quint64 points = 0;
-  double target = 0.0;
-  double weight = 0.0;
   // Validation ran in slotRun; parse again (never fails here).
   QString ignored;
   parseGrid(&startHz, &stopHz, &points, &ignored);
-  parseGoal(&target, &weight, &ignored);
+  QList<AltawrRunoptGoal> goals;
+  parseGoals(&goals, &ignored);
 
   request->gridStartHz = startHz;
   request->gridStopHz = stopHz;
   request->gridPoints = points;
-  request->rule = static_cast<AltawrRunoptRule>(ruleCombo->currentData().toInt());
-  request->target = target;
-  request->db = dbCheck->isChecked();
-  request->weight = weight;
+  request->goals = goals;
   request->algorithm = static_cast<AltawrRunoptAlgorithm>(
       algorithmCombo->currentData().toInt());
   request->maxEvals = 200; // the certified e2e default budget

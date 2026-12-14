@@ -2144,6 +2144,17 @@ void QucsApp::slotAltawrRunOptimization()
                       QString::number(report.bestCost, 'g', 10)) +
              QLatin1Char('\n');
   details += tr("Evaluations: %1").arg(report.evaluations) + QLatin1Char('\n');
+  int goalCostIndex = 0;
+  for (const AltawrRunoptGoalCost &GoalCost : report.goalCosts) {
+    ++goalCostIndex;
+    details += tr("Goal %1 (%2, %3 at %4, weight %5): cost %6")
+                   .arg(QString::number(goalCostIndex),
+                        GoalCost.measurement, GoalCost.rule,
+                        QString::number(GoalCost.target, 'g', 10),
+                        QString::number(GoalCost.weight, 'g', 10),
+                        QString::number(GoalCost.cost, 'g', 10)) +
+               QLatin1Char('\n');
+  }
   if(report.changes.isEmpty())
     details += tr("No component value changed.") + QLatin1Char('\n');
   for (const AltawrRunoptChange &Change : report.changes) {

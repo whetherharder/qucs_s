@@ -27,9 +27,9 @@
 
 #include <QDialog>
 
-class QCheckBox;
 class QComboBox;
 class QLineEdit;
+class QPushButton;
 class QTableWidget;
 
 class AltawrRunDialog : public QDialog {
@@ -39,8 +39,8 @@ class AltawrRunDialog : public QDialog {
                            QWidget* parent = nullptr);
 
   // Fills the run request from the (already validated) dialog inputs. The
-  // caller supplies the schematic identity; the grid, goal and algorithm
-  // fields come from the dialog.
+  // caller supplies the schematic identity; the grid, goal rows and
+  // algorithm fields come from the dialog.
   void fillRequest(AltawrRunoptRequest* request) const;
 
  private slots:
@@ -49,17 +49,26 @@ class AltawrRunDialog : public QDialog {
  private:
   bool parseGrid(double* startHz, double* stopHz, quint64* points,
                  QString* error) const;
-  bool parseGoal(double* target, double* weight, QString* error) const;
+  // Parses and validates every goal row (fail-fast per row, the error names
+  // the one-based row number); fills *goals only on success.
+  bool parseGoals(QList<AltawrRunoptGoal>* goals, QString* error) const;
+
+  // Appends one editable goal row (the historical |S(1,1)| equal / target 0
+  // default when no arguments are given) and wires the row's kind combo to
+  // the dB checkbox and the column-port editor enablement.
+  void addGoalRow(AltawrRunoptGoalKind kind = AltawrRunoptGoalKind::SMagnitude,
+                  bool db = false, quint32 rowPort = 1, quint32 columnPort = 1,
+                  AltawrRunoptRule rule = AltawrRunoptRule::Equal,
+                  double target = 0.0, double weight = 1.0);
 
   AltawrRunoptPreflight preflight;
   QLineEdit* startEdit;
   QLineEdit* stopEdit;
   QLineEdit* pointsEdit;
   QTableWidget* variableTable;
-  QComboBox* ruleCombo;
-  QLineEdit* targetEdit;
-  QCheckBox* dbCheck;
-  QLineEdit* weightEdit;
+  QTableWidget* goalsTable;
+  QPushButton* addGoalButton;
+  QPushButton* removeGoalButton;
   QComboBox* algorithmCombo;
 };
 
