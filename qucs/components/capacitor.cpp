@@ -31,6 +31,11 @@ Capacitor::Capacitor()
     QObject::tr("initial voltage for transient simulation")));
   Props.append(new Property("Symbol", "neutral", false,
   QObject::tr("schematic symbol")+" [neutral, polar]"));
+  // AltAWR optimization marking (last property: the bridge lifts this
+  // trailing pair into canonical parameter_metadata on export).
+  Props.append(new Property("Opt", "", false,
+    QObject::tr("AltAWR optimization: '#min nominal max' bounds in Farad, "
+    "e.g. '#7p 9.596p 14p'; single backslash for unbounded; empty for none")));
 
   createSymbol();
   tx = x1+4;

@@ -285,6 +285,42 @@ QString patchCanonicalJson(const QString& jsonText, const QString& id,
   return QString::fromUtf8(document.toJson(QJsonDocument::Indented));
 }
 
+// Finds the parameter_metadata array of one canonical element (empty and
+// *ok=false when the element has no metadata or does not exist).
+QJsonArray elementMetadata(const QString& jsonText, const QString& id,
+                           bool* ok)
+{
+  *ok = false;
+  const QJsonDocument document = QJsonDocument::fromJson(jsonText.toUtf8());
+  if(document.isNull()) return QJsonArray();
+  const QJsonArray elements = document.object()
+                                  .value(QLatin1String("circuit"))
+                                  .toObject()
+                                  .value(QLatin1String("elements"))
+                                  .toArray();
+  for (const QJsonValue& item : elements) {
+    const QJsonObject object = item.toObject();
+    if(object.value(QLatin1String("id")).toString() != id) continue;
+    const QJsonValue metadata =
+        object.value(QLatin1String("parameter_metadata"));
+    if(!metadata.isArray()) return QJsonArray();
+    *ok = true;
+    return metadata.toArray();
+  }
+  return QJsonArray();
+}
+
+// Returns the one metadata entry named *name from an element's metadata
+// array, or a null object.
+QJsonObject namedMetadata(const QJsonArray& metadata, const QString& name)
+{
+  for (const QJsonValue& item : metadata) {
+    const QJsonObject object = item.toObject();
+    if(object.value(QLatin1String("name")).toString() == name) return object;
+  }
+  return QJsonObject();
+}
+
 } // namespace
 
 // The original lumped scenarios, exercised on the LPF sample fixture.
@@ -757,16 +793,343 @@ void runMsubScenarios(const QString& schPath)
   }
 }
 
+// AltAWR "Opt" optimization marking scenarios: bounded/unbounded/empty
+// markings on the LPF fixture travel into parameter_metadata, unmarked and
+// legacy components stay metadata-free, malformed markings fail the export
+// fast with a named error, and the marking survives the schematic text
+// round trip (the property text is the single source of truth).
+void runOptScenarios(const QString& lpfOptPath, const QString& msubOptPath,
+                     const QString& badPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+  const QString schText = readFileOrDie(lpfOptPath);
+
+  // ---- bounded/unbounded/empty markings land in parameter_metadata ----
+  const QString jsonPath = dir.filePath("lpf_opt.altawr.json");
+  QString error = altawrBridgeExportCanonicalJson(lpfOptPath, jsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("export of the Opt-marked LPF succeeds (error: %1)")
+            .arg(error));
+  const QString jsonText = readFileOrDie(jsonPath);
+
+  bool metaOk = false;
+  const QJsonArray l1Meta =
+      elementMetadata(jsonText, QLatin1String("L1"), &metaOk);
+  check(metaOk, "L1 carries parameter_metadata");
+  checkEqInt(l1Meta.size(), 1, "L1 metadata has one entry");
+  const QJsonObject l1 = namedMetadata(l1Meta, QLatin1String("L"));
+  check(!l1.isEmpty(), "L1 metadata names the \"L\" parameter");
+  checkNear(l1.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            15.53, "L1 metadata display value");
+  checkEqString(l1.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("nH"), "L1 metadata display unit");
+  const QJsonObject l1Opt =
+      l1.value(QLatin1String("optimization")).toObject();
+  check(!l1Opt.isEmpty(), "L1 metadata carries optimization");
+  check(l1Opt.value(QLatin1String("optimize")).toBool(false),
+        "L1 optimization optimize=true");
+  check(!l1Opt.value(QLatin1String("tune")).toBool(true),
+        "L1 optimization tune=false");
+  check(!l1Opt.contains(QLatin1String("bounded")),
+        "bounded L1 omits the bounded key");
+  checkEqString(l1Opt.value(QLatin1String("minimum")).toObject()
+                    .value(QLatin1String("type")).toString(),
+                QLatin1String("real"), "L1 minimum is real");
+  checkEqString(l1Opt.value(QLatin1String("minimum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("henry"), "L1 minimum unit");
+  checkNear(l1Opt.value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            8e-9, "L1 minimum value");
+  checkEqString(l1Opt.value(QLatin1String("maximum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("henry"), "L1 maximum unit");
+  checkNear(l1Opt.value(QLatin1String("maximum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            30e-9, "L1 maximum value");
+  checkNear(l1Opt.value(QLatin1String("display_minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            8.0, "L1 display minimum");
+  checkEqString(l1Opt.value(QLatin1String("display_minimum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("nH"), "L1 display minimum unit");
+  checkNear(l1Opt.value(QLatin1String("display_maximum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            30.0, "L1 display maximum");
+  checkEqString(l1Opt.value(QLatin1String("display_maximum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("nH"), "L1 display maximum unit");
+
+  const QJsonObject l3 = namedMetadata(
+      elementMetadata(jsonText, QLatin1String("L3"), &metaOk),
+      QLatin1String("L"));
+  check(metaOk && !l3.isEmpty(), "L3 (unbounded) carries L metadata");
+  const QJsonObject l3Opt =
+      l3.value(QLatin1String("optimization")).toObject();
+  check(l3Opt.value(QLatin1String("optimize")).toBool(false),
+        "L3 optimization optimize=true");
+  check(!l3Opt.value(QLatin1String("tune")).toBool(true),
+        "L3 optimization tune=false");
+  check(l3Opt.contains(QLatin1String("bounded")) &&
+            !l3Opt.value(QLatin1String("bounded")).toBool(true),
+        "unbounded L3 writes bounded=false");
+  check(!l3Opt.contains(QLatin1String("minimum")) &&
+            !l3Opt.contains(QLatin1String("maximum")) &&
+            !l3Opt.contains(QLatin1String("display_minimum")) &&
+            !l3Opt.contains(QLatin1String("display_maximum")),
+        "unbounded L3 omits the bounds keys");
+  checkEqString(l3.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("nH"), "L3 display unit");
+  checkNear(l3.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            33.26, "L3 display value");
+
+  const QJsonObject c1 = namedMetadata(
+      elementMetadata(jsonText, QLatin1String("C1"), &metaOk),
+      QLatin1String("C"));
+  check(metaOk && !c1.isEmpty(), "C1 carries C metadata");
+  checkEqString(c1.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("pF"), "C1 metadata display unit");
+  checkNear(c1.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            9.596, "C1 metadata display value");
+  checkEqString(c1.value(QLatin1String("optimization")).toObject()
+                    .value(QLatin1String("minimum")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("farad"), "C1 minimum unit");
+  checkNear(c1.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            7e-12, "C1 minimum value");
+  checkNear(c1.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("maximum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            14e-12, "C1 maximum value");
+
+  // unmarked components (legacy line or empty Opt pair) stay metadata-free
+  for (const QString& id : {QStringLiteral("L2"), QStringLiteral("L4"),
+                            QStringLiteral("C2"), QStringLiteral("C3")}) {
+    elementMetadata(jsonText, id, &metaOk);
+    check(!metaOk,
+          QStringLiteral("%1 has no parameter_metadata").arg(id));
+  }
+
+  // ---- the marking survives the text round trip ------------------------
+  QList<AltawrComponentSnapshot> components;
+  error.clear();
+  check(altawrSnapshotsFromSchematicText(schText, &components, &error),
+        QStringLiteral("snapshots parse the Opt-marked LPF (%1)").arg(error));
+  checkEqInt(components.size(), 15, "Opt LPF has 15 component records");
+  const AltawrComponentSnapshot* l1Snap = nullptr;
+  const AltawrComponentSnapshot* l2Snap = nullptr;
+  const AltawrComponentSnapshot* l3Snap = nullptr;
+  const AltawrComponentSnapshot* l4Snap = nullptr;
+  const AltawrComponentSnapshot* tlSnap = nullptr;
+  QList<AltawrComponentSnapshot> msubComponents;
+  const QString msubText = readFileOrDie(msubOptPath);
+  check(altawrSnapshotsFromSchematicText(msubText, &msubComponents, &error),
+        "snapshots parse the Opt-marked msub schematic");
+  for (const AltawrComponentSnapshot& snapshot : components) {
+    if (snapshot.name == QLatin1String("L1")) l1Snap = &snapshot;
+    if (snapshot.name == QLatin1String("L2")) l2Snap = &snapshot;
+    if (snapshot.name == QLatin1String("L3")) l3Snap = &snapshot;
+    if (snapshot.name == QLatin1String("L4")) l4Snap = &snapshot;
+  }
+  for (const AltawrComponentSnapshot& snapshot : msubComponents) {
+    if (snapshot.name == QLatin1String("TL1")) tlSnap = &snapshot;
+  }
+  check(l1Snap && l2Snap && l3Snap && l4Snap && tlSnap,
+        "snapshots contain L1..L4 and TL1");
+  if(l1Snap) {
+    checkEqString(l1Snap->properties.value(QLatin1String("Opt")),
+                  QLatin1String("#8n 15.53n 30n"), "L1 Opt text round trip");
+    checkEqString(l1Snap->properties.value(QLatin1String("L")),
+                  QLatin1String("15.53 nH"), "L1 value survives the round trip");
+  }
+  if(l2Snap) {
+    check(!l2Snap->properties.contains(QLatin1String("Opt")),
+          "legacy L2 line has no Opt property");
+  }
+  if(l3Snap) {
+    checkEqString(l3Snap->properties.value(QLatin1String("Opt")),
+                  QLatin1String("\\"), "L3 unbounded Opt text round trip");
+  }
+  if(l4Snap) {
+    checkEqString(l4Snap->properties.value(QLatin1String("Opt")),
+                  QString(), "L4 empty Opt text round trip");
+  }
+  if(tlSnap) {
+    checkEqString(tlSnap->properties.value(QLatin1String("Opt")),
+                  QLatin1String("#2mm 6mm 12mm"), "TL1 Opt text round trip");
+    checkEqString(tlSnap->properties.value(QLatin1String("W")),
+                  QLatin1String("6 mm"), "TL1 W survives the round trip");
+  }
+
+  // import-back still works on an Opt-marked schematic: patch W, apply, and
+  // the Opt pair stays in the line while the value changes
+  const QString msubJsonPath = dir.filePath("msub_opt.altawr.json");
+  error = altawrBridgeExportCanonicalJson(msubOptPath, msubJsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("export of the Opt-marked msub succeeds (error: %1)")
+            .arg(error));
+  const QString msubJson = readFileOrDie(msubJsonPath);
+  bool siOk = false;
+  checkNear(elementParameterSi(msubJson, QLatin1String("TL1"),
+                               QLatin1String("W"), &siOk),
+            6e-3, "TL1 W exports in SI meters despite the marking");
+  QList<AltawrCanonicalElement> elements;
+  check(altawrParseCanonicalElements(msubJson, &elements, &error),
+        "Opt-marked export parses for the import plan");
+  const QString patchedMsubJson = patchCanonicalParameter(
+      msubJson, QLatin1String("TL1"), QLatin1String("W"), 3e-3);
+  QList<AltawrCanonicalElement> patchedElements;
+  check(altawrParseCanonicalElements(patchedMsubJson, &patchedElements,
+                                     &error),
+        "patched Opt-marked msub JSON parses");
+  const AltawrImportPlan plan =
+      altawrPlanCanonicalImport(patchedElements, msubComponents);
+  checkEqInt(plan.updates.size(), 1, "Opt-marked msub plan has 1 update");
+  QString patchedMsubText;
+  check(altawrApplyPlanToSchematicText(msubText, plan, &patchedMsubText,
+                                       &error),
+        "Opt-marked msub apply succeeds");
+  check(patchedMsubText.contains(QLatin1String("\"3 mm\" 1 \"5 mm\"")),
+        "import-back replaces only the W token");
+  check(patchedMsubText.contains(QLatin1String("\"#2mm 6mm 12mm\" 0>")),
+        "import-back keeps the Opt pair");
+  // re-export applies the "current value wins" rule for the metadata nominal
+  const QString patchedMsubPath = dir.filePath("msub_opt_patched.sch");
+  {
+    QFile out(patchedMsubPath);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "patched Opt msub file opens for writing");
+    out.write(patchedMsubText.toUtf8());
+    out.flush();
+  }
+  const QString patchedMsubJsonPath =
+      dir.filePath("msub_opt_patched.altawr.json");
+  error = altawrBridgeExportCanonicalJson(patchedMsubPath,
+                                          patchedMsubJsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("re-export of the patched Opt msub succeeds "
+                       "(error: %1)").arg(error));
+  const QJsonObject tlRe = namedMetadata(
+      elementMetadata(readFileOrDie(patchedMsubJsonPath),
+                      QLatin1String("TL1"), &metaOk),
+      QLatin1String("W"));
+  check(metaOk && !tlRe.isEmpty(), "re-exported TL1 keeps W metadata");
+  checkNear(tlRe.value(QLatin1String("display")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            3.0, "re-exported TL1 metadata follows the new current value");
+  checkEqString(tlRe.value(QLatin1String("display")).toObject()
+                    .value(QLatin1String("unit")).toString(),
+                QLatin1String("mm"), "re-exported TL1 display unit");
+  checkNear(tlRe.value(QLatin1String("optimization")).toObject()
+                .value(QLatin1String("minimum")).toObject()
+                .value(QLatin1String("value")).toDouble(),
+            2e-3, "re-exported TL1 bounds stay at the Opt text");
+
+  // ---- msub export carries the substrate record and the W metadata -----
+  {
+    bool subOk = false;
+    const QJsonObject record = substrateRecord(msubJson, &subOk);
+    check(subOk &&
+              record.value(QLatin1String("id")).toString() ==
+                  QLatin1String("Subst1"),
+          "msub export keeps the substrate record");
+    checkNear(elementParameterSi(msubJson, QLatin1String("TL1"),
+                                 QLatin1String("L"), &siOk),
+              5e-3, "TL1 L stays metadata-free value-wise");
+    elementMetadata(msubJson, QLatin1String("TL1"), &metaOk);
+    const QJsonObject tlW = namedMetadata(
+        elementMetadata(msubJson, QLatin1String("TL1"), &metaOk),
+        QLatin1String("W"));
+    check(metaOk && !tlW.isEmpty(), "msub export carries TL1 W metadata");
+    checkNear(tlW.value(QLatin1String("optimization")).toObject()
+                  .value(QLatin1String("minimum")).toObject()
+                  .value(QLatin1String("value")).toDouble(),
+              2e-3, "TL1 W minimum in SI meters");
+    checkEqString(tlW.value(QLatin1String("optimization")).toObject()
+                      .value(QLatin1String("minimum")).toObject()
+                      .value(QLatin1String("unit")).toString(),
+                  QLatin1String("meter"), "TL1 W minimum unit");
+    checkNear(tlW.value(QLatin1String("optimization")).toObject()
+                  .value(QLatin1String("maximum")).toObject()
+                  .value(QLatin1String("value")).toDouble(),
+              12e-3, "TL1 W maximum in SI meters");
+    checkEqString(tlW.value(QLatin1String("display")).toObject()
+                      .value(QLatin1String("unit")).toString(),
+                  QLatin1String("mm"), "TL1 W display unit");
+    checkNear(tlW.value(QLatin1String("display")).toObject()
+                  .value(QLatin1String("value")).toDouble(),
+              6.0, "TL1 W display value");
+    // only W carries metadata; the L parameter metadata is absent
+    check(namedMetadata(
+              elementMetadata(msubJson, QLatin1String("TL1"), &metaOk),
+              QLatin1String("L")).isEmpty(),
+          "TL1 L has no metadata (W is the mlin marking target)");
+  }
+
+  // ---- malformed Opt text fails the export fast ------------------------
+  const QString badJsonPath = dir.filePath("never_written.altawr.json");
+  QFile::remove(badJsonPath);
+  error = altawrBridgeExportCanonicalJson(badPath, badJsonPath);
+  check(!error.isEmpty(), "malformed Opt text fails the export");
+  check(error.contains(QLatin1String("L1")),
+        QStringLiteral("malformed error names the component (%1)").arg(error));
+  check(error.contains(QLatin1String("malformed")),
+        "malformed error names the problem");
+  check(!QFile::exists(badJsonPath), "failed export writes no JSON file");
+
+  // ---- current value outside the Opt bounds fails the export -----------
+  {
+    const QString drifted = schText;
+    const int at = drifted.indexOf(QLatin1String("\"15.53 nH\""));
+    check(at >= 0, "drift scenario finds the L1 value text");
+    QString driftedText = drifted;
+    driftedText.replace(at, static_cast<int>(strlen("\"15.53 nH\"")),
+                        QLatin1String("\"40 nH\""));
+    const QString driftedPath = dir.filePath("lpf_opt_drifted.sch");
+    {
+      QFile out(driftedPath);
+      check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+            "drifted schematic file opens for writing");
+      out.write(driftedText.toUtf8());
+      out.flush();
+    }
+    const QString driftedJsonPath = dir.filePath("never_written2.altawr.json");
+    error = altawrBridgeExportCanonicalJson(driftedPath, driftedJsonPath);
+    check(!error.isEmpty(),
+          "current value outside the Opt bounds fails the export");
+    check(error.contains(QLatin1String("L1")) &&
+              error.contains(QLatin1String("bounds")),
+          QStringLiteral("drift error names the component and the bounds (%1)")
+              .arg(error));
+  }
+}
+
 int main(int argc, char *argv[])
 {
   QCoreApplication app(argc, argv);
-  if(argc < 3) {
-    std::fprintf(stderr,
-                 "usage: altawr_bridge_test <lumped.sch> <msub_mlin.sch>\n");
+  if(argc < 6) {
+    std::fprintf(stderr, "usage: altawr_bridge_test <lumped.sch> "
+                         "<msub_mlin.sch> <lpf_opt.sch> <msub_mlin_opt.sch> "
+                         "<lpf_opt_bad.sch>\n");
     return 2;
   }
   runLumpedScenarios(QString::fromLocal8Bit(argv[1]));
   runMsubScenarios(QString::fromLocal8Bit(argv[2]));
+  runOptScenarios(QString::fromLocal8Bit(argv[3]),
+                  QString::fromLocal8Bit(argv[4]),
+                  QString::fromLocal8Bit(argv[5]));
 
   if(failures != 0) {
     std::printf("altawr_bridge_test: %d/%d checks FAILED\n", failures,
@@ -776,7 +1139,10 @@ int main(int argc, char *argv[])
   std::printf("altawr_bridge_test: OK — %d checks passed "
               "(lumped export/snapshots/round trip/patch/re-export, "
               "formatting, malformed JSON, schema violations, not-matched "
-              "list; microstrip substrate export, W import-back, re-export)\n",
+              "list; microstrip substrate export, W import-back, re-export; "
+              "Opt markings: bounded/unbounded metadata, unmarked components, "
+              "text round trip, import-back on marked files, malformed and "
+              "out-of-bounds fail-fast)\n",
               checks);
   return 0;
 }

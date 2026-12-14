@@ -738,6 +738,25 @@ void ComponentDialog::updatePropertyTable(const Component* updateComponent)
       propertyTable->setItem(row, 3, new QTableWidgetItem(property->Description, LabelCell));
       propertyTable->item(row, 3)->setFlags(Qt::ItemIsEnabled);
 
+      // AltAWR optimization marking: document the grammar in the status bar
+      // (the Opt text itself stays a plain editable string; the export
+      // validates it and fails fast with a named error).
+      if (property->Name == QStringLiteral("Opt")) {
+        const QString tip = tr(
+            "AltAWR optimization marking: '#min nominal max' marks the "
+            "parameter optimizable between min and max in this property's "
+            "unit, e.g. #8n 15.53n 30n; a single backslash marks it "
+            "optimizable without bounds; empty text means not optimized. "
+            "Exported as parameter_metadata by 'Export AltAWR canonical "
+            "JSON...'.");
+        for (int col = 0; col < 4; ++col) {
+          if (QTableWidgetItem* cell = propertyTable->item(row, col)) {
+            cell->setStatusTip(tip);
+            cell->setToolTip(tip);
+          }
+        }
+      }
+
       row++;
     }
 }

@@ -122,7 +122,9 @@ QString altawrFormatCanonicalSiValue(double siValue, const QString& unitSuffix);
 // names are recovered from the certified profile's component models
 // (L -> "L","I"; C -> "C","V","Symbol"; MLIN -> "Subst","W","L","Model",
 // "DispModel","Temp"[,"TranModel"]), exactly as the altawr core importer
-// does; other models are snapshotted with an empty property map.
+// does; other models are snapshotted with an empty property map. One extra
+// trailing property pair on L/C/MLIN records — the fork-native "Opt"
+// optimization marking — is tolerated and lands in the property map as "Opt".
 bool altawrSnapshotsFromSchematicText(const QString& schText,
                                       QList<AltawrComponentSnapshot>* out,
                                       QString* error);
@@ -133,5 +135,27 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
 bool altawrApplyPlanToSchematicText(const QString& schText,
                                     const AltawrImportPlan& plan,
                                     QString* outText, QString* error);
+
+// ---- AltAWR "Opt" optimization marking (export side) ----
+
+// One Opt marking recovered from schematic file text.
+struct AltawrOptMark {
+  QString componentName; // component Name, e.g. "L1"
+  QString model;         // "L" / "C" / "MLIN"
+  QString parameterName; // canonical parameter the marking applies to:
+                         // "L" / "C" / "W" (MLIN W is the canonical mlin width)
+  QString propertyText;  // current parameter property text, e.g. "15.53 nH"
+  QString optText;       // Opt property text; "" when not marked
+};
+
+// Walks the Components section of schematic file text and recovers the "Opt"
+// optimization marking property from L/C/MLIN records saved by this fork
+// (the Opt pair is always the last property pair). *strippedText is schText
+// with those trailing Opt pairs removed, so it matches the upstream property
+// profile the altawr core importer requires; every other byte stays
+// identical. Lines of other models (and L/C/MLIN lines in the legacy profile
+// without the Opt pair) pass through untouched.
+bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
+                           QList<AltawrOptMark>* marks, QString* error);
 
 #endif // QUCS_ALTAWR_CANONICAL_HPP

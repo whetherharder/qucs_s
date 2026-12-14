@@ -47,6 +47,12 @@ Inductor::Inductor()
 		QObject::tr("inductance in Henry")));
   Props.append(new Property("I", "", false,
 		QObject::tr("initial current for transient simulation")));
+  // AltAWR optimization marking (last property: the bridge lifts this
+  // trailing pair into canonical parameter_metadata on export).
+  Props.append(new Property("Opt", "", false,
+		QObject::tr("AltAWR optimization: '#min nominal max' bounds in "
+		"Henry, e.g. '#8n 15.53n 30n'; single backslash for unbounded; "
+		"empty for none")));
 }
 
 Inductor::~Inductor()

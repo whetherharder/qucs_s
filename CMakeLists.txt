@@ -85,6 +85,11 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   target_link_libraries(qucs_altawr_bridge PUBLIC Qt6::Core)
   # plain signature: qucs/CMakeLists.txt links qucs-s with the plain form
   target_link_libraries(qucs-s qucs_altawr_bridge)
+  if(NOT MSVC)
+    # the AltAWR-facing code is held to the altawr repository's own
+    # warning level (it compiles altawr core sources with the same set)
+    target_compile_options(qucs_altawr_bridge PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
 
   add_executable(altawr_bridge_test test/altawr/altawr_bridge_test.cpp)
   target_include_directories(altawr_bridge_test
@@ -93,7 +98,40 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   add_test(NAME altawr_bridge_test
       COMMAND altawr_bridge_test
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch")
+
+  # Headless end-to-end proof of the optimization loop: the bridge export of
+  # Opt-marked schematics is consumed by the real altawr core canonical JSON
+  # importer plus OptimizationVariable::fromCircuit (the optimizer's exact
+  # entry point). Same sources as the altawr repository's altawr_optimizer /
+  # altawr_engine libraries, minus the optional external solvers.
+  add_executable(altawr_opt_e2e_test test/altawr/altawr_opt_e2e_test.cpp)
+  target_include_directories(altawr_opt_e2e_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs" "${ALTAWR_CORE_DIR}/src")
+  target_compile_features(altawr_opt_e2e_test PUBLIC cxx_std_17)
+  target_link_libraries(altawr_opt_e2e_test PRIVATE qucs_altawr_bridge)
+  target_sources(altawr_opt_e2e_test PRIVATE
+      "${ALTAWR_CORE_DIR}/src/core/canonical_json_importer.cpp"
+      "${ALTAWR_CORE_DIR}/src/optimizer/objective.cpp"
+      "${ALTAWR_CORE_DIR}/src/optimizer/optimization.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/evaluation.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/detail/mna.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
+  )
+  add_test(NAME altawr_opt_e2e_test
+      COMMAND altawr_opt_e2e_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_opt.sch")
+  if(NOT MSVC)
+    target_compile_options(altawr_bridge_test PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(altawr_opt_e2e_test PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
   message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
 else()
   target_compile_definitions(qucs-s PRIVATE ALTAWR_BRIDGE=0)
