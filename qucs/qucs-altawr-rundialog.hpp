@@ -19,6 +19,20 @@
 // goal/algorithm inputs. All the actual work lives in the pure
 // qucs-altawr-runopt orchestration; this class only validates the inputs and
 // fills the request.
+//
+// Prefill precedence (explicit resolution order):
+//   1. the project setup file next to the schematic
+//      (<schematic>.altawr.optsetup.json — what to optimize for THIS
+//      project) when it exists and parses;
+//   2. the application's last accepted state (QSettings, altawr/runopt);
+//   3. the .SP/Opt-derived defaults.
+// A corrupt project setup file warns with its named parse error, is left
+// untouched and the prefill falls through to the next source. On every
+// accepted run the dialog atomically writes the project setup file (and
+// keeps the QSettings last-state). The stop checkpoint
+// (<schematic>.altawr.optstate.json) never prefills this dialog — it is
+// run-state resume for "Continue AltAWR optimization..." only; the two
+// files may coexist.
 
 #ifndef QUCS_ALTAWR_RUNDIALOG_HPP
 #define QUCS_ALTAWR_RUNDIALOG_HPP
@@ -31,12 +45,19 @@
 class QComboBox;
 class QLineEdit;
 class QPushButton;
+class QSettings;
 class QTableWidget;
 
 class AltawrRunDialog : public QDialog {
   Q_OBJECT
  public:
+  // schematicPath: the saved .sch the setup file lives next to (empty in
+  // headless callers: no project file load, no project file save).
+  // applicationSettings: injectable for headless tests (a null pointer
+  // creates the fork's default QSettings("qucs", "qucs_s")).
   explicit AltawrRunDialog(const AltawrRunoptPreflight& preflight,
+                           const QString& schematicPath = QString(),
+                           QSettings* applicationSettings = nullptr,
                            QWidget* parent = nullptr);
 
   // Fills the run request from the (already validated) dialog inputs. The
@@ -51,6 +72,11 @@ class AltawrRunDialog : public QDialog {
   // Applies a persisted state to the fields (the pure inverse of
   // collectSettings; the grid edits and the goal rows are rebuilt).
   void applySettings(const AltawrRunSettings& settings);
+
+  // The named warning collected while opening (a corrupt project setup
+  // file), empty on a clean open. The dialog shows it once its event loop
+  // runs; headless tests read it directly.
+  const QString& setupLoadWarning() const { return setupLoadWarning_; }
 
  private slots:
   void slotRun();
@@ -73,6 +99,8 @@ class AltawrRunDialog : public QDialog {
                   double target = 0.0, double weight = 1.0);
 
   AltawrRunoptPreflight preflight;
+  QString schematicPath;
+  QString setupLoadWarning_;
   QLineEdit* startEdit;
   QLineEdit* stopEdit;
   QLineEdit* pointsEdit;

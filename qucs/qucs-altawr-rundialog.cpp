@@ -16,9 +16,12 @@
 
 #include "qucs-altawr-rundialog.hpp"
 
+#include "qucs-altawr-optsetup.hpp"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -30,6 +33,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtGlobal>
 
@@ -63,8 +67,12 @@ const GoalKindEntry GoalKinds[] = {
 } // namespace
 
 AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
+                                 const QString& schematicPath,
+                                 QSettings* applicationSettings,
                                  QWidget* parent)
-  : QDialog(parent), preflight(preflightData)
+  : QDialog(parent),
+    preflight(preflightData),
+    schematicPath(schematicPath)
 {
   setWindowTitle(tr("Run AltAWR optimization"));
   setModal(true);
@@ -179,14 +187,51 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
           &AltawrRunDialog::reject);
   mainLayout->addWidget(buttons);
 
-  // Persisted Run settings: prefill the fields from the last successful
-  // open-and-run of this application (application scope, the fork's
-  // QSettings("qucs", "qucs_s") idiom). When no valid stored state exists
-  // the .SP/Opt defaults above stay in place.
-  QSettings applicationSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
-  AltawrRunSettings stored;
-  if(altawrLoadRunSettings(applicationSettings, &stored, nullptr)) {
-    applySettings(stored);
+  // Prefill precedence (explicit resolution order):
+  //   1. the project setup file <schematic>.altawr.optsetup.json — what to
+  //      optimize for THIS project, shareable with the .sch;
+  //   2. the application's last accepted state (QSettings, altawr/runopt);
+  //   3. the .SP/Opt defaults above.
+  // The stop checkpoint (<schematic>.altawr.optstate.json) never prefills
+  // here: it is run-state resume for the Continue action only. A corrupt
+  // project setup file warns with its named parse error, is NOT touched
+  // (a rewrite requires the explicit Run/Accept) and falls through.
+  bool prefilled = false;
+  if(!schematicPath.isEmpty() && altawrHasOptSetup(schematicPath)) {
+    AltawrRunSettings projectSetup;
+    QString loadError;
+    if(altawrLoadOptSetup(schematicPath, &projectSetup, &loadError)) {
+      applySettings(projectSetup);
+      prefilled = true;
+    } else {
+      setupLoadWarning_ = tr(
+          "The AltAWR optimization setup file next to %1 is invalid; the "
+          "dialog fell back to the last-used settings and the file is kept "
+          "unchanged until you run again.\n%2")
+          .arg(QDir::toNativeSeparators(
+                   altawrOptSetupPath(schematicPath)),
+               loadError);
+      // Named and non-fatal: the warning shows once the dialog's event
+      // loop runs (headless tests never exec and read setupLoadWarning()
+      // directly instead).
+      QTimer::singleShot(0, this, [this]() {
+        QMessageBox::warning(this, tr("Run AltAWR optimization"),
+                             setupLoadWarning_);
+      });
+    }
+  }
+  if(!prefilled) {
+    // The application's last accepted state (the fork's QSettings("qucs",
+    // "qucs_s") idiom); injectable for headless tests. When no valid stored
+    // state exists the .SP/Opt defaults stay in place.
+    QSettings defaultSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
+    QSettings* settings = applicationSettings != nullptr
+                              ? applicationSettings
+                              : &defaultSettings;
+    AltawrRunSettings stored;
+    if(altawrLoadRunSettings(*settings, &stored, nullptr)) {
+      applySettings(stored);
+    }
   }
 }
 
@@ -406,11 +451,29 @@ void AltawrRunDialog::slotRun()
     QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
     return;
   }
-  // Accepted inputs persist as the next open's prefill (application scope,
-  // stored before the run itself; a failed run does not undo the prefill —
-  // the fields were valid for this schematic family either way).
+  const AltawrRunSettings accepted = collectSettings();
+  // The project setup file: what to optimize for THIS schematic, written
+  // atomically next to it on every accepted run so the goals/grid/algorithm
+  // survive close/reopen and travel with the project. A storing failure is
+  // named and non-fatal (the run still proceeds; the prefill falls back to
+  // the QSettings last-state next time).
+  if(!schematicPath.isEmpty()) {
+    QString storeError;
+    if(!altawrStoreOptSetup(schematicPath, accepted, &storeError)) {
+      QMessageBox::warning(
+          this, tr("Run AltAWR optimization"),
+          tr("Could not save the AltAWR optimization setup file next to "
+             "%1; the run proceeds without it.\n%2")
+              .arg(QDir::toNativeSeparators(
+                       altawrOptSetupPath(schematicPath)),
+                   storeError));
+    }
+  }
+  // Accepted inputs also persist as the next open's application-scope
+  // prefill (stored before the run itself; a failed run does not undo the
+  // prefill — the fields were valid for this schematic family either way).
   QSettings applicationSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
-  altawrStoreRunSettings(applicationSettings, collectSettings());
+  altawrStoreRunSettings(applicationSettings, accepted);
   accept();
 }
 
