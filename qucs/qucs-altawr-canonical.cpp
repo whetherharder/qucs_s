@@ -86,19 +86,15 @@ const KindMapping* kindMapping(const QString& kind)
   return nullptr;
 }
 
-struct TextToken {
-  QString value;
-  bool quoted = false;
-  int begin = 0; // token span in the line, including the quotes when quoted
-  int end = 0;
-};
+} // namespace
 
 // Tokenizes one angle-bracket record of a Qucs-S schematic file, tracking
 // token spans so a single quoted value can be replaced without touching any
 // other byte. Quoting discipline mirrors the altawr core importer; quoted
-// values are unescaped like QucsApp's Component::load does.
-bool tokenizeRecordLine(const QString& line, QList<TextToken>* tokens,
-                        QString* error)
+// values are unescaped like QucsApp's Component::load does. Exported via the
+// header: the Run AltAWR optimization pre-flight consumes the same tokenizer.
+bool altawrTokenizeRecordLine(const QString& line, QList<AltawrTextToken>* tokens,
+                              QString* error)
 {
   int start = 0;
   while (start < line.size() && line.at(start).isSpace()) ++start;
@@ -141,7 +137,7 @@ bool tokenizeRecordLine(const QString& line, QList<TextToken>* tokens,
       }
       value.replace(QLatin1String("\\n"), QLatin1String("\n"));
       value.replace(QLatin1String("''"), QLatin1String("\""));
-      tokens->append(TextToken{value, true, valueBegin - 1, position});
+      tokens->append(AltawrTextToken{value, true, valueBegin - 1, position});
     } else {
       const int tokenBegin = position;
       while (position < bodyEnd && !line.at(position).isSpace()) {
@@ -151,12 +147,14 @@ bool tokenizeRecordLine(const QString& line, QList<TextToken>* tokens,
         }
         ++position;
       }
-      tokens->append(TextToken{line.mid(tokenBegin, position - tokenBegin),
+      tokens->append(AltawrTextToken{line.mid(tokenBegin, position - tokenBegin),
                                false, tokenBegin, position});
     }
   }
   return true;
 }
+
+namespace {
 
 // Escapes a property value like Component::save does before quoting it.
 QString quotedPropertyValue(const QString& value)
@@ -167,10 +165,13 @@ QString quotedPropertyValue(const QString& value)
   return QLatin1Char('"') + escaped + QLatin1Char('"');
 }
 
+} // namespace
+
 // Parses a Qucs-S quantity string such as "15.53 nH", "9.596 pF" or "1e-08"
 // into SI (the same grammar misc::str2num accepts: number, optional SI prefix
-// letter, arbitrary unit tail).
-double parseQucsQuantity(const QString& raw, bool* ok)
+// letter, arbitrary unit tail). Exported via the header: the Run AltAWR
+// optimization pre-flight parses .SP and live property values with it.
+double altawrParseQucsQuantity(const QString& raw, bool* ok)
 {
   *ok = false;
   const QString text = raw.trimmed();
@@ -235,7 +236,114 @@ double parseQucsQuantity(const QString& raw, bool* ok)
   return value;
 }
 
-} // namespace
+bool altawrParseOptQuantity(const QString& rawToken, const QString& baseSuffix,
+                            AltawrOptQuantity* out, QString* errorDetail)
+{
+  QString token = rawToken;
+  token.remove(QLatin1Char(' '));
+
+  int position = 0;
+  if (position < token.size() &&
+      (token.at(position) == QLatin1Char('+') ||
+       token.at(position) == QLatin1Char('-'))) {
+    ++position;
+  }
+  int digits = 0;
+  while (position < token.size() && token.at(position).isDigit()) {
+    ++position;
+    ++digits;
+  }
+  if (position < token.size() && token.at(position) == QLatin1Char('.')) {
+    ++position;
+    while (position < token.size() && token.at(position).isDigit()) {
+      ++position;
+      ++digits;
+    }
+  }
+  if (digits == 0) {
+    *errorDetail = QObject::tr("'%1' is not a number").arg(rawToken.trimmed());
+    return false;
+  }
+  if (position < token.size() &&
+      (token.at(position) == QLatin1Char('e') ||
+       token.at(position) == QLatin1Char('E'))) {
+    int exponentEnd = position + 1;
+    if (exponentEnd < token.size() &&
+        (token.at(exponentEnd) == QLatin1Char('+') ||
+         token.at(exponentEnd) == QLatin1Char('-'))) {
+      ++exponentEnd;
+    }
+    int exponentDigits = 0;
+    while (exponentEnd < token.size() && token.at(exponentEnd).isDigit()) {
+      ++exponentEnd;
+      ++exponentDigits;
+    }
+    if (exponentDigits > 0) position = exponentEnd;
+  }
+
+  bool numberOk = false;
+  const double number = token.left(position).toDouble(&numberOk);
+  const QString tail = token.mid(position);
+  double factor = 1.0;
+  QString prefix;
+  if (!tail.isEmpty()) {
+    switch (tail.at(0).toLatin1()) {
+    case 'T': factor = 1e12; break;
+    case 'G': factor = 1e9; break;
+    case 'M': factor = 1e6; break;
+    case 'k': factor = 1e3; break;
+    case 'c': factor = 1e-2; break;
+    case 'm': factor = 1e-3; break;
+    case 'u': factor = 1e-6; break;
+    case 'n': factor = 1e-9; break;
+    case 'p': factor = 1e-12; break;
+    case 'f': factor = 1e-15; break;
+    default:
+      *errorDetail = QObject::tr("'%1' does not start with a known SI prefix")
+                         .arg(rawToken.trimmed());
+      return false;
+    }
+    prefix = tail.at(0);
+    const QString unitTail = tail.mid(1);
+    if (!unitTail.isEmpty() &&
+        unitTail.compare(baseSuffix, Qt::CaseInsensitive) != 0) {
+      *errorDetail = QObject::tr("'%1' carries unit \"%2\", but the parameter "
+                                 "unit is \"%3\"")
+                         .arg(rawToken.trimmed(), unitTail, baseSuffix);
+      return false;
+    }
+  }
+  const double si = number * factor;
+  if (!qIsFinite(number) || !qIsFinite(si)) {
+    *errorDetail = QObject::tr("'%1' is not a finite quantity")
+                       .arg(rawToken.trimmed());
+    return false;
+  }
+  out->displayValue = number;
+  out->prefixFactor = factor;
+  out->siValue = si;
+  out->prefix = prefix;
+  return true;
+}
+
+const AltawrOptTarget* altawrOptTargetForMark(const QString& model,
+                                              const QString& parameter)
+{
+  static const QList<AltawrOptTarget> targets = {
+      {QLatin1String("L"), QLatin1String("L"), QLatin1String("H")},
+      {QLatin1String("C"), QLatin1String("C"), QLatin1String("F")},
+      {QLatin1String("R"), QLatin1String("R"), QLatin1String("Ohm")},
+      {QLatin1String("MLIN"), QLatin1String("W"), QLatin1String("m")},
+      {QLatin1String("MLIN"), QLatin1String("L"), QLatin1String("m")},
+  };
+  for (const AltawrOptTarget& candidate : targets) {
+    if (candidate.model == model && candidate.parameter == parameter) {
+      return &candidate;
+    }
+  }
+  return nullptr;
+}
+
 bool altawrParseCanonicalElements(const QString& jsonText,
                                   QList<AltawrCanonicalElement>* elements,
                                   QString* error)
@@ -456,7 +564,7 @@ AltawrImportPlan altawrPlanCanonicalImport(
       }
       bool parseOk = false;
       const double oldSi =
-          parseQucsQuantity(component->properties.value(propertyName), &parseOk);
+          altawrParseQucsQuantity(component->properties.value(propertyName), &parseOk);
       if (parseOk && altawrCanonicalSiValueEquals(oldSi, target->siValue)) {
         continue; // value is identical; leave the property string untouched
       }
@@ -539,9 +647,9 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
     if (trimmed == QLatin1String("</Components>")) break;
     if (trimmed.isEmpty()) continue;
 
-    QList<TextToken> tokens;
+    QList<AltawrTextToken> tokens;
     QString tokenError;
-    if (!tokenizeRecordLine(line, &tokens, &tokenError)) {
+    if (!altawrTokenizeRecordLine(line, &tokens, &tokenError)) {
       *error = QObject::tr("schematic line %1: %2")
                    .arg(lineNumber)
                    .arg(tokenError);
@@ -652,9 +760,9 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
     if (trimmed == QLatin1String("</Components>")) break;
     if (trimmed.isEmpty()) continue;
 
-    QList<TextToken> tokens;
+    QList<AltawrTextToken> tokens;
     QString tokenError;
-    if (!tokenizeRecordLine(line, &tokens, &tokenError)) {
+    if (!altawrTokenizeRecordLine(line, &tokens, &tokenError)) {
       *error = QObject::tr("schematic line %1: %2")
                    .arg(lineNumber)
                    .arg(tokenError);
@@ -688,7 +796,7 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
                    .arg(update->propertyName);
       return false;
     }
-    const TextToken valueToken = tokens.at(valueTokenIndex);
+    const AltawrTextToken valueToken = tokens.at(valueTokenIndex);
     line.remove(valueToken.begin, valueToken.end - valueToken.begin);
     line.insert(valueToken.begin, quotedPropertyValue(update->newValue));
     pending.remove(name);
@@ -746,9 +854,9 @@ bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
     if (trimmed == QLatin1String("</Components>")) break;
     if (trimmed.isEmpty()) continue;
 
-    QList<TextToken> tokens;
+    QList<AltawrTextToken> tokens;
     QString tokenError;
-    if (!tokenizeRecordLine(line, &tokens, &tokenError)) {
+    if (!altawrTokenizeRecordLine(line, &tokens, &tokenError)) {
       *error = QObject::tr("schematic line %1: %2")
                    .arg(lineNumber)
                    .arg(tokenError);
@@ -783,8 +891,8 @@ bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
 
     // Strip the trailing marking pairs so the text matches the upstream
     // property profile; then trim the separator space that preceded them.
-    const TextToken& firstValueToken = tokens.at(9 + 2 * target->profilePairs);
-    const TextToken& lastDisplayToken = tokens.at(tokens.size() - 1);
+    const AltawrTextToken& firstValueToken = tokens.at(9 + 2 * target->profilePairs);
+    const AltawrTextToken& lastDisplayToken = tokens.at(tokens.size() - 1);
     line.remove(firstValueToken.begin,
                 lastDisplayToken.end - firstValueToken.begin);
     int cut = firstValueToken.begin;

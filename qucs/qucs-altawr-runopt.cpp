@@ -1,0 +1,588 @@
+/***************************************************************************
+                           qucs-altawr-runopt.cpp
+                              ---------------------
+    begin                : Sun Dec 14 2026
+    copyright            : (C) 2026 by the Qucs-S AltAWR bridge authors
+ ***************************************************************************/
+
+/***************************************************************************
+ *                                                                         *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ ***************************************************************************/
+
+// Pure QtCore orchestration of the "Run AltAWR optimization" action; see the
+// header. The altawr e2e core (tools/e2e_core.hpp, linked from
+// ALTAWR_CORE_DIR) runs the certified import -> optimize -> patch chain
+// in-process; this file only prepares its input and consumes its summary.
+
+#include "qucs-altawr-runopt.hpp"
+
+#include "qucs-altawr-bridge.hpp"
+
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QPair>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtGlobal>
+
+#include <tools/e2e_core.hpp>
+
+#include <cmath>
+
+namespace {
+
+// The property names of a fork-saved .SP record in save order (sp_sim.cpp
+// Props; the first four positions carry Type/Start/Stop/Points for the
+// certified linear profile).
+const char* SpPropertyNames[] = {
+    "Type", "Start", "Stop", "Points",
+    "Noise", "NoiseIP", "NoiseOP", "saveCVs", "saveAll",
+};
+constexpr int SpRequiredPairs = 4; // Type, Start, Stop, Points
+
+// Walks the Components section and collects the single .SP analysis record's
+// properties. Returns false with *error naming the schematic when the
+// certified profile is not met.
+bool collectSpProperties(const QString& schText, const QString& schematicName,
+                         QMap<QString, QString>* properties, QString* error)
+{
+  QList<AltawrTextToken> tokens;
+  QString tokenError;
+  int spCount = 0;
+  const QStringList lines = schText.split(QLatin1Char('\n'));
+  bool insideComponents = false;
+  for (const QString& line : lines) {
+    const QString trimmed = line.trimmed();
+    if (!insideComponents) {
+      if (trimmed == QLatin1String("<Components>")) insideComponents = true;
+      continue;
+    }
+    if (trimmed == QLatin1String("</Components>")) break;
+    if (trimmed.isEmpty()) continue;
+
+    tokens.clear();
+    tokenError.clear();
+    if (!altawrTokenizeRecordLine(line, &tokens, &tokenError)) {
+      *error = QStringLiteral("schematic '%1': %2")
+                   .arg(schematicName, tokenError);
+      return false;
+    }
+    if (tokens.size() < 9) continue;
+    if (tokens.at(0).value != QLatin1String(".SP")) continue;
+    ++spCount;
+    if (spCount > 1) {
+      *error = QStringLiteral(
+                   "schematic '%1': %2 .SP analyses found; the AltAWR run "
+                   "supports exactly one S-parameter simulation")
+                   .arg(schematicName)
+                   .arg(spCount);
+      return false;
+    }
+    const int propertyTokens = tokens.size() - 9;
+    if (propertyTokens < 2 * SpRequiredPairs) {
+      *error = QStringLiteral(
+                   "schematic '%1': the .SP analysis record carries %2 "
+                   "property pairs, expected at least %3")
+                   .arg(schematicName)
+                   .arg(propertyTokens / 2)
+                   .arg(SpRequiredPairs);
+      return false;
+    }
+    for (int index = 0; index < SpRequiredPairs; ++index) {
+      properties->insert(QLatin1String(SpPropertyNames[index]),
+                         tokens.at(9 + 2 * index).value);
+    }
+  }
+  if (!insideComponents) {
+    *error = QStringLiteral("schematic '%1': the schematic text has no "
+                            "<Components> section")
+                 .arg(schematicName);
+    return false;
+  }
+  if (spCount == 0) {
+    *error = QStringLiteral(
+                 "schematic '%1': the schematic has no .SP S-parameter "
+                 "analysis; place one S-parameter simulation on the schematic "
+                 "first")
+                 .arg(schematicName);
+    return false;
+  }
+  return true;
+}
+
+// Parses "#min nominal max" Opt text into its bounds (the '#' may stand alone
+// before the minimum), mirroring the export's buildOptMetadata grammar: all
+// three quantities are parsed against the parameter's base unit suffix and
+// the ordering min <= nominal <= max is enforced.
+bool splitBoundedOptText(const QString& optText, const QString& baseSuffix,
+                         AltawrOptQuantity* minimum, AltawrOptQuantity* maximum,
+                         QString* errorDetail)
+{
+  const QStringList parts = optText.split(
+      QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+  QString minToken;
+  QString nominalToken;
+  QString maxToken;
+  if (parts.size() == 4 && parts.first() == QLatin1String("#")) {
+    minToken = parts.at(1);
+    nominalToken = parts.at(2);
+    maxToken = parts.at(3);
+  } else if (parts.size() == 3 && parts.first().size() > 1) {
+    minToken = parts.first().mid(1);
+    nominalToken = parts.at(1);
+    maxToken = parts.at(2);
+  } else {
+    *errorDetail = QStringLiteral("expected '#min nominal max'");
+    return false;
+  }
+  AltawrOptQuantity nominal;
+  QString detail;
+  if (!altawrParseOptQuantity(minToken, baseSuffix, minimum, &detail) ||
+      !altawrParseOptQuantity(nominalToken, baseSuffix, &nominal, &detail) ||
+      !altawrParseOptQuantity(maxToken, baseSuffix, maximum, &detail)) {
+    *errorDetail = detail;
+    return false;
+  }
+  if (minimum->siValue > nominal.siValue ||
+      nominal.siValue > maximum->siValue) {
+    *errorDetail = QStringLiteral("bounds require min <= nominal <= max");
+    return false;
+  }
+  return true;
+}
+
+// Enumerates the Opt-marked parameters of the current schematic text.
+// Returns false with *error naming the schematic and component on any
+// problem; *variables carries one entry per bounded marking, in order.
+bool collectOptVariables(const QString& schText, const QString& schematicName,
+                         QList<AltawrRunoptVariable>* variables, QString* error)
+{
+  QString strippedText;
+  QList<AltawrOptMark> marks;
+  QString extractError;
+  if (!altawrExtractOptMarks(schText, &strippedText, &marks, &extractError)) {
+    *error = QStringLiteral("schematic '%1': %2")
+                 .arg(schematicName, extractError);
+    return false;
+  }
+
+  bool anyMarked = false;
+  for (const AltawrOptMark& mark : marks) {
+    const QString optText = mark.optText.trimmed();
+    if (optText.isEmpty()) continue; // not marked
+    anyMarked = true;
+    const QString what = QStringLiteral(
+        "schematic '%1': component %2").arg(schematicName, mark.componentName);
+    const AltawrOptTarget* target =
+        altawrOptTargetForMark(mark.model, mark.parameterName);
+    if (!target) {
+      *error = QStringLiteral(
+                   "%1: the AltAWR Opt marking is not supported for model %2 "
+                   "parameter %3")
+                   .arg(what, mark.model, mark.parameterName);
+      return false;
+    }
+
+    AltawrRunoptVariable variable;
+    variable.componentName = mark.componentName;
+    variable.model = mark.model;
+    variable.parameter = mark.parameterName;
+    variable.unitSuffix = target->unitSuffix;
+    variable.valueText = mark.propertyText;
+    AltawrOptQuantity live;
+    QString detail;
+    if (altawrParseOptQuantity(mark.propertyText, target->unitSuffix, &live,
+                               &detail)) {
+      variable.valueSiValid = true;
+      variable.valueSi = live.siValue;
+    }
+
+    if (optText == QLatin1String("\\")) {
+      *error = QStringLiteral(
+                   "%1: the unbounded AltAWR Opt marking \"\\\" is not "
+                   "supported by Run AltAWR optimization; give bounds '#min "
+                   "nominal max' in the component's Opt property")
+                   .arg(what);
+      return false;
+    }
+    if (!optText.startsWith(QLatin1Char('#'))) {
+      *error = QStringLiteral(
+                   "%1: malformed AltAWR Opt property \"%2\": expected '#min "
+                   "nominal max' or a single backslash")
+                   .arg(what, optText);
+      return false;
+    }
+
+    AltawrOptQuantity minimum;
+    AltawrOptQuantity maximum;
+    if (!splitBoundedOptText(optText, target->unitSuffix, &minimum, &maximum,
+                             &detail)) {
+      *error = QStringLiteral("%1: malformed AltAWR Opt property \"%2\": %3")
+                   .arg(what, optText, detail);
+      return false;
+    }
+    if (minimum.prefix != maximum.prefix) {
+      *error = QStringLiteral(
+                   "%1: malformed AltAWR Opt property \"%2\": all three "
+                   "bounds must share one display unit")
+                   .arg(what, optText);
+      return false;
+    }
+    if (variable.valueSiValid &&
+        (variable.valueSi < minimum.siValue ||
+         variable.valueSi > maximum.siValue)) {
+      *error = QStringLiteral(
+                   "%1: the current %2 value %3 lies outside the Opt bounds "
+                   "[%4, %5]")
+                   .arg(what, mark.parameterName, mark.propertyText,
+                        QString::number(minimum.displayValue) + minimum.prefix,
+                        QString::number(maximum.displayValue) + maximum.prefix);
+      return false;
+    }
+    variable.minimumSi = minimum.siValue;
+    variable.maximumSi = maximum.siValue;
+    variable.minimumText = QString::number(minimum.displayValue) +
+                           QLatin1Char(' ') + minimum.prefix +
+                           target->unitSuffix;
+    variable.maximumText = QString::number(maximum.displayValue) +
+                           QLatin1Char(' ') + maximum.prefix +
+                           target->unitSuffix;
+    variables->append(variable);
+  }
+
+  if (!anyMarked) {
+    *error = QStringLiteral(
+                 "schematic '%1': no component carries an AltAWR Opt "
+                 "marking; mark the values to optimize in their properties "
+                 "dialog first (Opt text '#min nominal max')")
+                 .arg(schematicName);
+    return false;
+  }
+  return true;
+}
+
+// Reads the exported canonical JSON's evaluation grid. Returns false when
+// the expected structure is missing.
+bool readCanonicalGrid(const QString& jsonText, double* startHz,
+                       double* stopHz, quint64* points, QString* error)
+{
+  const QJsonDocument document = QJsonDocument::fromJson(jsonText.toUtf8());
+  const QJsonValue analysis =
+      document.object().value(QLatin1String("analysis"));
+  const QJsonValue grid =
+      analysis.toObject().value(QLatin1String("frequency_grid"));
+  const QJsonObject gridObject = grid.toObject();
+  const QJsonValue start = gridObject.value(QLatin1String("start_hz"));
+  const QJsonValue stop = gridObject.value(QLatin1String("stop_hz"));
+  const QJsonValue pointsValue = gridObject.value(QLatin1String("points"));
+  if (!start.isDouble() || !stop.isDouble() || !pointsValue.isDouble()) {
+    *error = QStringLiteral(
+        "the exported canonical JSON carries no analysis frequency grid");
+    return false;
+  }
+  *startHz = start.toDouble();
+  *stopHz = stop.toDouble();
+  *points = static_cast<quint64>(pointsValue.toDouble());
+  return true;
+}
+
+// Overrides the exported canonical JSON's evaluation grid with the run
+// grid. The exporter is the single writer of the file, so when the grids
+// already agree the bytes stay untouched.
+bool overrideCanonicalGrid(const QString& jsonInPath, double startHz,
+                           double stopHz, quint64 points, QString* error)
+{
+  QFile file(jsonInPath);
+  if (!file.open(QIODevice::ReadOnly)) {
+    *error = QStringLiteral("Cannot open %1: %2")
+                 .arg(jsonInPath, file.errorString());
+    return false;
+  }
+  const QString jsonText = QString::fromUtf8(file.readAll());
+  file.close();
+
+  double exportedStart = 0.0;
+  double exportedStop = 0.0;
+  quint64 exportedPoints = 0;
+  QString readError;
+  if (!readCanonicalGrid(jsonText, &exportedStart, &exportedStop,
+                         &exportedPoints, &readError)) {
+    *error = readError;
+    return false;
+  }
+  if (exportedStart == startHz && exportedStop == stopHz &&
+      exportedPoints == points) {
+    return true; // the exported grid is already the run grid
+  }
+
+  QJsonDocument document = QJsonDocument::fromJson(jsonText.toUtf8());
+  QJsonObject root = document.object();
+  QJsonObject analysis = root.value(QLatin1String("analysis")).toObject();
+  QJsonObject grid =
+      analysis.value(QLatin1String("frequency_grid")).toObject();
+  grid.insert(QLatin1String("start_hz"), startHz);
+  grid.insert(QLatin1String("stop_hz"), stopHz);
+  grid.insert(QLatin1String("points"), static_cast<double>(points));
+  analysis.insert(QLatin1String("frequency_grid"), grid);
+  root.insert(QLatin1String("analysis"), analysis);
+  document.setObject(root);
+
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    *error = QStringLiteral("Cannot open %1 for writing: %2")
+                 .arg(jsonInPath, file.errorString());
+    return false;
+  }
+  const QByteArray data = document.toJson(QJsonDocument::Compact);
+  if (file.write(data) != static_cast<qint64>(data.size())) {
+    *error = QStringLiteral("Cannot write %1: %2")
+                 .arg(jsonInPath, file.errorString());
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
+bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
+                           AltawrRunoptPreflight* out, QString* error)
+{
+  QMap<QString, QString> spProperties;
+  if (!collectSpProperties(schText, schematicName, &spProperties, error)) {
+    return false;
+  }
+
+  const QString sweepType = spProperties.value(QLatin1String("Type"));
+  if (sweepType != QLatin1String("lin")) {
+    *error = QStringLiteral(
+                      "schematic '%1': the .SP sweep type is '%2'; the "
+                      "AltAWR run supports linear sweeps only")
+                      .arg(schematicName, sweepType);
+    return false;
+  }
+  if (spProperties.value(QLatin1String("Noise")) == QLatin1String("yes")) {
+    *error = QStringLiteral(
+                      "schematic '%1': the .SP analysis enables noise "
+                      "output; the AltAWR run does not support noise")
+                      .arg(schematicName);
+    return false;
+  }
+  if (spProperties.value(QLatin1String("saveCVs")) == QLatin1String("yes") ||
+      spProperties.value(QLatin1String("saveAll")) == QLatin1String("yes")) {
+    *error = QStringLiteral(
+                      "schematic '%1': the .SP analysis enables "
+                      "characteristic-values output; the AltAWR run does not "
+                      "support the saveCVs/saveAll options")
+                      .arg(schematicName);
+    return false;
+  }
+
+  bool startOk = false;
+  bool stopOk = false;
+  const double startHz =
+      altawrParseQucsQuantity(spProperties.value(QLatin1String("Start")),
+                              &startOk);
+  const double stopHz =
+      altawrParseQucsQuantity(spProperties.value(QLatin1String("Stop")),
+                              &stopOk);
+  bool pointsOk = false;
+  const qlonglong points =
+      spProperties.value(QLatin1String("Points"))
+          .trimmed()
+          .toLongLong(&pointsOk);
+  if (!startOk || !stopOk || !pointsOk) {
+    *error = QStringLiteral(
+                      "schematic '%1': the .SP grid is degenerate; Start, "
+                      "Stop and Points must be numbers (got \"%2\", \"%3\", "
+                      "\"%4\")")
+                      .arg(schematicName,
+                           spProperties.value(QLatin1String("Start")),
+                           spProperties.value(QLatin1String("Stop")),
+                           spProperties.value(QLatin1String("Points")));
+    return false;
+  }
+  if (startHz < 0.0 || stopHz <= startHz || !qIsFinite(startHz) ||
+      !qIsFinite(stopHz)) {
+    *error = QStringLiteral(
+                      "schematic '%1': the .SP grid is degenerate; the "
+                      "frequencies must satisfy 0 <= Start < Stop (got %2..%3 "
+                      "Hz)")
+                      .arg(schematicName)
+                      .arg(QString::number(startHz, 'g', 17))
+                      .arg(QString::number(stopHz, 'g', 17));
+    return false;
+  }
+  if (points < 2) {
+    *error = QStringLiteral(
+                      "schematic '%1': the .SP grid is degenerate; at least "
+                      "two frequency points are required (got %2)")
+                      .arg(schematicName)
+                      .arg(points);
+    return false;
+  }
+
+  out->schematicName = schematicName;
+  out->gridStartHz = startHz;
+  out->gridStopHz = stopHz;
+  out->gridPoints = static_cast<quint64>(points);
+  return collectOptVariables(schText, schematicName, &out->variables, error);
+}
+
+QList<QPair<AltawrRunoptAlgorithm, QString>> altawrRunoptAlgorithms()
+{
+  QList<QPair<AltawrRunoptAlgorithm, QString>> algorithms;
+#if defined(ALTAWR_WITH_NLOPT)
+  algorithms.append({AltawrRunoptAlgorithm::Nlopt,
+                     QStringLiteral("NLopt LN_SBPLX")});
+#endif
+  algorithms.append({AltawrRunoptAlgorithm::Grid, QStringLiteral("Grid")});
+  algorithms.append({AltawrRunoptAlgorithm::Random, QStringLiteral("Random")});
+  return algorithms;
+}
+
+AltawrRunoptAlgorithm altawrRunoptDefaultAlgorithm()
+{
+#if defined(ALTAWR_WITH_NLOPT)
+  return AltawrRunoptAlgorithm::Nlopt;
+#else
+  return AltawrRunoptAlgorithm::Grid;
+#endif
+}
+
+bool altawrRunOptimization(const AltawrRunoptRequest& request,
+                           AltawrRunoptReport* report, QString* error)
+{
+  // Clean gate before any file is created: the grid must satisfy the
+  // canonical importer's validate() (0 <= start < stop, points >= 2).
+  if (!(request.gridStartHz >= 0.0) || !qIsFinite(request.gridStartHz) ||
+      !qIsFinite(request.gridStopHz) ||
+      request.gridStopHz <= request.gridStartHz) {
+    *error = QStringLiteral(
+        "the run frequency grid is degenerate; it must satisfy 0 <= start < "
+        "stop (got %1..%2 Hz)")
+            .arg(QString::number(request.gridStartHz, 'g', 17))
+            .arg(QString::number(request.gridStopHz, 'g', 17));
+    return false;
+  }
+  if (request.gridPoints < 2) {
+    *error = QStringLiteral(
+        "the run frequency grid is degenerate; at least two frequency "
+        "points are required (got %1)")
+            .arg(request.gridPoints);
+    return false;
+  }
+
+  QTemporaryDir directory;
+  if (!directory.isValid()) {
+    *error = QStringLiteral("cannot create a temporary directory for the "
+                            "AltAWR run");
+    return false;
+  }
+  const QString jsonIn = directory.filePath(QStringLiteral("run.altawr.json"));
+  const QString jsonPatched =
+      directory.filePath(QStringLiteral("run.patched.altawr.json"));
+
+  // 1) export the saved schematic as canonical JSON (the certified bridge
+  // export; fails fast naming the schematic or component).
+  const QString exportError =
+      altawrBridgeExportCanonicalJson(request.schematicPath, jsonIn);
+  if (!exportError.isEmpty()) {
+    *error = exportError;
+    return false;
+  }
+
+  // 2) honor an edited dialog grid: override the exported evaluation grid
+  // (the canonical importer uses the embedded grid when present).
+  if (!overrideCanonicalGrid(jsonIn, request.gridStartHz, request.gridStopHz,
+                             request.gridPoints, error)) {
+    return false;
+  }
+
+  // 3) run the e2e chain in-process: import canonical JSON -> optimize the
+  // marked parameters -> write the patched canonical JSON.
+  altawr::tools::E2eConfig config;
+  config.canonical = std::filesystem::path(jsonIn.toStdString());
+  config.patched_canonical_out =
+      std::filesystem::path(jsonPatched.toStdString());
+  switch (request.rule) {
+  case AltawrRunoptRule::Equal:
+    config.goal.rule = altawr::optimizer::GoalType::equal;
+    break;
+  case AltawrRunoptRule::LessThan:
+    config.goal.rule = altawr::optimizer::GoalType::less_than;
+    break;
+  case AltawrRunoptRule::GreaterThan:
+    config.goal.rule = altawr::optimizer::GoalType::greater_than;
+    break;
+  }
+  config.goal.target = request.target;
+  config.goal.db = request.db;
+  config.goal.weight = request.weight;
+  // The goal window covers the whole (possibly edited) run grid, so the
+  // objective always contains grid points.
+  config.goal.range_start_hz = request.gridStartHz;
+  config.goal.range_stop_hz = request.gridStopHz;
+  switch (request.algorithm) {
+  case AltawrRunoptAlgorithm::Grid:
+    config.algorithm = altawr::tools::E2eAlgorithm::grid;
+    break;
+  case AltawrRunoptAlgorithm::Random:
+    config.algorithm = altawr::tools::E2eAlgorithm::random;
+    break;
+  case AltawrRunoptAlgorithm::Nlopt:
+    config.algorithm = altawr::tools::E2eAlgorithm::nlopt;
+    break;
+  }
+  config.max_evals = static_cast<std::size_t>(request.maxEvals);
+  config.run_id = "qucs-s-runopt";
+
+  altawr::tools::E2eSummary summary;
+  try {
+    summary = altawr::tools::runE2e(config);
+  } catch (const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
+  }
+
+  // 4) import-back plan: match the patched canonical JSON to the current
+  // schematic (the same pure plan the manual import action uses).
+  QFile patchedFile(jsonPatched);
+  if (!patchedFile.open(QIODevice::ReadOnly)) {
+    *error = QStringLiteral("Cannot open %1: %2")
+                 .arg(jsonPatched, patchedFile.errorString());
+    return false;
+  }
+  const QString patchedText = QString::fromUtf8(patchedFile.readAll());
+
+  QList<AltawrCanonicalElement> elements;
+  if (!altawrParseCanonicalElements(patchedText, &elements, error)) {
+    return false;
+  }
+  QList<AltawrComponentSnapshot> snapshots;
+  QString snapshotError;
+  if (!altawrSnapshotsFromSchematicText(request.schematicText, &snapshots,
+                                        &snapshotError)) {
+    *error = snapshotError;
+    return false;
+  }
+  const AltawrImportPlan plan =
+      altawrPlanCanonicalImport(elements, snapshots);
+
+  report->engine = QString::fromStdString(summary.engine);
+  report->algorithm = QString::fromStdString(summary.algorithm);
+  report->termination = QString::fromStdString(summary.termination);
+  report->terminationDetail =
+      QString::fromStdString(summary.termination_detail);
+  report->initialCost = summary.initial_cost;
+  report->bestCost = summary.best_cost;
+  report->evaluations = static_cast<quint64>(summary.evaluations);
+  report->changes = plan.updates;
+  report->unmatched = plan.unmatched;
+  return true;
+}

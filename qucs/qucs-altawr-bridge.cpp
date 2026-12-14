@@ -66,144 +66,23 @@
 
 namespace {
 
-struct OptTargetInfo {
-  const char* model;      // component Model in the schematic
-  const char* parameter;  // canonical parameter name
-  const char* baseSuffix; // display unit base spelling ("H", "F", "Ohm", "m")
-  altawr::core::Unit unit;
-};
-
-// The (model, parameter) pair identifies the marking target: MLIN carries two
-// ("Opt" marks W, "OptL" marks L), every other model one.
-const OptTargetInfo* optTargetForMark(const QString& model,
-                                      const QString& parameter)
+// The schema unit of one certified Opt target, keyed by the shared
+// AltawrOptTarget's display unit base suffix ("H", "F", "Ohm", "m").
+altawr::core::Unit unitForOptSuffix(const QString& baseSuffix)
 {
-  static const QList<OptTargetInfo> targets = {
-      {"L", "L", "H", altawr::core::Unit::henry},
-      {"C", "C", "F", altawr::core::Unit::farad},
-      {"R", "R", "Ohm", altawr::core::Unit::ohm},
-      {"MLIN", "W", "m", altawr::core::Unit::meter},
-      {"MLIN", "L", "m", altawr::core::Unit::meter},
-  };
-  for (const OptTargetInfo& candidate : targets) {
-    if (model == QLatin1String(candidate.model) &&
-        parameter == QLatin1String(candidate.parameter)) {
-      return &candidate;
-    }
-  }
-  return nullptr;
-}
-
-// One quantity of an Opt text or property value: the number as spelled (in
-// prefix units) and its SI expansion.
-struct OptQuantity {
-  double displayValue = 0.0;
-  double prefixFactor = 1.0;
-  double siValue = 0.0;
-  QString prefix; // "" or a single SI prefix letter, as spelled
-};
-
-// Parses one quantity spelling like "8n", "15.53nH", "0.5mm", "30" against
-// the parameter's base unit suffix. Spaces are ignored ("15.53 nH"). The
-// optional letters after the SI prefix must spell the base suffix
-// (case-insensitive): "8n" and "8nH" are both fine for henry, "8nF" is not.
-bool parseOptQuantity(const QString& rawToken, const QString& baseSuffix,
-                      OptQuantity* out, QString* errorDetail)
-{
-  QString token = rawToken;
-  token.remove(QLatin1Char(' '));
-
-  int position = 0;
-  if (position < token.size() &&
-      (token.at(position) == QLatin1Char('+') ||
-       token.at(position) == QLatin1Char('-'))) {
-    ++position;
-  }
-  int digits = 0;
-  while (position < token.size() && token.at(position).isDigit()) {
-    ++position;
-    ++digits;
-  }
-  if (position < token.size() && token.at(position) == QLatin1Char('.')) {
-    ++position;
-    while (position < token.size() && token.at(position).isDigit()) {
-      ++position;
-      ++digits;
-    }
-  }
-  if (digits == 0) {
-    *errorDetail = QObject::tr("'%1' is not a number").arg(rawToken.trimmed());
-    return false;
-  }
-  if (position < token.size() &&
-      (token.at(position) == QLatin1Char('e') ||
-       token.at(position) == QLatin1Char('E'))) {
-    int exponentEnd = position + 1;
-    if (exponentEnd < token.size() &&
-        (token.at(exponentEnd) == QLatin1Char('+') ||
-         token.at(exponentEnd) == QLatin1Char('-'))) {
-      ++exponentEnd;
-    }
-    int exponentDigits = 0;
-    while (exponentEnd < token.size() && token.at(exponentEnd).isDigit()) {
-      ++exponentEnd;
-      ++exponentDigits;
-    }
-    if (exponentDigits > 0) position = exponentEnd;
-  }
-
-  bool numberOk = false;
-  const double number = token.left(position).toDouble(&numberOk);
-  const QString tail = token.mid(position);
-  double factor = 1.0;
-  QString prefix;
-  if (!tail.isEmpty()) {
-    switch (tail.at(0).toLatin1()) {
-    case 'T': factor = 1e12; break;
-    case 'G': factor = 1e9; break;
-    case 'M': factor = 1e6; break;
-    case 'k': factor = 1e3; break;
-    case 'c': factor = 1e-2; break;
-    case 'm': factor = 1e-3; break;
-    case 'u': factor = 1e-6; break;
-    case 'n': factor = 1e-9; break;
-    case 'p': factor = 1e-12; break;
-    case 'f': factor = 1e-15; break;
-    default:
-      *errorDetail = QObject::tr("'%1' does not start with a known SI prefix")
-                         .arg(rawToken.trimmed());
-      return false;
-    }
-    prefix = tail.at(0);
-    const QString unitTail = tail.mid(1);
-    if (!unitTail.isEmpty() &&
-        unitTail.compare(baseSuffix, Qt::CaseInsensitive) != 0) {
-      *errorDetail = QObject::tr("'%1' carries unit \"%2\", but the parameter "
-                                 "unit is \"%3\"")
-                         .arg(rawToken.trimmed(), unitTail, baseSuffix);
-      return false;
-    }
-  }
-  const double si = number * factor;
-  if (!qIsFinite(number) || !qIsFinite(si)) {
-    *errorDetail = QObject::tr("'%1' is not a finite quantity")
-                       .arg(rawToken.trimmed());
-    return false;
-  }
-  out->displayValue = number;
-  out->prefixFactor = factor;
-  out->siValue = si;
-  out->prefix = prefix;
-  return true;
+  if (baseSuffix == QLatin1String("H")) return altawr::core::Unit::henry;
+  if (baseSuffix == QLatin1String("F")) return altawr::core::Unit::farad;
+  if (baseSuffix == QLatin1String("Ohm")) return altawr::core::Unit::ohm;
+  return altawr::core::Unit::meter; // "m"
 }
 
 // Parses the Opt text of one marking into canonical metadata. Throws
 // std::runtime_error with a message naming the component on any problem.
 altawr::core::ParameterMetadata buildOptMetadata(const AltawrOptMark& mark,
                                                  double liveSi,
-                                                 const OptTargetInfo& target)
+                                                 const AltawrOptTarget& target)
 {
-  const QString baseSuffix = QLatin1String(target.baseSuffix);
+  const QString baseSuffix = target.unitSuffix;
   const QString optText = mark.optText.trimmed();
   const QString what = QStringLiteral("component %1").arg(mark.componentName);
   const auto fail = [&what, &optText](const QString& detail) {
@@ -214,7 +93,7 @@ altawr::core::ParameterMetadata buildOptMetadata(const AltawrOptMark& mark,
   };
 
   altawr::core::ParameterMetadata metadata;
-  metadata.name = target.parameter;
+  metadata.name = target.parameter.toStdString();
 
   altawr::core::OptimizationMetadata optimization;
   optimization.optimize = true;
@@ -225,9 +104,9 @@ altawr::core::ParameterMetadata buildOptMetadata(const AltawrOptMark& mark,
     // canonical JSON. The display entry spells the current value in
     // component units when the value text allows it.
     optimization.bounded = false;
-    OptQuantity live;
+    AltawrOptQuantity live;
     QString detail;
-    if (parseOptQuantity(mark.propertyText, baseSuffix, &live, &detail)) {
+    if (altawrParseOptQuantity(mark.propertyText, baseSuffix, &live, &detail)) {
       metadata.display = altawr::core::DisplayReal{
           live.displayValue, (live.prefix + baseSuffix).toStdString()};
     } else {
@@ -255,13 +134,13 @@ altawr::core::ParameterMetadata buildOptMetadata(const AltawrOptMark& mark,
     } else {
       fail(QObject::tr("expected '#min nominal max'"));
     }
-    OptQuantity minimum;
-    OptQuantity nominal;
-    OptQuantity maximum;
+    AltawrOptQuantity minimum;
+    AltawrOptQuantity nominal;
+    AltawrOptQuantity maximum;
     QString detail;
-    if (!parseOptQuantity(minToken, baseSuffix, &minimum, &detail) ||
-        !parseOptQuantity(nominalToken, baseSuffix, &nominal, &detail) ||
-        !parseOptQuantity(maxToken, baseSuffix, &maximum, &detail)) {
+    if (!altawrParseOptQuantity(minToken, baseSuffix, &minimum, &detail) ||
+        !altawrParseOptQuantity(nominalToken, baseSuffix, &nominal, &detail) ||
+        !altawrParseOptQuantity(maxToken, baseSuffix, &maximum, &detail)) {
       fail(detail);
     }
     if (minimum.prefix != nominal.prefix || minimum.prefix != maximum.prefix) {
@@ -276,7 +155,7 @@ altawr::core::ParameterMetadata buildOptMetadata(const AltawrOptMark& mark,
       throw std::runtime_error(
           QObject::tr("%1: the current %2 value %3 lies outside the Opt "
                       "bounds [%4, %5]")
-              .arg(what, QLatin1String(target.parameter),
+              .arg(what, target.parameter,
                    QString::number(liveSi, 'g', 17),
                    QString::number(minimum.siValue, 'g', 17),
                    QString::number(maximum.siValue, 'g', 17))
@@ -285,8 +164,10 @@ altawr::core::ParameterMetadata buildOptMetadata(const AltawrOptMark& mark,
     const QString displayUnit = minimum.prefix + baseSuffix;
     metadata.display = altawr::core::DisplayReal{
         liveSi / minimum.prefixFactor, displayUnit.toStdString()};
-    optimization.minimum = altawr::core::Real{minimum.siValue, target.unit};
-    optimization.maximum = altawr::core::Real{maximum.siValue, target.unit};
+    optimization.minimum = altawr::core::Real{
+        minimum.siValue, unitForOptSuffix(baseSuffix)};
+    optimization.maximum = altawr::core::Real{
+        maximum.siValue, unitForOptSuffix(baseSuffix)};
     optimization.display_minimum = altawr::core::DisplayReal{
         minimum.displayValue, displayUnit.toStdString()};
     optimization.display_maximum = altawr::core::DisplayReal{
@@ -331,8 +212,8 @@ QString altawrBridgeExportCanonicalJson(const QString& schPath,
     // elements (element id == component Name).
     for (const AltawrOptMark& mark : marks) {
       if (mark.optText.trimmed().isEmpty()) continue; // not marked
-      const OptTargetInfo* target =
-          optTargetForMark(mark.model, mark.parameterName);
+      const AltawrOptTarget* target =
+          altawrOptTargetForMark(mark.model, mark.parameterName);
       if (!target) {
         throw std::runtime_error(
             QObject::tr("component %1: the AltAWR Opt marking is not "
@@ -356,7 +237,7 @@ QString altawrBridgeExportCanonicalJson(const QString& schPath,
       }
       const altawr::core::Parameter* parameter = nullptr;
       for (const altawr::core::Parameter& candidate : element->parameters) {
-        if (candidate.name == target->parameter) {
+        if (candidate.name == target->parameter.toStdString()) {
           parameter = &candidate;
           break;
         }
@@ -366,7 +247,7 @@ QString altawrBridgeExportCanonicalJson(const QString& schPath,
         throw std::runtime_error(
             QObject::tr("component %1: the AltAWR Opt marking target "
                         "parameter \"%2\" is missing or not a real number")
-                .arg(mark.componentName, QLatin1String(target->parameter))
+                .arg(mark.componentName, target->parameter)
                 .toStdString());
       }
       const double liveSi = std::get<altawr::core::Real>(parameter->value).value;

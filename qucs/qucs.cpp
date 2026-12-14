@@ -58,6 +58,8 @@
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-runopt.hpp"
+#include "qucs-altawr-rundialog.hpp"
 #endif
 #include "components/component.h"
 #include "components/vacomponent.h"
@@ -2028,6 +2030,146 @@ void QucsApp::slotAltawrImportCanonicalJson()
                 .arg(applied)
                 .arg(plan.updates.size())
                 .arg(plan.unmatched.size()));
+}
+
+// --------------------------------------------------------------
+// File -> Run AltAWR optimization...
+// One-click export -> in-process optimize -> import-back: saves the current
+// document (the export reflects the current state), runs the pre-flight
+// (one .SP grid + Opt-marked parameters), collects the goal/algorithm inputs
+// in the code-built dialog, runs the altawr e2e chain in-process and applies
+// the optimized values to the live components without a second confirmation
+// (the user just asked for the run). A failure anywhere leaves the schematic
+// untouched and reports a named error.
+void QucsApp::slotAltawrRunOptimization()
+{
+  QucsDoc *Doc = getDoc();
+  if(!Doc)
+    return;
+
+  const QString title = tr("Run AltAWR optimization");
+  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
+  if(!Sch) {
+    QMessageBox::warning(this, title,
+        tr("The current document is not a schematic."));
+    return;
+  }
+
+  statusBar()->showMessage(tr("Saving file..."));
+  DocumentTab->blockSignals(true);   // no user interaction during that time
+  slotHideEdit(); // disable text edit of component property
+  bool saved = saveFile();          // prompts with Save As if the document is new
+  DocumentTab->blockSignals(false);
+
+  if(!saved || Doc->getDocName().isEmpty()) {
+    statusBar()->showMessage(tr("Saving aborted"), 2000);
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+  statusBar()->showMessage(tr("Ready."));
+
+  const QString schPath = Doc->getDocName();
+  QFile schFile(schPath);
+  if(!schFile.open(QIODevice::ReadOnly)) {
+    QMessageBox::warning(this, title,
+        tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(schPath),
+                                     schFile.errorString()));
+    return;
+  }
+  const QString schText = QString::fromUtf8(schFile.readAll());
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  if(!altawrPreflightRunopt(schText, QFileInfo(schPath).fileName(),
+                            &preflight, &error)) {
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+
+  AltawrRunDialog dialog(preflight, this);
+  if(dialog.exec() != QDialog::Accepted) {
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+
+  AltawrRunoptRequest request;
+  request.schematicPath = schPath;
+  request.schematicText = schText;
+  dialog.fillRequest(&request);
+
+  statusBar()->showMessage(tr("Running AltAWR optimization..."));
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  AltawrRunoptReport report;
+  const bool ok = altawrRunOptimization(request, &report, &error);
+  QApplication::restoreOverrideCursor();
+  statusBar()->showMessage(tr("Ready."));
+  if(!ok) {
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+
+  // apply the optimized values to the live components (no second
+  // confirmation; the run was requested explicitly)
+  int applied = 0;
+  for (const AltawrRunoptChange &Change : report.changes) {
+    Component *Comp = nullptr;
+    for (Component *Candidate : *Sch->a_Components) {
+      if (Candidate->Name == Change.componentName) {
+        Comp = Candidate;
+        break;
+      }
+    }
+    if(!Comp)
+      continue; // cannot happen: the plan matched this component
+    Property *Prop = Comp->getProperty(Change.propertyName);
+    if(Prop) {
+      Prop->Value = Change.newValue;
+      ++applied;
+    }
+  }
+  if(applied > 0) {
+    Sch->setChanged(true, true);
+    Sch->viewport()->update(); // redraw the changed property texts
+  }
+
+  QString details;
+  details += tr("Engine: %1").arg(report.engine) + QLatin1Char('\n');
+  details += tr("Algorithm: %1").arg(report.algorithm) + QLatin1Char('\n');
+  details += tr("Termination: %1").arg(report.termination) + QLatin1Char('\n');
+  if(!report.terminationDetail.isEmpty())
+    details += tr("Termination detail: %1").arg(report.terminationDetail) +
+               QLatin1Char('\n');
+  details += tr("Cost (initial -> best): %1 -> %2")
+                 .arg(QString::number(report.initialCost, 'g', 10),
+                      QString::number(report.bestCost, 'g', 10)) +
+             QLatin1Char('\n');
+  details += tr("Evaluations: %1").arg(report.evaluations) + QLatin1Char('\n');
+  if(report.changes.isEmpty())
+    details += tr("No component value changed.") + QLatin1Char('\n');
+  for (const AltawrRunoptChange &Change : report.changes) {
+    details += tr("%1 (%2): %3 -> %4")
+                   .arg(Change.componentName, Change.propertyName,
+                        Change.oldValue, Change.newValue) +
+               QLatin1Char('\n');
+  }
+  for (const AltawrUnmatchedElement &Unmatched : report.unmatched) {
+    details += tr("not matched: %1 (%2): %3")
+                   .arg(Unmatched.id, Unmatched.kind, Unmatched.reason) +
+               QLatin1Char('\n');
+  }
+
+  QMessageBox box(QMessageBox::Information, title,
+                  tr("Optimization finished: %1 evaluation(s), cost %2 -> %3."
+                     "\nApplied %4 of %5 planned value(s)."
+                     "\nThe document is not saved yet.")
+                      .arg(report.evaluations)
+                      .arg(QString::number(report.initialCost, 'g', 10))
+                      .arg(QString::number(report.bestCost, 'g', 10))
+                      .arg(applied)
+                      .arg(report.changes.size()),
+                  QMessageBox::Ok, this);
+  box.setDetailedText(details.trimmed());
+  box.exec();
 }
 #endif
 
