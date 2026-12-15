@@ -58,13 +58,30 @@ Say "fork=$Src @ $ShortHash, altawr core=$AltawrCore, version=$CiVersion"
 
 # ---- 1. build the suite (Release, Ninja), install into the bundle prefix
 Say "cmake configure"
-$cfg = & $CmakeExe -S $Src -B "$Work\build" -G Ninja `
-    -DCMAKE_BUILD_TYPE=Release `
-    -DCMAKE_INSTALL_PREFIX=$Bundle `
-    -DCI_VERSION=$CiVersion `
-    -DALTAWR_CORE_DIR=$AltawrCore 2>&1
-$cfg | Select-Object -Last 5
+# The fork's own CMakeLists does find_package(ZLIB REQUIRED) as soon as the
+# AltAWR bridge is enabled (qucs_altawr_bridge links ZLIB::ZLIB), so the
+# suite configure needs the same zlib hints as the worker configure in
+# step 6. stderr is kept as text: with ErrorActionPreference=Stop a `2>&1`
+# on a native command turns cmake's first warning into a terminating
+# NativeCommandError and hides the real diagnostics.
+$zlibBundle = "C:\Work\AltAwr\offline-bundle\zlib-mingw"
+$suiteArgs = @("-S", $Src, "-B", "$Work\build", "-G", "Ninja",
+               "-DCMAKE_BUILD_TYPE=Release",
+               "-DCMAKE_INSTALL_PREFIX=$Bundle",
+               "-DCI_VERSION=$CiVersion",
+               "-DALTAWR_CORE_DIR=$AltawrCore")
+if (Test-Path "$zlibBundle\include\zlib.h") {
+    Say "zlib hints from offline bundle: $zlibBundle"
+    $suiteArgs += @("-DZLIB_INCLUDE_DIR=$zlibBundle\include",
+                    "-DZLIB_LIBRARY=$zlibBundle\lib\libz.a")
+}
+$ErrorActionPreference = 'Continue'
+$cfg = & $CmakeExe @suiteArgs 2>&1 | ForEach-Object { "$_" }
+$cfgExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
 $cfg | Out-File "$Work\configure.log" -Encoding utf8
+if ($cfgExit -ne 0) { Die "cmake configure failed (exit $cfgExit), see $Work\configure.log" }
+$cfg | Select-Object -Last 5
 # gate: the AltAWR bridge must be configured in (qucs/qucs-altawr-bridge.cpp
 # compiled into the qucs-s target) — evidence for the master role.
 if (-not ($cfg | Select-String -SimpleMatch "AltAWR canonical JSON bridge: enabled")) {
@@ -134,27 +151,42 @@ foreach ($d in @("bin", "lib", "share")) {
 
 # ---- 5. misc payload (icons, links, license) — upstream's step
 Say "misc"
-Copy-Item "$Src\contrib\InnoSetup\misc" "$Bundle\misc" -Recurse -Force
+# guarded so that a re-run does not copy misc\ INTO the existing misc\
+# (misc\misc\ nesting on pipeline restarts)
+if (-not (Test-Path "$Bundle\misc")) {
+    Copy-Item "$Src\contrib\InnoSetup\misc" "$Bundle\misc" -Recurse -Force
+}
 
 # ---- 6. the slave role: statically linked altawr-worker.exe
 Say "altawr worker"
 # The altawr CMakeLists has find_package(ZLIB REQUIRED) at configure (only
 # emp_patcher targets link it, not the worker). The native kit has no zlib
 # dev files, so the offline bundle carries a static MinGW zlib; hint it.
-# The static-link flags go through the CMAKE_EXE_LINKER_FLAGS environment
-# variable (cmake seeds the cache from it) — avoids PowerShell quoting.
-$env:CMAKE_EXE_LINKER_FLAGS = "-static -static-libgcc -static-libstdc++"
 $workerArgs = @("-S", $AltawrCore, "-B", "$Work\build-worker",
-                "-DCMAKE_BUILD_TYPE=Release")
+                # Same generator as the suite: without -G, CMake on a machine
+                # without Visual Studio falls back to "NMake Makefiles" and
+                # dies with "CMAKE_CXX_COMPILER not set, after EnableLanguage"
+                # (the MSYS2 default generator is Ninja, which hid this
+                # upstream).
+                "-G", "Ninja",
+                "-DCMAKE_BUILD_TYPE=Release",
+                # CMake does NOT seed CMAKE_EXE_LINKER_FLAGS from the
+                # environment (verified live: the cache entry stayed empty
+                # and the worker imported libstdc++-6.dll); pass it as the
+                # -D argument like the bash version did — a single array
+                # element survives PowerShell native-arg quoting intact.
+                "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++")
 $zlibBundle = "C:\Work\AltAwr\offline-bundle\zlib-mingw"
 if (Test-Path "$zlibBundle\include\zlib.h") {
     Say "zlib hints from offline bundle: $zlibBundle"
     $workerArgs += @("-DZLIB_INCLUDE_DIR=$zlibBundle\include",
                      "-DZLIB_LIBRARY=$zlibBundle\lib\libz.a")
 }
-& $CmakeExe @workerArgs 2>&1 | Select-Object -Last 3
-if ($LASTEXITCODE -ne 0) { Die "worker configure failed" }
-if ($LASTEXITCODE -ne 0) { Die "worker configure failed" }
+$ErrorActionPreference = 'Continue'
+& $CmakeExe @workerArgs 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3
+$workerCfgExit = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($workerCfgExit -ne 0) { Die "worker configure failed (exit $workerCfgExit)" }
 & $CmakeExe --build "$Work\build-worker" --target altawr_worker --parallel
 if ($LASTEXITCODE -ne 0) { Die "worker build exit $LASTEXITCODE" }
 $workerExe = Get-ChildItem "$Work\build-worker" -Recurse -Filter "altawr-worker.exe" |
