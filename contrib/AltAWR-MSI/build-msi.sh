@@ -131,8 +131,9 @@ say "gen-wxs + wix build"
 export DOTNET_ROOT=${DOTNET_ROOT:-/c/dotnet}
 export PATH="$DOTNET_ROOT:$PATH:$HOME/.dotnet/tools"
 command -v wix > /dev/null || die "wix not on PATH (run setup-toolchain.ps1)"
+PY=$(command -v python3 || command -v python) || die "python not found"
 mkdir -p "$OUT"
-python3 "$SCRIPT_DIR/gen-wxs.py" --root "$BUNDLE" --out "$BUNDLE" \
+"$PY" "$SCRIPT_DIR/gen-wxs.py" --root "$BUNDLE" --out "$BUNDLE" \
     --flavor msi --version "$VERSION"
 (cd "$BUNDLE" && wix build -arch x64 -ext WixToolset.UI.wixext \
      -o "$OUT/$MSI_NAME" msi.wxs)
