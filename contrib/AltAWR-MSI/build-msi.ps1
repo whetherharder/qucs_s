@@ -101,9 +101,11 @@ $dllNames = (& $ObjdumpExe -p "$Bundle\bin\qucs-s.exe") |
     Sort-Object -Unique
 foreach ($dll in $dllNames) {
     if ($dll -like "Qt6*") { continue }
-    $src = Join-Path $mingwBin $dll
-    if (Test-Path $src) {
-        Copy-Item $src "$Bundle\bin\" -Force
+    # NOTE: PowerShell variables are case-insensitive — do NOT name this
+    # $src (it would clobber the $Src fork-path param for every later step)
+    $dllSrc = Join-Path $mingwBin $dll
+    if (Test-Path $dllSrc) {
+        Copy-Item $dllSrc "$Bundle\bin\" -Force
         Say "  copied $dll"
     }
 }
