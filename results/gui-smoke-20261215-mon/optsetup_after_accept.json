@@ -1,0 +1,15 @@
+{
+  "schema": "altawr-goals",
+  "format_version": 1,
+  "grid": {"start_hz": 1e+08, "stop_hz": 1e+09, "points": 91},
+  "algorithm": "nlopt_ln_sbplx",
+  "budget": {"max_evals": 200},
+  "parallel": {"workers": 1, "freq_threads": 1},
+  "multistart": {"k": 4, "local_algorithm": "LN_SBPLX", "seed": 0},
+  "archipelago": {"islands": 4, "gens_per_barrier": 5, "local_algorithm": "de", "pop_sizes": [], "seed": 0},
+  "pagmo_seed": 0,
+  "monitoring": {"enabled": true, "every_evaluations": 1, "plot_best_cost": true, "plot_scatter": true, "plot_s_curves": true},
+  "goals": [
+    {"measurement": "|S(1,1)|", "rule": "equal", "target": 0, "weight": 1, "row_port": 1, "column_port": 1, "db": false}
+  ]
+}

@@ -79,6 +79,14 @@ option(ALTAWR_ENABLE_NLOPT
     "Build the Run AltAWR optimization with the pinned serial NLopt adapter"
     OFF)
 
+# The same gate for the pinned pagmo adapter (run-monitor configuration
+# slice): the archipelago/sga/sade/de1220 algorithm entries of the Run
+# dialog and the pagmo seed surface are listed/available only when this is
+# ON. OFF by default (mirrors ALTAWR_ENABLE_NLOPT).
+option(ALTAWR_ENABLE_PAGMO
+    "Build the Run AltAWR optimization with the pinned serial pagmo adapter"
+    OFF)
+
 if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   find_package(ZLIB REQUIRED)
 
@@ -121,6 +129,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-monitor.cpp
     qucs/qucs-altawr-optsetup.cpp
     qucs/qucs-altawr-resultplot.cpp
     qucs/qucs-altawr-runopt.cpp
@@ -134,6 +143,9 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/core/expression.cpp"
     "${ALTAWR_CORE_DIR}/src/optimizer/objective.cpp"
     "${ALTAWR_CORE_DIR}/src/optimizer/optimization.cpp"
+    "${ALTAWR_CORE_DIR}/src/optimizer/parallel_executor.cpp"
+    "${ALTAWR_CORE_DIR}/src/optimizer/detail/jsonl.cpp"
+    "${ALTAWR_CORE_DIR}/src/optimizer/multistart.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/evaluation.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/detail/mna.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
@@ -205,18 +217,66 @@ inline constexpr std::string_view kAwrExprGrammar =
         ALTAWR_NLOPT_SOURCE_COMMIT="${ALTAWR_NLOPT_COMMIT}")
     target_link_libraries(qucs_altawr_bridge PUBLIC nlopt)
   endif()
+  if(ALTAWR_ENABLE_PAGMO)
+    find_package(Git REQUIRED)
+    find_package(Boost 1.74 REQUIRED COMPONENTS serialization)
+    find_package(TBB REQUIRED)
+    # The same pinned pagmo build the altawr repository's
+    # cmake/OptimizationDependencies.cmake fetches (esa/pagmo2 2.20.0; the
+    # pinned commit is asserted and the version re-checked like altawr).
+    set(ALTAWR_PAGMO_COMMIT "f3f3932ea2bd4fce0aa7a07bb1626561ef8b84b9")
+    set(ALTAWR_PAGMO_VERSION "2.20.0")
+    include(FetchContent)
+    set(PAGMO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(PAGMO_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+    set(PAGMO_BUILD_TUTORIALS OFF CACHE BOOL "" FORCE)
+    set(PAGMO_WITH_EIGEN3 OFF CACHE BOOL "" FORCE)
+    set(PAGMO_WITH_NLOPT OFF CACHE BOOL "" FORCE)
+    set(PAGMO_WITH_IPOPT OFF CACHE BOOL "" FORCE)
+    set(PAGMO_ENABLE_IPO OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(pagmo_source
+        GIT_REPOSITORY https://github.com/esa/pagmo2.git
+        GIT_TAG "${ALTAWR_PAGMO_COMMIT}"
+        GIT_SHALLOW FALSE
+        GIT_PROGRESS TRUE
+    )
+    FetchContent_MakeAvailable(pagmo_source)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+        WORKING_DIRECTORY "${pagmo_source_SOURCE_DIR}"
+        OUTPUT_VARIABLE ALTAWR_PAGMO_ACTUAL_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY
+    )
+    if(NOT ALTAWR_PAGMO_ACTUAL_COMMIT STREQUAL ALTAWR_PAGMO_COMMIT)
+      message(FATAL_ERROR
+          "pagmo source pin mismatch: ${ALTAWR_PAGMO_ACTUAL_COMMIT} != ${ALTAWR_PAGMO_COMMIT}")
+    endif()
+    file(READ "${pagmo_source_SOURCE_DIR}/CMakeLists.txt" ALTAWR_PAGMO_CMAKE_SOURCE)
+    if(NOT ALTAWR_PAGMO_CMAKE_SOURCE MATCHES
+        "project\\(pagmo VERSION 2\\.20\\.0 LANGUAGES CXX C\\)")
+      message(FATAL_ERROR "Pinned pagmo source does not declare version 2.20.0")
+    endif()
+    target_compile_definitions(qucs_altawr_bridge PUBLIC
+        ALTAWR_WITH_PAGMO=1
+        ALTAWR_PAGMO_SOURCE_VERSION="${ALTAWR_PAGMO_VERSION}"
+        ALTAWR_PAGMO_SOURCE_COMMIT="${ALTAWR_PAGMO_COMMIT}")
+    target_link_libraries(qucs_altawr_bridge PUBLIC pagmo Boost::serialization TBB::tbb)
+  endif()
   # plain signature: qucs/CMakeLists.txt links qucs-s with the plain form
   target_link_libraries(qucs-s qucs_altawr_bridge)
   # The results view hosts the native diagram classes of the qucs-s target
   # (RectDiagram/Graph/Diagram, compiled once into qucs-s), so its
   # translation unit lives in the qucs-s target, not in the bridge library.
   target_sources(qucs-s PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp")
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp")
   if(NOT MSVC)
     # the qucs-s target builds with -w in Release; re-enable the altawr
-    # warning level for this AltAWR-facing translation unit
+    # warning level for these AltAWR-facing translation units
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
         PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
   endif()
   if(NOT MSVC)
@@ -253,6 +313,8 @@ inline constexpr std::string_view kAwrExprGrammar =
       "${ALTAWR_CORE_DIR}/src/core/canonical_json_importer.cpp"
       "${ALTAWR_CORE_DIR}/src/optimizer/objective.cpp"
       "${ALTAWR_CORE_DIR}/src/optimizer/optimization.cpp"
+      "${ALTAWR_CORE_DIR}/src/optimizer/parallel_executor.cpp"
+      "${ALTAWR_CORE_DIR}/src/optimizer/detail/jsonl.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/evaluation.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/detail/mna.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
@@ -302,6 +364,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   # convention).
   target_sources(altawr_runopt_test PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
@@ -320,6 +383,7 @@ inline constexpr std::string_view kAwrExprGrammar =
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
         PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
@@ -377,8 +441,11 @@ install(DIRECTORY "examples" DESTINATION "share/${QUCS_NAME}")
 install(FILES contrib/io.github.ra3xdh.qucs_s.metainfo.xml DESTINATION ${CMAKE_INSTALL_PREFIX}/share/metainfo)
 
 #
-# Custom uninstall target
-#
+# Custom uninstall target. Guarded: the optional pinned pagmo adapter (the
+# ALTAWR_ENABLE_PAGMO bridge option) also defines an "uninstall" custom
+# target, and whichever subdirectory configures first would collide with
+# this one (CMP0002).
+if(NOT TARGET uninstall)
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/uninstall.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/uninstall.cmake"
@@ -386,5 +453,6 @@ configure_file(
 
 add_custom_target(uninstall
     COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_BINARY_DIR}/uninstall.cmake)
+endif()
 
 

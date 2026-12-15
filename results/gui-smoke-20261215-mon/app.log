@@ -1,0 +1,8 @@
+QGuiApplication::font(): no QGuiApplication instance and no application font set.
+QGuiApplication::font(): no QGuiApplication instance and no application font set.
+Warning: QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-ubuntu' (:0, )
+Warning: QFont::fromString: Invalid description ',-1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' (:0, )
+Warning: QFont::fromString: Invalid description ',-1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1' (:0, )
+Warning: QFont::fromString: Invalid description '(empty)' (:0, )
+Warning: QFSFileEngine::open: No file name specified (:0, )
+Warning: QFSFileEngine::open: No file name specified (:0, )

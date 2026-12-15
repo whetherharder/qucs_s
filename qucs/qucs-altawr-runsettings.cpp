@@ -87,8 +87,93 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
   }
   map.insert(QStringLiteral("goals"), goals);
   map.insert(QStringLiteral("algorithm"), static_cast<int>(settings.algorithm));
+  // The additive run-monitor configuration slice keys. Every store writes
+  // them; loads of pre-slice states fall back to the certified defaults
+  // (the keys are optional on load).
+  map.insert(QStringLiteral("maxEvals"),
+             static_cast<qulonglong>(settings.maxEvals));
+  map.insert(QStringLiteral("workers"),
+             static_cast<qulonglong>(settings.workers));
+  map.insert(QStringLiteral("freqThreads"),
+             static_cast<qulonglong>(settings.freqThreads));
+  map.insert(QStringLiteral("multistartK"),
+             static_cast<qulonglong>(settings.multistartK));
+  map.insert(QStringLiteral("multistartLocalAlgorithm"),
+             settings.multistartLocalAlgorithm);
+  map.insert(QStringLiteral("multistartSeed"),
+             static_cast<qulonglong>(settings.multistartSeed));
+  map.insert(QStringLiteral("archIslands"),
+             static_cast<qulonglong>(settings.archIslands));
+  map.insert(QStringLiteral("archGensPerBarrier"),
+             static_cast<qulonglong>(settings.archGensPerBarrier));
+  map.insert(QStringLiteral("archLocalAlgorithm"),
+             settings.archLocalAlgorithm);
+  QVariantList popSizes;
+  popSizes.reserve(settings.archPopSizes.size());
+  for(const quint64 size : settings.archPopSizes) {
+    popSizes.append(static_cast<qulonglong>(size));
+  }
+  map.insert(QStringLiteral("archPopSizes"), popSizes);
+  map.insert(QStringLiteral("archSeed"),
+             static_cast<qulonglong>(settings.archSeed));
+  map.insert(QStringLiteral("pagmoSeed"),
+             static_cast<qulonglong>(settings.pagmoSeed));
+  map.insert(QStringLiteral("monitorEnabled"), settings.monitor.enabled);
+  map.insert(QStringLiteral("monitorEveryEvaluations"),
+             settings.monitor.everyEvaluations);
+  map.insert(QStringLiteral("monitorPlotBestCost"),
+             settings.monitor.plotBestCost);
+  map.insert(QStringLiteral("monitorPlotScatter"),
+             settings.monitor.plotScatter);
+  map.insert(QStringLiteral("monitorPlotSCurves"),
+             settings.monitor.plotSCurves);
   return map;
 }
+
+namespace {
+
+// Positive-count sanity of an optional stored scalar; the certified default
+// applies when the key is absent (pre-slice states).
+bool optionalPositive(const QVariantMap& map, const char* key, quint64* out,
+                      quint64 fallback, QString* error)
+{
+  const QVariant value = map.value(QLatin1String(key));
+  if(!value.isValid() || value.isNull()) {
+    *out = fallback;
+    return true;
+  }
+  bool ok = false;
+  const qulonglong parsed = value.toULongLong(&ok);
+  if(!ok || parsed < 1) {
+    *error = QStringLiteral("the stored %1 must be a positive integer").arg(
+        QLatin1String(key));
+    return false;
+  }
+  *out = parsed;
+  return true;
+}
+
+bool optionalStringChoice(const QVariantMap& map, const char* key,
+                          const QStringList& choices, const QString& fallback,
+                          QString* out, QString* error)
+{
+  const QVariant value = map.value(QLatin1String(key));
+  if(!value.isValid() || value.isNull()) {
+    *out = fallback;
+    return true;
+  }
+  const QString parsed = value.toString();
+  if(!choices.contains(parsed)) {
+    *error = QStringLiteral("the stored %1 '%2' is not one of %3")
+                 .arg(QLatin1String(key), parsed, choices.join(
+                     QStringLiteral(", ")));
+    return false;
+  }
+  *out = parsed;
+  return true;
+}
+
+} // namespace
 
 bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
                               QString* error)
@@ -109,7 +194,8 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
     return false;
   }
   const int algorithm = map.value(QStringLiteral("algorithm")).toInt();
-  if(algorithm < 0 || algorithm > static_cast<int>(AltawrRunoptAlgorithm::Nlopt)) {
+  if(algorithm < 0 ||
+     algorithm > static_cast<int>(AltawrRunoptAlgorithm::PagmoDe1220)) {
     *error = QStringLiteral("the stored algorithm %1 is unknown").arg(algorithm);
     return false;
   }
@@ -133,6 +219,94 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
   }
   // The shared per-row validation (ports, finiteness, positive weights).
   if(!altawrValidateRunoptGoals(settings.goals, error)) {
+    return false;
+  }
+  // The additive run-monitor configuration slice (all keys optional: a
+  // pre-slice stored state keeps the certified defaults).
+  if(!optionalPositive(map, "maxEvals", &settings.maxEvals, 200, error)) {
+    return false;
+  }
+  if(!optionalPositive(map, "workers", &settings.workers, 1, error)) {
+    return false;
+  }
+  if(!optionalPositive(map, "freqThreads", &settings.freqThreads, 1, error)) {
+    return false;
+  }
+  if(!optionalPositive(map, "multistartK", &settings.multistartK, 4, error)) {
+    return false;
+  }
+  if(!optionalStringChoice(map, "multistartLocalAlgorithm",
+                           {QStringLiteral("LN_SBPLX"),
+                            QStringLiteral("LN_NELDERMEAD"),
+                            QStringLiteral("LD_SLSQP")},
+                           QStringLiteral("LN_SBPLX"),
+                           &settings.multistartLocalAlgorithm, error)) {
+    return false;
+  }
+  settings.multistartSeed =
+      map.value(QStringLiteral("multistartSeed")).toULongLong();
+  if(!optionalPositive(map, "archIslands", &settings.archIslands, 4, error)) {
+    return false;
+  }
+  if(!optionalPositive(map, "archGensPerBarrier",
+                       &settings.archGensPerBarrier, 5, error)) {
+    return false;
+  }
+  if(!optionalStringChoice(map, "archLocalAlgorithm",
+                           {QStringLiteral("de"), QStringLiteral("pso_gen")},
+                           QStringLiteral("de"),
+                           &settings.archLocalAlgorithm, error)) {
+    return false;
+  }
+  const QVariantList storedPopSizes =
+      map.value(QStringLiteral("archPopSizes")).toList();
+  for(const QVariant& size : storedPopSizes) {
+    bool ok = false;
+    const qulonglong parsed = size.toULongLong(&ok);
+    if(!ok || parsed < 1) {
+      *error = QStringLiteral(
+          "the stored archipelago population sizes must be positive integers");
+      return false;
+    }
+    settings.archPopSizes.append(parsed);
+  }
+  settings.archSeed = map.value(QStringLiteral("archSeed")).toULongLong();
+  settings.pagmoSeed = map.value(QStringLiteral("pagmoSeed")).toULongLong();
+  if(settings.pagmoSeed > quint64(0xffffffffULL)) {
+    *error = QStringLiteral(
+        "the stored pagmo seed must fit the 32-bit pagmo seed range");
+    return false;
+  }
+  const QVariant enabled = map.value(QStringLiteral("monitorEnabled"));
+  if(enabled.isValid() && !enabled.isNull()) {
+    settings.monitor.enabled = enabled.toBool();
+  }
+  const QVariant every = map.value(QStringLiteral("monitorEveryEvaluations"));
+  if(every.isValid() && !every.isNull()) {
+    bool ok = false;
+    const int parsed = every.toInt(&ok);
+    if(!ok || parsed < 1) {
+      *error = QStringLiteral(
+          "the stored monitoring update frequency must be at least one "
+          "evaluation");
+      return false;
+    }
+    settings.monitor.everyEvaluations = parsed;
+  }
+  const QVariant plotBest = map.value(QStringLiteral("monitorPlotBestCost"));
+  if(plotBest.isValid() && !plotBest.isNull()) {
+    settings.monitor.plotBestCost = plotBest.toBool();
+  }
+  const QVariant plotScatter = map.value(QStringLiteral("monitorPlotScatter"));
+  if(plotScatter.isValid() && !plotScatter.isNull()) {
+    settings.monitor.plotScatter = plotScatter.toBool();
+  }
+  const QVariant plotSCurves =
+      map.value(QStringLiteral("monitorPlotSCurves"));
+  if(plotSCurves.isValid() && !plotSCurves.isNull()) {
+    settings.monitor.plotSCurves = plotSCurves.toBool();
+  }
+  if(!altawrValidateMonitorSetup(settings.monitor, error)) {
     return false;
   }
   *out = settings;

@@ -25,6 +25,7 @@
 #define QUCS_ALTAWR_RUNOPT_HPP
 
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-monitor.hpp"
 #include "qucs-altawr-resultplot.hpp"
 
 #include <QList>
@@ -128,14 +129,28 @@ void altawrGoalFromCoreKind(altawr::tools::E2eGoalKind kind,
                             AltawrRunoptGoal* out);
 
 // The optimization algorithm, limited to what the altawr e2e core certifies.
+// The run-monitor configuration slice appends the certified parallel
+// algorithms (additive enum order: the persisted numeric values 0..2 of the
+// pre-existing entries are stable). Multistart and the NLopt S4c kernels
+// list only in NLopt-enabled builds; archipelago and the pagmo S4c kernels
+// only in pagmo-enabled builds.
 enum class AltawrRunoptAlgorithm {
-  Grid,   // deterministic full-lattice grid (e2e "grid")
-  Random, // random search with local steps (e2e "random")
-  Nlopt,  // NLopt LN_SBPLX (e2e "nlopt_ln_sbplx"; only in NLopt-enabled builds)
+  Grid,           // deterministic full-lattice grid (e2e "grid")
+  Random,         // random search with local steps (e2e "random")
+  Nlopt,          // NLopt LN_SBPLX (e2e "nlopt_ln_sbplx")
+  Multistart,     // k seeded local NLopt starts (e2e "multistart")
+  Archipelago,    // barrier-controlled pagmo archipelago (e2e "archipelago")
+  NloptGnMlslLds, // NLopt GN_MLSL_LDS global wrapper (e2e "nlopt_GN_MLSL_LDS")
+  NloptLdCcsaq,   // NLopt LD_CCSAQ gradient kernel (e2e "nlopt_LD_CCSAQ")
+  PagmoSga,       // pagmo sga (e2e "pagmo_sga")
+  PagmoSade,      // pagmo sade (e2e "pagmo_sade")
+  PagmoDe1220,    // pagmo de1220 (e2e "pagmo_de1220")
 };
 
 // The algorithms available in this build, in menu order. NLopt LN_SBPLX is
-// listed only when the altawr core was compiled with ALTAWR_WITH_NLOPT.
+// listed only when the altawr core was compiled with ALTAWR_WITH_NLOPT; the
+// multistart/GN_MLSL_LDS/LD_CCSAQ entries follow the same condition and the
+// archipelago/sga/sade/de1220 entries the ALTAWR_WITH_PAGMO one.
 QList<QPair<AltawrRunoptAlgorithm, QString>> altawrRunoptAlgorithms();
 
 // The default algorithm of this build: NLopt LN_SBPLX when available, the
@@ -163,7 +178,35 @@ struct AltawrRunoptRequest {
   // variable's start (the checkpoint best point). Empty = the historical
   // starts at the imported nominals.
   QList<double> initialValuesSi;
+  // The parallel-execution configuration (run-monitor configuration slice,
+  // additive): forwarded verbatim onto the e2e E2eConfig. All defaults are
+  // the certified e2e defaults, so a dialog that never opened the new
+  // section runs byte-identically to the pre-slice behavior.
+  quint64 workers = 1;          // multistart/archipelago ParallelExecutor P
+  quint64 freqThreads = 1;      // engine frequency parallelism
+  quint64 multistartK = 4;      // multistart start count
+  QString multistartLocalAlgorithm = QStringLiteral("LN_SBPLX");
+  quint64 multistartSeed = 0;   // multistart master seed
+  quint64 archIslands = 4;      // archipelago island count I (>= 2)
+  quint64 archGensPerBarrier = 5;
+  QString archLocalAlgorithm = QStringLiteral("de");
+  QList<quint64> archPopSizes;  // empty = the default 20 per island
+  quint64 archSeed = 0;         // archipelago master seed
+  quint64 pagmoSeed = 0;        // sga/sade/de1220 master seed (32-bit range)
+  // The live monitoring configuration (run-monitor extension); disabled by
+  // default (zero overhead: no core monitor callback is set).
+  AltawrMonitorSetup monitor;
 };
+
+// Validates the parallel-execution and live-monitoring configuration of a
+// request against the altawr core's named rules (the run-monitor
+// configuration slice): worker/frequency-thread positivity and the P_total
+// rule (freq_threads <= workers on the executor algorithms), the multistart
+// k/local-algorithm set, the archipelago island/generation/local-algorithm/
+// population-list rules, the 32-bit pagmo seed range and the monitoring
+// setup. Pure; shared by the dialog and the orchestration.
+bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
+                                  QString* error);
 
 // One schematic value the run wants to replace: the full AltawrValueUpdate
 // of the import-back plan (component name, property name and position, the
@@ -231,6 +274,21 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error,
                            const std::function<bool()>& cancelled);
+
+// The live-monitoring overload (run-monitor extension): adds the monitor
+// sink the throttled snapshots are delivered to. The sink is invoked on the
+// thread running this function, once per publish point of the accumulator
+// (every AltawrMonitorSetup::everyEvaluations committed evaluations, plus
+// the final flush) — the caller marshals to the GUI thread. When
+// request.monitor.enabled is false no core monitor callback is set at all
+// (zero overhead beyond the callback absence) and the sink is never
+// invoked. A sink that throws is swallowed by the throttling layer:
+// plotting is auxiliary and never stops the optimization.
+using AltawrMonitorSink = std::function<void(const AltawrMonitorSnapshot&)>;
+bool altawrRunOptimization(const AltawrRunoptRequest& request,
+                           AltawrRunoptReport* report, QString* error,
+                           const std::function<bool()>& cancelled,
+                           const AltawrMonitorSink& monitorSink);
 
 // The checkpoint file of a schematic, written next to it:
 // <schematic>.altawr.optstate.json.

@@ -30,6 +30,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -158,7 +159,9 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   addGoalRow();
   mainLayout->addWidget(goalGroup);
 
-  // Algorithm: limited to what the altawr e2e core certifies in this build.
+  // Algorithm: limited to what the altawr e2e core certifies in this build
+  // (the certified parallel algorithms included, each listed only when its
+  // library is compiled in), plus the evaluation budget of the run.
   QGroupBox* algorithmGroup = new QGroupBox(tr("Algorithm"), this);
   QFormLayout* algorithmForm = new QFormLayout(algorithmGroup);
   algorithmCombo = new QComboBox(algorithmGroup);
@@ -176,7 +179,112 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   }
   algorithmCombo->setCurrentIndex(defaultIndex);
   algorithmForm->addRow(tr("Algorithm"), algorithmCombo);
+  maxEvalsEdit = new QLineEdit(algorithmGroup);
+  maxEvalsEdit->setObjectName(QStringLiteral("altawrMaxEvalsEdit"));
+  maxEvalsEdit->setText(QString::number(200)); // the certified e2e default
+  algorithmForm->addRow(tr("Budget (evaluations)"), maxEvalsEdit);
+  connect(algorithmCombo, &QComboBox::currentIndexChanged, this,
+          [this]() { updateAlgorithmVisibility(); });
   mainLayout->addWidget(algorithmGroup);
+
+  // Parallel execution (run-monitor configuration slice): the executor
+  // workers and the per-evaluation frequency threads (the P_total rule
+  // keeps freq_threads <= workers on the executor algorithms), and the
+  // algorithm-specific parameters of the parallel algorithms. Rows that do
+  // not apply to the current algorithm stay hidden.
+  QGroupBox* parallelGroup = new QGroupBox(tr("Parallel execution"), this);
+  QFormLayout* parallelForm = new QFormLayout(parallelGroup);
+  workersSpin = new QSpinBox(parallelGroup);
+  workersSpin->setObjectName(QStringLiteral("altawrWorkersSpin"));
+  workersSpin->setRange(1, 999);
+  workersSpin->setValue(1);
+  parallelForm->addRow(tr("Workers (Multistart / Archipelago)"), workersSpin);
+  freqThreadsSpin = new QSpinBox(parallelGroup);
+  freqThreadsSpin->setObjectName(QStringLiteral("altawrFreqThreadsSpin"));
+  freqThreadsSpin->setRange(1, 999);
+  freqThreadsSpin->setValue(1);
+  parallelForm->addRow(tr("Frequency threads per evaluation"), freqThreadsSpin);
+  multistartKSpin = new QSpinBox(parallelGroup);
+  multistartKSpin->setObjectName(QStringLiteral("altawrMultistartKSpin"));
+  multistartKSpin->setRange(1, 999);
+  multistartKSpin->setValue(4);
+  parallelForm->addRow(tr("Multistart starts (k)"), multistartKSpin);
+  multistartLocalCombo = new QComboBox(parallelGroup);
+  multistartLocalCombo->setObjectName(
+      QStringLiteral("altawrMultistartLocalCombo"));
+  multistartLocalCombo->addItem(QStringLiteral("LN_SBPLX"));
+  multistartLocalCombo->addItem(QStringLiteral("LN_NELDERMEAD"));
+  multistartLocalCombo->addItem(QStringLiteral("LD_SLSQP"));
+  parallelForm->addRow(tr("Multistart local algorithm"), multistartLocalCombo);
+  multistartSeedEdit = new QLineEdit(parallelGroup);
+  multistartSeedEdit->setObjectName(QStringLiteral("altawrMultistartSeedEdit"));
+  multistartSeedEdit->setText(QStringLiteral("0"));
+  parallelForm->addRow(tr("Multistart seed"), multistartSeedEdit);
+  archIslandsSpin = new QSpinBox(parallelGroup);
+  archIslandsSpin->setObjectName(QStringLiteral("altawrArchIslandsSpin"));
+  archIslandsSpin->setRange(2, 999);
+  archIslandsSpin->setValue(4);
+  parallelForm->addRow(tr("Archipelago islands"), archIslandsSpin);
+  archGensSpin = new QSpinBox(parallelGroup);
+  archGensSpin->setObjectName(QStringLiteral("altawrArchGensSpin"));
+  archGensSpin->setRange(1, 999);
+  archGensSpin->setValue(5);
+  parallelForm->addRow(tr("Archipelago generations per barrier"), archGensSpin);
+  archLocalCombo = new QComboBox(parallelGroup);
+  archLocalCombo->setObjectName(QStringLiteral("altawrArchLocalCombo"));
+  archLocalCombo->addItem(QStringLiteral("de"));
+  archLocalCombo->addItem(QStringLiteral("pso_gen"));
+  parallelForm->addRow(tr("Archipelago local algorithm"), archLocalCombo);
+  archPopSizesEdit = new QLineEdit(parallelGroup);
+  archPopSizesEdit->setObjectName(QStringLiteral("altawrArchPopSizesEdit"));
+  archPopSizesEdit->setPlaceholderText(
+      tr("empty = 20 per island; or e.g. 12, 16, 12"));
+  parallelForm->addRow(tr("Archipelago population sizes"), archPopSizesEdit);
+  archSeedEdit = new QLineEdit(parallelGroup);
+  archSeedEdit->setObjectName(QStringLiteral("altawrArchSeedEdit"));
+  archSeedEdit->setText(QStringLiteral("0"));
+  parallelForm->addRow(tr("Archipelago seed"), archSeedEdit);
+  pagmoSeedEdit = new QLineEdit(parallelGroup);
+  pagmoSeedEdit->setObjectName(QStringLiteral("altawrPagmoSeedEdit"));
+  pagmoSeedEdit->setText(QStringLiteral("0"));
+  parallelForm->addRow(tr("pagmo seed (sga / sade / de1220)"), pagmoSeedEdit);
+  mainLayout->addWidget(parallelGroup);
+
+  // Live monitoring (run-monitor extension): OFF by default — no core
+  // monitor callback is set and no live window opens (zero overhead). When
+  // enabled, a live plot window opens with the run and refreshes every K
+  // committed evaluations (the resource-economical knob) plus once at
+  // completion; it remains the results view after the run.
+  QGroupBox* monitorGroup = new QGroupBox(tr("Live monitoring"), this);
+  QFormLayout* monitorForm = new QFormLayout(monitorGroup);
+  monitorCheck = new QCheckBox(tr("Watch the optimization live"), monitorGroup);
+  monitorCheck->setObjectName(QStringLiteral("altawrMonitorCheck"));
+  monitorForm->addRow(monitorCheck);
+  monitorEverySpin = new QSpinBox(monitorGroup);
+  monitorEverySpin->setObjectName(QStringLiteral("altawrMonitorEverySpin"));
+  monitorEverySpin->setRange(1, 1000000);
+  monitorEverySpin->setValue(10);
+  monitorEverySpin->setToolTip(tr(
+      "Update the live plots every K committed evaluations (and once more "
+      "when the run ends). Larger K saves resources during long runs."));
+  monitorForm->addRow(tr("Update every K evaluations"), monitorEverySpin);
+  monitorBestCheck = new QCheckBox(tr("Best-so-far cost curve"), monitorGroup);
+  monitorBestCheck->setObjectName(QStringLiteral("altawrMonitorBestCheck"));
+  monitorBestCheck->setChecked(true);
+  monitorForm->addRow(monitorBestCheck);
+  monitorScatterCheck =
+      new QCheckBox(tr("Candidate cost scatter"), monitorGroup);
+  monitorScatterCheck->setObjectName(QStringLiteral("altawrMonitorScatterCheck"));
+  monitorScatterCheck->setChecked(true);
+  monitorForm->addRow(monitorScatterCheck);
+  monitorSCheck = new QCheckBox(tr("S curves of the current best"), monitorGroup);
+  monitorSCheck->setObjectName(QStringLiteral("altawrMonitorSCheck"));
+  monitorSCheck->setToolTip(tr(
+      "Plots the exact S curves of the best evaluation found so far. The "
+      "curves come from the monitoring feed itself — no extra simulation is "
+      "spent. Not available for Multistart and Archipelago."));
+  monitorForm->addRow(monitorSCheck);
+  mainLayout->addWidget(monitorGroup);
 
   QDialogButtonBox* buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -233,6 +341,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       applySettings(stored);
     }
   }
+  updateAlgorithmVisibility();
 }
 
 AltawrRunSettings AltawrRunDialog::collectSettings() const
@@ -251,6 +360,26 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   parseGoals(&settings.goals, &ignored);
   settings.algorithm = static_cast<AltawrRunoptAlgorithm>(
       algorithmCombo->currentData().toInt());
+  bool maxEvalsOk = false;
+  const qulonglong maxEvals =
+      maxEvalsEdit->text().trimmed().toULongLong(&maxEvalsOk);
+  settings.maxEvals = (maxEvalsOk && maxEvals >= 1) ? maxEvals : 200;
+  AltawrRunoptRequest parallelRequest;
+  parseParallel(&parallelRequest, &ignored);
+  settings.workers = parallelRequest.workers;
+  settings.freqThreads = parallelRequest.freqThreads;
+  settings.multistartK = parallelRequest.multistartK;
+  settings.multistartLocalAlgorithm = parallelRequest.multistartLocalAlgorithm;
+  settings.multistartSeed = parallelRequest.multistartSeed;
+  settings.archIslands = parallelRequest.archIslands;
+  settings.archGensPerBarrier = parallelRequest.archGensPerBarrier;
+  settings.archLocalAlgorithm = parallelRequest.archLocalAlgorithm;
+  settings.archPopSizes = parallelRequest.archPopSizes;
+  settings.archSeed = parallelRequest.archSeed;
+  settings.pagmoSeed = parallelRequest.pagmoSeed;
+  AltawrMonitorSetup monitor;
+  parseMonitor(&monitor, &ignored);
+  settings.monitor = monitor;
   return settings;
 }
 
@@ -267,6 +396,36 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
   if(algorithmIndex >= 0) {
     algorithmCombo->setCurrentIndex(algorithmIndex);
   }
+  maxEvalsEdit->setText(QString::number(settings.maxEvals));
+  workersSpin->setValue(static_cast<int>(settings.workers));
+  freqThreadsSpin->setValue(static_cast<int>(settings.freqThreads));
+  multistartKSpin->setValue(static_cast<int>(settings.multistartK));
+  const int multistartLocalIndex = multistartLocalCombo->findText(
+      settings.multistartLocalAlgorithm);
+  if(multistartLocalIndex >= 0) {
+    multistartLocalCombo->setCurrentIndex(multistartLocalIndex);
+  }
+  multistartSeedEdit->setText(QString::number(settings.multistartSeed));
+  archIslandsSpin->setValue(static_cast<int>(settings.archIslands));
+  archGensSpin->setValue(static_cast<int>(settings.archGensPerBarrier));
+  const int archLocalIndex =
+      archLocalCombo->findText(settings.archLocalAlgorithm);
+  if(archLocalIndex >= 0) {
+    archLocalCombo->setCurrentIndex(archLocalIndex);
+  }
+  QStringList popSizes;
+  popSizes.reserve(settings.archPopSizes.size());
+  for(const quint64 size : settings.archPopSizes) {
+    popSizes.append(QString::number(size));
+  }
+  archPopSizesEdit->setText(popSizes.join(QStringLiteral(", ")));
+  archSeedEdit->setText(QString::number(settings.archSeed));
+  pagmoSeedEdit->setText(QString::number(settings.pagmoSeed));
+  monitorCheck->setChecked(settings.monitor.enabled);
+  monitorEverySpin->setValue(settings.monitor.everyEvaluations);
+  monitorBestCheck->setChecked(settings.monitor.plotBestCost);
+  monitorScatterCheck->setChecked(settings.monitor.plotScatter);
+  monitorSCheck->setChecked(settings.monitor.plotSCurves);
 }
 
 void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
@@ -436,6 +595,105 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
   return altawrValidateRunoptGoals(*goals, error);
 }
 
+bool AltawrRunDialog::parseParallel(AltawrRunoptRequest* request,
+                                    QString* error) const
+{
+  request->workers = static_cast<quint64>(workersSpin->value());
+  request->freqThreads = static_cast<quint64>(freqThreadsSpin->value());
+  request->multistartK = static_cast<quint64>(multistartKSpin->value());
+  request->multistartLocalAlgorithm = multistartLocalCombo->currentText();
+  bool multistartSeedOk = false;
+  const qulonglong multistartSeed =
+      multistartSeedEdit->text().trimmed().toULongLong(&multistartSeedOk);
+  if (!multistartSeedOk) {
+    *error = tr("The multistart seed must be a non-negative integer.");
+    return false;
+  }
+  request->multistartSeed = multistartSeed;
+  request->archIslands = static_cast<quint64>(archIslandsSpin->value());
+  request->archGensPerBarrier = static_cast<quint64>(archGensSpin->value());
+  request->archLocalAlgorithm = archLocalCombo->currentText();
+  const QString popSizesText = archPopSizesEdit->text().trimmed();
+  if (!popSizesText.isEmpty()) {
+    const QStringList tokens = popSizesText.split(
+        QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
+    for (int index = 0; index < tokens.size(); ++index) {
+      bool sizeOk = false;
+      const qulonglong size = tokens.at(index).toULongLong(&sizeOk);
+      if (!sizeOk || size < 1) {
+        *error = tr("The archipelago population sizes must be a comma-"
+                    "separated list of positive integers (got \"%1\" at "
+                    "position %2).")
+                     .arg(tokens.at(index))
+                     .arg(index + 1);
+        return false;
+      }
+      request->archPopSizes.append(size);
+    }
+  }
+  bool archSeedOk = false;
+  const qulonglong archSeed =
+      archSeedEdit->text().trimmed().toULongLong(&archSeedOk);
+  if (!archSeedOk) {
+    *error = tr("The archipelago seed must be a non-negative integer.");
+    return false;
+  }
+  request->archSeed = archSeed;
+  bool pagmoSeedOk = false;
+  const qulonglong pagmoSeed =
+      pagmoSeedEdit->text().trimmed().toULongLong(&pagmoSeedOk);
+  if (!pagmoSeedOk) {
+    *error = tr("The pagmo seed must be a non-negative integer.");
+    return false;
+  }
+  request->pagmoSeed = pagmoSeed;
+  // The named fail-fasts mirroring the core's rules (the P_total budget
+  // rule, the algorithm-specific parameters, the 32-bit pagmo seed range).
+  return altawrValidateParallelConfig(*request, error);
+}
+
+bool AltawrRunDialog::parseMonitor(AltawrMonitorSetup* setup,
+                                   QString* error) const
+{
+  setup->enabled = monitorCheck->isChecked();
+  setup->everyEvaluations = monitorEverySpin->value();
+  setup->plotBestCost = monitorBestCheck->isChecked();
+  setup->plotScatter = monitorScatterCheck->isChecked();
+  setup->plotSCurves = monitorSCheck->isChecked();
+  return altawrValidateMonitorSetup(*setup, error);
+}
+
+void AltawrRunDialog::updateAlgorithmVisibility()
+{
+  const auto selected = static_cast<AltawrRunoptAlgorithm>(
+      algorithmCombo->currentData().toInt());
+  const bool multistart = selected == AltawrRunoptAlgorithm::Multistart;
+  const bool archipelago = selected == AltawrRunoptAlgorithm::Archipelago;
+  const bool pagmoKernel = selected == AltawrRunoptAlgorithm::PagmoSga ||
+                           selected == AltawrRunoptAlgorithm::PagmoSade ||
+                           selected == AltawrRunoptAlgorithm::PagmoDe1220;
+  // The live S-curve toggle needs the per-evaluation engine results of the
+  // monitoring feed, which the multistart/archipelago master commits do not
+  // carry (documented); disable it there.
+  monitorSCheck->setEnabled(!multistart && !archipelago);
+  if (!monitorSCheck->isEnabled()) {
+    monitorSCheck->setChecked(false);
+  }
+  // setRowVisible hides the field together with its form label.
+  if (auto* parallelForm = qobject_cast<QFormLayout*>(
+          workersSpin->parentWidget()->layout())) {
+    parallelForm->setRowVisible(multistartKSpin, multistart);
+    parallelForm->setRowVisible(multistartLocalCombo, multistart);
+    parallelForm->setRowVisible(multistartSeedEdit, multistart);
+    parallelForm->setRowVisible(archIslandsSpin, archipelago);
+    parallelForm->setRowVisible(archGensSpin, archipelago);
+    parallelForm->setRowVisible(archLocalCombo, archipelago);
+    parallelForm->setRowVisible(archPopSizesEdit, archipelago);
+    parallelForm->setRowVisible(archSeedEdit, archipelago);
+    parallelForm->setRowVisible(pagmoSeedEdit, pagmoKernel);
+  }
+}
+
 void AltawrRunDialog::slotRun()
 {
   double startHz = 0.0;
@@ -449,6 +707,27 @@ void AltawrRunDialog::slotRun()
   QList<AltawrRunoptGoal> goals;
   if (!parseGoals(&goals, &error)) {
     QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    return;
+  }
+  // The parallel-execution and live-monitoring fields (named fail-fasts
+  // mirroring the core's rules; the run gate re-validates).
+  AltawrRunoptRequest validation;
+  if (!parseParallel(&validation, &error)) {
+    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    return;
+  }
+  AltawrMonitorSetup monitorSetup;
+  if (!parseMonitor(&monitorSetup, &error)) {
+    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    return;
+  }
+  bool budgetOk = false;
+  const qulonglong budget =
+      maxEvalsEdit->text().trimmed().toULongLong(&budgetOk);
+  if (!budgetOk || budget < 1) {
+    QMessageBox::warning(
+        this, tr("Run AltAWR optimization"),
+        tr("The budget must be a positive integer (evaluations)."));
     return;
   }
   const AltawrRunSettings accepted = collectSettings();
@@ -494,5 +773,12 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
   request->goals = goals;
   request->algorithm = static_cast<AltawrRunoptAlgorithm>(
       algorithmCombo->currentData().toInt());
-  request->maxEvals = 200; // the certified e2e default budget
+  bool budgetOk = false;
+  const qulonglong budget =
+      maxEvalsEdit->text().trimmed().toULongLong(&budgetOk);
+  request->maxEvals = (budgetOk && budget >= 1) ? budget : 200;
+  parseParallel(request, &ignored);
+  AltawrMonitorSetup monitorSetup;
+  parseMonitor(&monitorSetup, &ignored);
+  request->monitor = monitorSetup;
 }
