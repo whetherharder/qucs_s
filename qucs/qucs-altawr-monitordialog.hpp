@@ -15,19 +15,46 @@
  ***************************************************************************/
 
 // The widget layer of the live AltAWR optimization monitor (the run-monitor
-// extension): a non-modal dialog that opens with the run (monitoring
-// enabled) and hosts the live plots — the best-so-far cost curve, the
-// candidate cost scatter and the S curves of the current best — as native
-// RectDiagrams fed by the pure qucs-altawr-monitor dataset logic. Snapshots
-// arrive from the worker thread through Qt queued connections (the
-// altawrMonitorPublish entry); the dialog stays the open window when the run
-// completes and receives the final before/after results view through
-// showFinalResults. Only built when ALTAWR_CORE_DIR is set.
+// extension + the G1 goal-visualization slice): a non-modal dialog that
+// opens with the run (monitoring enabled) and hosts the live plots — the
+// dedicated Objective panel (the improving total cost, log-scale y, best
+// curve + candidate scatter) and the goal panels (one per measurement
+// family among the run's goals, each drawing every routed goal's target
+// line in the goal's color and rule style, plus the goal's measured
+// best-so-far curve when the feed carries S curves) — as native
+// RectDiagrams fed by the pure qucs-altawr-monitor and qucs-altawr-goalvis
+// dataset logic. Snapshots arrive from the worker thread through Qt queued
+// connections (the altawrMonitorPublish entry); the dialog stays the open
+// window when the run completes and receives the final before/after results
+// view through showFinalResults. Only built when ALTAWR_CORE_DIR is set.
+//
+// Panel set (top to bottom; every panel a native RectDiagram):
+//   - "Objective: cost" — always (the dedicated improving-objective curve
+//     of the G1 slice): the best-so-far cost and the candidate scatter over
+//     the committed evaluation index, log-scale y (the documented linear
+//     fallback keeps the panel rendering when a plotted cost is <= 0, where
+//     a logarithmic axis has no scale). The per-goal cost chips live below
+//     the plots (dialog level): the monitoring feed carries the total cost
+//     only, so during the run the chips name the goals in their colors and
+//     gain each goal's final cost from the run report at completion
+//     (E2eSummary::goals consumed — no core feed field added).
+//   - "|S|" (linear) — when the S-curve toggle is on (the legacy all-four
+//     best-so-far magnitude view of the run-monitor slice) or when at least
+//     one linear-|S| goal routes there (its target line must be visible
+//     even without curve data).
+//   - "|S|, dB", "VSWR", "VSWR, dB", "Ang, rad" — one per measurement
+//     family with at least one routed goal (the G1 rule: a goal's kind is
+//     always among the plotted panels, with or without curve data).
+// Goal target lines: thick line in the goal's palette color, styled by the
+// rule (solid = equal, dashed = less_than, dash-dot = greater_than — the
+// certified qucs-altawr-goalvis scheme); the goal's measured curve (where
+// a distinct one exists) rides the same color, thin.
 
 #ifndef QUCS_ALTAWR_MONITORDIALOG_HPP
 #define QUCS_ALTAWR_MONITORDIALOG_HPP
 
 #include "diagrams/rectdiagram.h"
+#include "qucs-altawr-goalvis.hpp"
 #include "qucs-altawr-monitor.hpp"
 #include "qucs-altawr-runopt.hpp"
 
@@ -38,19 +65,24 @@
 #include <QWidget>
 
 #include <memory>
+#include <vector>
 
 class AltawrRunoptReport;
+class QVBoxLayout;
 
-// The live plot host: the cost diagram (best-so-far curve + candidate
-// scatter over the evaluation index) and, when the setup enables it and the
-// feed carried S curves, the best-so-far S diagram. The dataset files
-// backing the graphs live in a private temporary directory for this
-// widget's lifetime. applySnapshot must be called on the GUI thread (the
-// queued marshalling of altawrMonitorPublish guarantees it).
+// The live plot host: the Objective panel (best-so-far cost curve +
+// candidate scatter over the evaluation index, log-scale y with the
+// documented linear fallback) and the goal panels routed by the run's
+// goals. The dataset files backing the graphs live in a private temporary
+// directory for this widget's lifetime. applySnapshot must be called on
+// the GUI thread (the queued marshalling of altawrMonitorPublish
+// guarantees it).
 class AltawrMonitorPlotWidget : public QWidget {
   Q_OBJECT
  public:
   explicit AltawrMonitorPlotWidget(const AltawrMonitorSetup& setup,
+                                   const QList<AltawrRunoptGoal>& goals,
+                                   double gridStartHz, double gridStopHz,
                                    QWidget* parent = nullptr);
 
   // Rebuilds the datasets and the graphs from the snapshot and repaints.
@@ -60,11 +92,21 @@ class AltawrMonitorPlotWidget : public QWidget {
   void paintEvent(QPaintEvent* event) override;
 
  private:
+  struct GoalPanel {
+    AltawrGoalPanelKind kind;
+    std::unique_ptr<RectDiagram> diagram;
+  };
+
+  // Paints one diagram at its stacked offset.
+  void paintPanel(QPainter& painter, RectDiagram& diagram);
+
   AltawrMonitorSetup setup_;
-  RectDiagram costDiagram;
-  std::unique_ptr<RectDiagram> sDiagram; // present only with plotSCurves
+  QList<AltawrRunoptGoal> goals_;
+  double gridStartHz_ = 0.0;
+  double gridStopHz_ = 0.0;
+  RectDiagram objectiveDiagram;
+  std::vector<GoalPanel> goalPanels; // in panel order, kind-routed
   QTemporaryDir temporaryDirectory;
-  bool hasSCurves = false;
 };
 
 // The live monitor window of one run. Carries the "altawrResultDialog"
@@ -79,7 +121,10 @@ class AltawrMonitorPlotWidget : public QWidget {
 class AltawrMonitorDialog : public QDialog {
   Q_OBJECT
  public:
-  AltawrMonitorDialog(const AltawrMonitorSetup& setup, QWidget* parent);
+  AltawrMonitorDialog(const AltawrMonitorSetup& setup,
+                      const QList<AltawrRunoptGoal>& goals,
+                      double gridStartHz, double gridStopHz,
+                      QWidget* parent);
 
   // Queued marshalling of one snapshot from the worker thread: the publish
   // entry the monitor sink calls. Never blocks the worker.
@@ -87,15 +132,25 @@ class AltawrMonitorDialog : public QDialog {
 
   // The completion transition: shows the run summary and the before/after
   // curves of the finished report in this window (the live plots stay
-  // above them), so the live window remains the results view.
+  // above them), so the live window remains the results view. The
+  // Objective panel's goal chips gain each goal's final cost (the report's
+  // per-goal cost list — the feed itself carries the total cost only).
   void showFinalResults(const AltawrRunoptReport& report);
 
  private:
   AltawrMonitorSetup setup_;
+  QList<AltawrRunoptGoal> goals_;
+  double gridStartHz_ = 0.0;
+  double gridStopHz_ = 0.0;
   AltawrMonitorPlotWidget* plot = nullptr;
   QLabel* statusLabel = nullptr;
+  QVBoxLayout* plotsLayout = nullptr; // the scroll content: live plots +
+                                      // final panel
   QWidget* finalPanel = nullptr;
   QDialogButtonBox* buttons = nullptr;
+  QList<QLabel*> goalChipLabels; // the Objective panel's per-goal chips,
+                                 // in goal order (cost appended at
+                                 // completion)
 };
 
 #endif // QUCS_ALTAWR_MONITORDIALOG_HPP

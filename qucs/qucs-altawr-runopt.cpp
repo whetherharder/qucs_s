@@ -931,6 +931,12 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   report->initialCost = summary.initial_cost;
   report->bestCost = summary.best_cost;
   report->evaluations = static_cast<quint64>(summary.evaluations);
+  // The goal definitions of the run, in goal order (the G1 goal-visualization
+  // slice): the plot windows draw each goal's target line from these, over
+  // the run grid every goal window covers.
+  report->goals = request.goals;
+  report->gridStartHz = request.gridStartHz;
+  report->gridStopHz = request.gridStopHz;
   // Per-goal costs of the summary's goal report, in goal order (the total
   // bestCost is the exact sum of these costs).
   for (const altawr::tools::E2eGoalSummary& goal : summary.goals) {

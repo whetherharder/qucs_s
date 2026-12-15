@@ -40,6 +40,8 @@
 
 #include <map>
 
+#include <iterator>
+
 namespace {
 
 // The colors of the eight curves: one color per S-parameter, the initial
@@ -56,6 +58,36 @@ QString curveVariable(int sIndex, bool before)
            QLatin1String(before ? "opt_before" : "opt_after"));
 }
 
+// The stacked geometry of a goal panel, in diagram units (the live
+// window's layout).
+constexpr int GoalPanelX = 64;
+constexpr int GoalPanelY2 = 210;
+constexpr int GoalPanelX2 = 586;
+constexpr int GoalPanelPitch = 280;
+
+// Writes the dataset text to the widget's private directory and returns the
+// path; named error on failure.
+QString writeDatasetFile(const QTemporaryDir& directory,
+                         const QString& fileName, const QString& text,
+                         QString* error)
+{
+  const QString datasetPath = directory.filePath(fileName);
+  QFile file(datasetPath);
+  if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    *error = QStringLiteral("Cannot write %1: %2")
+                 .arg(QDir::toNativeSeparators(datasetPath), file.errorString());
+    return QString();
+  }
+  const QByteArray data = text.toUtf8();
+  if(file.write(data) != static_cast<qint64>(data.size())) {
+    *error = QStringLiteral("Cannot write %1: %2")
+                 .arg(QDir::toNativeSeparators(datasetPath), file.errorString());
+    return QString();
+  }
+  file.close();
+  return datasetPath;
+}
+
 } // namespace
 
 AltawrResultPlotWidget::AltawrResultPlotWidget(QWidget* parent)
@@ -67,6 +99,78 @@ AltawrResultPlotWidget::AltawrResultPlotWidget(QWidget* parent)
   diagram.xAxis.Label = QStringLiteral("frequency");
   diagram.yAxis.Label = QStringLiteral("|S|");
   setMinimumSize(715, 460);
+}
+
+void AltawrResultPlotWidget::buildMainGraphs()
+{
+  qDeleteAll(diagram.Graphs);
+  diagram.Graphs.clear();
+  // Four colors (one per S-parameter), solid before, dashed after; the
+  // graphs load their data from the dataset file by variable name.
+  for(int stage = 0; stage < 2; ++stage) {
+    const bool isBefore = (stage == 0);
+    for(int s = 0; s < 4; ++s) {
+      auto* graph = new Graph(&diagram, curveVariable(s, isBefore));
+      graph->Color = CurveColor[s];
+      graph->Thick = 0;
+      graph->Style = isBefore ? GRAPHSTYLE_SOLID : GRAPHSTYLE_DASH;
+      diagram.Graphs.append(graph);
+    }
+  }
+  // The main panel's goal target lines, per the display mode: dB goals
+  // draw in the dB display, linear |S| goals in the linear display (the
+  // VSWR/VSWR-dB/Angle goals live on their own panels).
+  const AltawrGoalPanelKind routedKind =
+      (mode == Mode::Db) ? AltawrGoalPanelKind::SMagnitudeDb
+                         : AltawrGoalPanelKind::SMagnitudeLinear;
+  for(int goalIndex : altawrGoalIndicesForPanel(routedKind, goals_)) {
+    const AltawrRunoptGoal& goal = goals_.at(goalIndex);
+    auto* target = new Graph(&diagram, altawrGoalTargetVariable(goalIndex));
+    target->Color = altawrGoalColor(goalIndex);
+    target->Thick = 1; // the target line is the thicker goal element
+    target->Style =
+        static_cast<graphstyle_t>(altawrGoalRuleStyle(goal.rule));
+    diagram.Graphs.append(target);
+  }
+}
+
+bool AltawrResultPlotWidget::rebuildMainDataset(QString* error)
+{
+  QString text;
+  if(!altawrResultDatasetText(curvesBefore_, curvesAfter_, &text, error)) {
+    return false;
+  }
+  if(!goals_.isEmpty()) {
+    // The current mode's goal target blocks appended onto the legacy
+    // dataset (the goal panels carry their own datasets).
+    const AltawrGoalPanelKind routedKind =
+        (mode == Mode::Db) ? AltawrGoalPanelKind::SMagnitudeDb
+                           : AltawrGoalPanelKind::SMagnitudeLinear;
+    QString blocks;
+    if(!altawrGoalTargetBlocksText(routedKind, goals_, gridStartHz_,
+                                   gridStopHz_, &blocks, error)) {
+      return false;
+    }
+    text += blocks;
+  }
+  const QString datasetPath =
+      writeDatasetFile(temporaryDirectory,
+                       QStringLiteral("altawr_results.dat"), text, error);
+  if(datasetPath.isEmpty()) {
+    return false;
+  }
+  // The axis configuration must match the display mode BEFORE the load:
+  // loadGraphData derives the axis limits from the fresh data and DROPS the
+  // graph data entirely when the (stale) axis configuration rejects it — a
+  // zero-valued goal target on the dB log axis would otherwise blank the
+  // whole panel (the linear goal's target 0 is only valid on the linear
+  // axis, and vice versa the load itself must see the right axis kind).
+  rebuildGraphData();
+  buildMainGraphs();
+  // Diagram::loadGraphData reads every graph's variable from the dataset
+  // file, computes the axis limits and recalculates the screen data.
+  diagram.loadGraphData(datasetPath);
+  return true;
 }
 
 bool AltawrResultPlotWidget::setCurves(const AltawrRunoptSCurves& before,
@@ -82,48 +186,141 @@ bool AltawrResultPlotWidget::setCurves(const AltawrRunoptSCurves& before,
                 "dataset");
     return false;
   }
-  const QString datasetPath = temporaryDirectory.filePath(
-      QStringLiteral("altawr_results.dat"));
-  QFile file(datasetPath);
-  if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-    *error = QStringLiteral("Cannot write %1: %2")
-                 .arg(QDir::toNativeSeparators(datasetPath), file.errorString());
-    return false;
-  }
-  const QByteArray data = text.toUtf8();
-  if(file.write(data) != static_cast<qint64>(data.size())) {
-    *error = QStringLiteral("Cannot write %1: %2")
-                 .arg(QDir::toNativeSeparators(datasetPath), file.errorString());
-    return false;
-  }
-  file.close();
+  curvesBefore_ = before;
+  curvesAfter_ = after;
+  curvesStored_ = true;
+  return rebuildMainDataset(error);
+}
 
-  qDeleteAll(diagram.Graphs);
-  diagram.Graphs.clear();
-  // Four colors (one per S-parameter), solid before, dashed after; the
-  // graphs load their data from the dataset file by variable name.
-  for(int stage = 0; stage < 2; ++stage) {
-    const bool isBefore = (stage == 0);
-    for(int s = 0; s < 4; ++s) {
-      auto* graph = new Graph(&diagram, curveVariable(s, isBefore));
-      graph->Color = CurveColor[s];
-      graph->Thick = 0;
-      graph->Style = isBefore ? GRAPHSTYLE_SOLID : GRAPHSTYLE_DASH;
-      diagram.Graphs.append(graph);
+bool AltawrResultPlotWidget::setGoals(const QList<AltawrRunoptGoal>& goals,
+                                      double gridStartHz, double gridStopHz,
+                                      QString* error)
+{
+  goals_ = goals;
+  gridStartHz_ = gridStartHz;
+  gridStopHz_ = gridStopHz;
+
+  // The VSWR/VSWR-dB/Angle goal panels (the G1 rule: a goal's measurement
+  // family is always among the plotted panels). Each carries the before/
+  // after measured curves of its goals plus the target lines; without
+  // curve data the target lines still draw on the two-point run grid.
+  goalPanels.clear();
+  const struct {
+    AltawrGoalPanelKind kind;
+  } panelPlan[] = {
+      {AltawrGoalPanelKind::VswrLinear},
+      {AltawrGoalPanelKind::VswrDb},
+      {AltawrGoalPanelKind::Angle},
+  };
+  for(const auto& entry : panelPlan) {
+    if(!altawrPanelHasGoals(entry.kind, goals_)) {
+      continue;
+    }
+    GoalPanel panel;
+    panel.kind = entry.kind;
+    panel.diagram = std::make_unique<RectDiagram>(GoalPanelX, 260);
+    panel.diagram->x2 = GoalPanelX2;
+    panel.diagram->y2 = GoalPanelY2;
+    panel.diagram->xAxis.Label = QStringLiteral("frequency");
+    panel.diagram->yAxis.Label = altawrGoalPanelLabel(entry.kind);
+    if(altawrGoalPanelIsDb(entry.kind)) {
+      panel.diagram->yAxis.log = true;
+      panel.diagram->yAxis.Units = Axis::dbUnits;
+    }
+    goalPanels.push_back(std::move(panel));
+  }
+  const int totalHeight =
+      460 + static_cast<int>(goalPanels.size()) * GoalPanelPitch;
+  setMinimumSize(715, totalHeight);
+
+  // Rebuild the main panel's dataset (the mode's target blocks) and the
+  // goal panels' datasets. A panel-local failure is named in *error but
+  // does not discard the rest of the view.
+  bool ok = true;
+  if(curvesStored_) {
+    if(!rebuildMainDataset(error)) {
+      ok = false;
     }
   }
-  // Diagram::loadGraphData reads every graph's variable from the dataset
-  // file, computes the axis limits and recalculates the screen data.
-  diagram.loadGraphData(datasetPath);
-  rebuildGraphData();
+  const AltawrGoalPanelStage stages[] = {
+      [&]() {
+        AltawrGoalPanelStage stage;
+        stage.curves = curvesStored_ ? &curvesBefore_ : nullptr;
+        stage.variableSuffix = QStringLiteral(".opt_before");
+        return stage;
+      }(),
+      [&]() {
+        AltawrGoalPanelStage stage;
+        stage.curves = curvesStored_ ? &curvesAfter_ : nullptr;
+        stage.variableSuffix = QStringLiteral(".opt_after");
+        return stage;
+      }(),
+  };
+  for(std::size_t panelIndex = 0; panelIndex < goalPanels.size();
+      ++panelIndex) {
+    GoalPanel& panel = goalPanels[panelIndex];
+    QString dataset;
+    if(!altawrGoalPanelDatasetText(panel.kind, goals_, gridStartHz_,
+                                   gridStopHz_,
+                                   QList<AltawrGoalPanelStage>(
+                                       std::begin(stages), std::end(stages)),
+                                   &dataset, error)) {
+      ok = false;
+      continue;
+    }
+    const QString datasetPath = writeDatasetFile(
+        temporaryDirectory,
+        QStringLiteral("altawr_results_goal_%1.dat").arg(panelIndex), dataset,
+        error);
+    if(datasetPath.isEmpty()) {
+      ok = false;
+      continue;
+    }
+    qDeleteAll(panel.diagram->Graphs);
+    panel.diagram->Graphs.clear();
+    for(int goalIndex :
+        altawrGoalIndicesForPanel(panel.kind, goals_)) {
+      const AltawrRunoptGoal& goal = goals_.at(goalIndex);
+      if(altawrGoalHasPlottableSample(goal)) {
+        for(const QString& suffix :
+            {QStringLiteral(".opt_before"),
+             QStringLiteral(".opt_after")}) {
+          auto* measured = new Graph(
+              panel.diagram.get(), altawrGoalCurveVariable(goal, suffix));
+          measured->Color = altawrGoalColor(goalIndex);
+          measured->Thick = 0;
+          measured->Style =
+              (suffix == QLatin1String(".opt_before")) ? GRAPHSTYLE_SOLID
+                                                       : GRAPHSTYLE_DASH;
+          panel.diagram->Graphs.append(measured);
+        }
+      }
+      auto* target = new Graph(panel.diagram.get(),
+                               altawrGoalTargetVariable(goalIndex));
+      target->Color = altawrGoalColor(goalIndex);
+      target->Thick = 1;
+      target->Style =
+          static_cast<graphstyle_t>(altawrGoalRuleStyle(goal.rule));
+      panel.diagram->Graphs.append(target);
+    }
+    panel.diagram->loadGraphData(datasetPath);
+  }
   update();
-  return true;
+  return ok;
 }
 
 void AltawrResultPlotWidget::setMode(Mode newMode)
 {
   mode = newMode;
-  rebuildGraphData();
+  if(goals_.isEmpty() || !curvesStored_ || !temporaryDirectory.isValid()) {
+    rebuildGraphData(); // no goal visualization yet: the plain axis switch
+    update();
+    return;
+  }
+  // The mode switch swaps the main panel's goal target blocks (dB goals
+  // <-> linear goals), so the dataset is rebuilt and reloaded whole.
+  QString ignored;
+  rebuildMainDataset(&ignored);
   update();
 }
 
@@ -145,6 +342,14 @@ void AltawrResultPlotWidget::paintEvent(QPaintEvent*)
   // paintDiagram flips y internally (schematic coordinates grow upward), so
   // the diagram origin sits at the bottom-left of this widget.
   diagram.paintDiagram(&painter);
+  int offset = 460; // below the main panel's widget area
+  for(const GoalPanel& panel : goalPanels) {
+    painter.save();
+    painter.translate(0, offset);
+    panel.diagram->paintDiagram(&painter);
+    painter.restore();
+    offset += GoalPanelPitch;
+  }
 }
 
 // -----------------------------------------------------------------------
@@ -244,6 +449,36 @@ class AltawrResultDialog : public QDialog {
     }
     layout->addWidget(legend);
 
+    // The goal legend (the G1 slice): one chip + label per goal in the
+    // goal palette, with the rule implied by the label's glyph and the
+    // goal's final cost appended when the report carries the per-goal
+    // costs.
+    if(!report.goals.isEmpty()) {
+      auto* goalLegend = new QWidget(this);
+      goalLegend->setObjectName(QStringLiteral("altawrResultsGoalLegend"));
+      auto* goalGrid = new QGridLayout(goalLegend);
+      goalGrid->setContentsMargins(8, 4, 8, 4);
+      for(int index = 0; index < report.goals.size(); ++index) {
+        auto* chip = new QFrame(goalLegend);
+        chip->setFixedSize(28, 12);
+        chip->setAutoFillBackground(true);
+        QPalette chipPalette = chip->palette();
+        chipPalette.setColor(QPalette::Window,
+                             QColor(altawrGoalColor(index)));
+        chip->setPalette(chipPalette);
+        goalGrid->addWidget(chip, index, 0);
+        QString label = altawrGoalLegendLabel(report.goals.at(index), index);
+        if(index < report.goalCosts.size()) {
+          label += tr(" — cost %1")
+                       .arg(QString::number(
+                           report.goalCosts.at(index).cost, 'g', 10));
+        }
+        goalGrid->addWidget(new QLabel(label, goalLegend), index, 1);
+      }
+      goalGrid->setColumnStretch(2, 1);
+      layout->addWidget(goalLegend);
+    }
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
@@ -251,6 +486,18 @@ class AltawrResultDialog : public QDialog {
 
   // Loads the curves after construction (named error handled by the caller).
   AltawrResultPlotWidget* plotWidget() const { return plot; }
+
+  // The named, non-fatal goal-visualization failure of setGoals joins the
+  // dialog below the summary (the rest of the view keeps plotting).
+  void appendGoalError(const QString& message)
+  {
+    auto* errorLabel = new QLabel(message, this);
+    errorLabel->setWordWrap(true);
+    QPalette warningPalette = errorLabel->palette();
+    warningPalette.setColor(QPalette::WindowText, Qt::darkRed);
+    errorLabel->setPalette(warningPalette);
+    qobject_cast<QVBoxLayout*>(layout())->insertWidget(2, errorLabel);
+  }
 
  private:
   AltawrResultPlotWidget* plot;
@@ -303,6 +550,16 @@ void altawrShowResultDialog(QWidget* parent, const AltawrRunoptReport& report)
       QMessageBox::warning(parent, QObject::tr("AltAWR optimization results"),
                            error);
       return;
+    }
+    // The G1 goal visualization: the target lines and the VSWR/Angle goal
+    // panels. A panel-local failure is non-fatal — the named message joins
+    // the dialog's error label and the rest of the view keeps plotting.
+    if(!report.goals.isEmpty()) {
+      QString goalError;
+      if(!dialog->plotWidget()->setGoals(report.goals, report.gridStartHz,
+                                         report.gridStopHz, &goalError)) {
+        dialog->appendGoalError(goalError);
+      }
     }
   }
   dialog->show();
