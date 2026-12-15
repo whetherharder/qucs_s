@@ -1,96 +1,168 @@
-# setup-toolchain.ps1 — one-time idempotent toolchain bootstrap for the
-# AltAWR MSI build on altawr-win-dev (Windows Server 2019).
+# setup-toolchain.ps1 — native Windows toolchain bootstrap for the AltAWR
+# MSI build on altawr-win-dev (Windows Server 2019).
 #
-# Installs, checking before each step (safe to re-run):
-#   1. MSYS2 at C:\msys64 (self-extracting base, no winget needed) and the
-#      ucrt64 toolchain packages — the same set upstream ra3xdh/qucs_s
-#      deploys.yml uses for its Windows installers (gcc, cmake, ninja,
-#      qt6-base/tools/svg/multimedia, python, gperf, bison, flex, p7zip,
-#      zlib for the altawr core).
-#   2. .NET SDK 8 at C:\dotnet (xcopy-deployable zip) and the WiX v4 dotnet
-#      tool + WixToolset.UI.wixext (the next-next-finish wizard).
+# NO MSYS2/pacman/bash anywhere in this chain: this VM's virtual CPUID is
+# broken for the msys2 runtime (XSAVE advertised without OSXSAVE, so every
+# fork() crashes the 3.6.x runtime) — see msi-evidence/CPUID notes and the
+# documented fallback fix-msys2-runtime-osxsave.ps1. The native kit
+# bypasses the issue entirely: standalone zips + aqtinstall only.
 #
-# Usage (elevated PowerShell):
-#   powershell -ExecutionPolicy Bypass -File setup-toolchain.ps1
+# Installs (idempotent — re-run skips completed steps):
+#   1. 7zr.exe (7-Zip standalone console; needed for the ngspice .7z)
+#   2. CMake 4.5.1 zip + Ninja 1.13.2 zip
+#   3. Qt 6.9.3 win64_mingw (aqt standalone exe; download.qt.io directly —
+#      pypi.org times out from this VM, aqt's standalone build needs it not)
+#      + the paired MinGW-w64 13.1.0 compiler kit (tools_mingw1310,
+#      extracted via aqt `tool`; fallback = direct archive URL)
+#   4. .NET SDK 8.0.428 zip (xcopy deployment) + WiX v4 dotnet tool,
+#      PINNED 4.0.6, with the WixToolset.UI.wixext 4.0.6 (the
+#      WixUI_InstallDir next-next-finish wizard)
+#
+# Usage (elevated PowerShell; *> redirect captures everything):
+#   powershell -ExecutionPolicy Bypass -File setup-toolchain.ps1 *> msi-evidence\setup-toolchain.log
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Msys2Dir = "C:\msys64"
+$ToolsDir = "C:\tools"
+$QtDir = "C:\Qt"
 $DotnetDir = "C:\dotnet"
-$DotnetZipVersion = "8.0.412"
 $Tmp = "C:\Work\AltAwr\toolchain-dl"
-New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
+$QT_VERSION = "6.9.3"
+$QT_ARCH = "win64_mingw"
+$MINGW_TOOL_VER = "13.1.0-202407240918"
+$MINGW_TOOL_PKG = "tools_mingw1310"
+$MINGW_TOOL_URL = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/tools_mingw1310/qt.tools.win64_mingw1310/13.1.0-202407240918mingw1310.7z"
+$CMAKE_VER = "4.5.1"
+$NINJA_VER = "1.13.2"
+$DOTNET_VER = "8.0.428"
+$WIX_VER = "4.0.6"
+$QT_MIRROR = "https://download.qt.io/online/qtsdkrepository"
+
+New-Item -ItemType Directory -Force -Path $ToolsDir, $Tmp | Out-Null
 
 function Step($msg) { Write-Host "[setup-toolchain] $msg" }
-
-# ---- 1. MSYS2 -------------------------------------------------------------
-if (-not (Test-Path "$Msys2Dir\usr\bin\bash.exe")) {
-    Step "downloading MSYS2 base"
-    $sfx = Join-Path $Tmp "msys2-base-x86_64-latest.sfx.exe"
-    Invoke-WebRequest -MaximumRedirection 10 `
-        -Uri "https://github.com/msys2/msys2-installer/releases/latest/download/msys2-base-x86_64-latest.sfx.exe" `
-        -OutFile $sfx
-    Step "extracting to C:\ (creates $Msys2Dir)"
-    & $sfx -y -oC:\ | Out-Null
-    if (-not (Test-Path "$Msys2Dir\usr\bin\bash.exe")) { throw "MSYS2 extraction failed" }
-    # first run initializes the runtime; second makes it settle
-    & "$Msys2Dir\usr\bin\bash.exe" -lc "true" | Out-Null
-    & "$Msys2Dir\usr\bin\bash.exe" -lc "true" | Out-Null
-} else {
-    Step "MSYS2 already present at $Msys2Dir"
+function Get-File($url, $out) {
+    Step "GET $url"
+    curl.exe -sSL --retry 3 --retry-delay 5 -o $out $url
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $out)) { throw "download failed: $url" }
 }
 
-Step "pacman: refresh + core self-update (run twice, standard MSYS2 recipe)"
-& "$Msys2Dir\usr\bin\bash.exe" -lc "pacman -Syuu --noconfirm --needed" 2>&1 | Select-Object -Last 2
-& "$Msys2Dir\usr\bin\bash.exe" -lc "pacman -Syuu --noconfirm --needed" 2>&1 | Select-Object -Last 2
+# ---- 1. 7zr.exe ------------------------------------------------------------
+$7zr = Join-Path $ToolsDir "7zr.exe"
+if (-not (Test-Path $7zr)) {
+    try {
+        Get-File "https://www.7-zip.org/a/7zr.exe" $7zr
+    } catch {
+        Get-File "https://github.com/ip7z/7zip/releases/download/24.09/7zr.exe" $7zr
+    }
+} else { Step "7zr.exe already present" }
 
-$pkgs = @(
-    "mingw-w64-ucrt-x86_64-cmake", "mingw-w64-ucrt-x86_64-gcc",
-    "mingw-w64-ucrt-x86_64-ninja", "mingw-w64-ucrt-x86_64-make",
-    "mingw-w64-ucrt-x86_64-python", "mingw-w64-ucrt-x86_64-gperf",
-    "mingw-w64-ucrt-x86_64-bison", "mingw-w64-ucrt-x86_64-flex",
-    "mingw-w64-ucrt-x86_64-qt6-base", "mingw-w64-ucrt-x86_64-qt6-tools",
-    "mingw-w64-ucrt-x86_64-qt6-svg", "mingw-w64-ucrt-x86_64-qt6-multimedia",
-    "mingw-w64-ucrt-x86_64-zlib",
-    "dos2unix", "curl", "zip", "p7zip"
-)
-Step "pacman: install toolchain packages (this is the big download)"
-& "$Msys2Dir\usr\bin\bash.exe" -lc ("pacman -S --noconfirm --needed " + ($pkgs -join " ")) 2>&1 | Select-Object -Last 3
+# ---- 2a. CMake zip ----------------------------------------------------------
+$CmakeRoot = Join-Path $ToolsDir "cmake"
+if (-not (Test-Path "$CmakeRoot\bin\cmake.exe")) {
+    $zip = Join-Path $Tmp "cmake-$CMAKE_VER-windows-x86_64.zip"
+    Get-File "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VER/cmake-$CMAKE_VER-windows-x86_64.zip" $zip
+    Step "expanding CMake"
+    Remove-Item "$ToolsDir\cmake-tmp" -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive $zip "$ToolsDir\cmake-tmp" -Force
+    Move-Item "$ToolsDir\cmake-tmp\cmake-$CMAKE_VER-windows-x86_64" $CmakeRoot
+    Remove-Item "$ToolsDir\cmake-tmp" -Recurse -Force -ErrorAction SilentlyContinue
+} else { Step "CMake already present" }
 
-# ---- 2. .NET SDK + WiX v4 -------------------------------------------------
+# ---- 2b. Ninja zip ----------------------------------------------------------
+$NinjaDir = Join-Path $ToolsDir "ninja"
+if (-not (Test-Path "$NinjaDir\ninja.exe")) {
+    Get-File "https://github.com/ninja-build/ninja/releases/download/v$NINJA_VER/ninja-win.zip" (Join-Path $Tmp "ninja-win.zip")
+    New-Item -ItemType Directory -Force -Path $NinjaDir | Out-Null
+    Expand-Archive (Join-Path $Tmp "ninja-win.zip") $NinjaDir -Force
+} else { Step "Ninja already present" }
+
+# ---- 3a. aqt standalone -----------------------------------------------------
+$AqtExe = Join-Path $ToolsDir "aqt_x64.exe"
+if (-not (Test-Path $AqtExe)) {
+    Get-File "https://github.com/miurahr/aqtinstall/releases/download/v3.3.0/aqt_x64.exe" $AqtExe
+} else { Step "aqt already present" }
+
+# ---- 3b. Qt $QT_VERSION win64_mingw ------------------------------------------
+$QtFound = Get-ChildItem "$QtDir\$QT_VERSION" -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path (Join-Path $_.FullName "bin\qmake.exe") }
+if (-not $QtFound) {
+    Step "aqt: install Qt $QT_VERSION $QT_ARCH (downloads from download.qt.io)"
+    & $AqtExe install-qt windows desktop $QT_VERSION $QT_ARCH --outputdir $QtDir
+    if ($LASTEXITCODE -ne 0) { throw "aqt install-qt failed (exit $LASTEXITCODE)" }
+} else { Step "Qt $QT_VERSION already present" }
+$QtBin = (Get-ChildItem "$QtDir\$QT_VERSION" -Directory |
+    Where-Object { Test-Path (Join-Path $_.FullName "bin\qmake.exe") } |
+    Select-Object -First 1).FullName
+if (-not $QtBin) { throw "Qt kit not found under $QtDir after install" }
+
+# ---- 3c. paired MinGW-w64 13.1.0 (the compiler Qt's mingw kits target) -------
+$gcc = Get-ChildItem "$QtDir\Tools" -Recurse -Filter gcc.exe -ErrorAction SilentlyContinue |
+    Where-Object { $_.DirectoryName -like "*\bin" } | Select-Object -First 1
+if (-not $gcc) {
+    Step "aqt: install MinGW tool $MINGW_TOOL_VER"
+    & $AqtExe tool windows $MINGW_TOOL_PKG $MINGW_TOOL_VER win64 --outputdir $QtDir
+    if ($LASTEXITCODE -ne 0) {
+        Step "aqt tool failed (exit $LASTEXITCODE) — falling back to the direct archive URL"
+        $m7z = Join-Path $Tmp "mingw1310.7z"
+        Get-File $MINGW_TOOL_URL $m7z
+        & $7zr x -y -o"$QtDir\Tools" $m7z | Out-Null
+    }
+    $gcc = Get-ChildItem "$QtDir\Tools" -Recurse -Filter gcc.exe -ErrorAction SilentlyContinue |
+        Where-Object { $_.DirectoryName -like "*\bin" } | Select-Object -First 1
+}
+if (-not $gcc) { throw "MinGW gcc.exe not found under $QtDir\Tools" }
+$MingwBin = $gcc.DirectoryName
+
+# ---- 4. .NET SDK + WiX v4 (pinned) --------------------------------------------
 if (-not (Test-Path "$DotnetDir\dotnet.exe")) {
-    Step "downloading .NET SDK $DotnetZipVersion (zip, xcopy deployment)"
-    $zip = Join-Path $Tmp "dotnet-sdk-$DotnetZipVersion-win-x64.zip"
-    Invoke-WebRequest -MaximumRedirection 10 `
-        -Uri "https://builds.dotnet.microsoft.com/dotnet/Sdk/$DotnetZipVersion/dotnet-sdk-$DotnetZipVersion-win-x64.zip" `
-        -OutFile $zip
+    $zip = Join-Path $Tmp "dotnet-sdk-$DOTNET_VER-win-x64.zip"
+    Get-File "https://builds.dotnet.microsoft.com/dotnet/Sdk/$DOTNET_VER/dotnet-sdk-$DOTNET_VER-win-x64.zip" $zip
     New-Item -ItemType Directory -Force -Path $DotnetDir | Out-Null
-    Expand-Archive -Path $zip -DestinationPath $DotnetDir -Force
-} else {
-    Step ".NET SDK already present at $DotnetDir"
-}
+    Step "expanding .NET SDK"
+    Expand-Archive $zip $DotnetDir -Force
+} else { Step ".NET SDK already present" }
 $env:DOTNET_ROOT = $DotnetDir
 $env:PATH = "$DotnetDir;$env:PATH"
-# persist for future shells (bash inherits the Windows environment)
 [Environment]::SetEnvironmentVariable("DOTNET_ROOT", $DotnetDir, "Machine")
-$machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
-if ($machinePath -notlike "*$DotnetDir*") {
-    [Environment]::SetEnvironmentVariable("Path", "$DotnetDir;$machinePath", "Machine")
-}
 
 $wix = Join-Path $env:USERPROFILE ".dotnet\tools\wix.exe"
 if (-not (Test-Path $wix)) {
-    Step "dotnet tool install wix"
-    & "$DotnetDir\dotnet.exe" tool install --global wix
+    Step "dotnet tool install wix@$WIX_VER (pinned)"
+    & "$DotnetDir\dotnet.exe" tool install --global wix --version $WIX_VER
+    if ($LASTEXITCODE -ne 0) { throw "wix tool install failed" }
 } else { Step "wix tool already installed" }
-$env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
-Step "wix extension: WixToolset.UI.wixext (WixUI_InstallDir wizard)"
-& $wix extension add --global WixToolset.UI.wixext 2>&1 | Select-Object -Last 1
+& $wix extension list --global 2>&1 | Out-String -Stream | Select-String -SimpleMatch "WixToolset.UI.wixext/$WIX_VER"
+if (-not $?) {
+    Step "wix extension add WixToolset.UI.wixext@$WIX_VER (pinned)"
+    & $wix extension add --global WixToolset.UI.wixext --version $WIX_VER 2>&1 | Select-Object -Last 2
+    # "already installed" is fine; a hard failure surfaces at wix build time
+}
 
-# ---- 3. versions (evidence) -----------------------------------------------
+# ---- PATH (Machine, persisted for build-msi.ps1 and future shells) ------------
+$entries = @("$CmakeRoot\bin", $NinjaDir, $QtBin, $MingwBin, $DotnetDir,
+             "$env:USERPROFILE\.dotnet\tools")
+$machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+$added = @()
+foreach ($e in $entries) {
+    if ($machinePath -notlike "*$e*") { $added += $e }
+}
+if ($added.Count -gt 0) {
+    [Environment]::SetEnvironmentVariable("Path", ($added -join ";") + ";" + $machinePath, "Machine")
+    Step "persisted to machine PATH: $($added -join ';')"
+}
+$env:PATH = ($entries -join ";") + ";" + $env:PATH
+$env:CMAKE_PREFIX_PATH = $QtBin
+
+# ---- versions (evidence) -------------------------------------------------------
 Write-Host "`n===== toolchain versions ====="
-& "$Msys2Dir\usr\bin\bash.exe" -lc 'export MSYSTEM=UCRT64; source /etc/profile; gcc --version | head -1; cmake --version | head -1; windeployqt --version; python --version'
+& "$MingwBin\gcc.exe" --version | Select-Object -First 1
+& "$CmakeRoot\bin\cmake.exe" --version | Select-Object -First 1
+& "$NinjaDir\ninja.exe" --version
+& "$QtBin\windeployqt.exe" --version
+& "$DotnetDir\dotnet.exe" --version
 & $wix --version
-if (Get-Command git -ErrorAction SilentlyContinue) { git --version } else {
-    Write-Host "git NOT FOUND — install Git for Windows (winget install Git.Git) before cloning" }
+Write-Host "Qt kit: $QtBin"
+Write-Host "MinGW:  $MingwBin"
 Write-Host "===== done ====="

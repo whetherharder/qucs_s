@@ -9,9 +9,9 @@ the AltAWR multinode setup in one pass —
 * **slave**: `altawr-worker.exe` — the statically linked multinode worker
   daemon (altawr core, plain C++17, no Qt).
 
-User requirements: *"для windows нужна сборка msi все должно легко ставиться;
-один и тот же msi и мастер и slave"* — double-click, next-next-finish, both
-roles, clean uninstall.
+User requirements: *"для windows нужна сборка msi все должно легко
+ставиться; один и тот же msi и мастер и slave"* — double-click,
+next-next-finish, both roles, clean uninstall.
 
 ## 1. Upstream packaging research (verdict)
 
@@ -35,8 +35,8 @@ is upstream's Inno Setup, and the user asked for MSI.
 **Reuse upstream's payload assembly 1:1; replace only the packaging step:
 WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
 
-* `build-msi.sh` (MSYS2 ucrt64 bash) is a port of the upstream
-  `build-windows` job plus the worker build + WiX step.
+* `build-msi.ps1` ports the upstream `build-windows` job steps and adds the
+  worker build + WiX step.
 * `gen-wxs.py` walks the assembled tree (`bin/ lib/ share/ misc/`) and
   generates a single-file WiX v4 source. No upstream CMake install rules
   are touched.
@@ -49,36 +49,47 @@ WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
 * **CPack WIX generator**: rejected. Upstream's install tree has no CMake
   components (no `install(... COMPONENT ...)`), so a Master/Slave feature
   split would mean retrofitting components through every submodule
-  CMakeLists; CPack also needs `CPACK_WIX_LICENSE_RTF`, offers no first-class
-  control of extra Start-menu shortcuts, and its WiX invocation is harder to
-  debug remotely on the VM. The hand-written wxs is ~40 lines of product
-  metadata + generated payload and keeps upstream's CMake untouched.
+  CMakeLists; CPack also needs `CPACK_WIX_LICENSE_RTF`, offers no
+  first-class control of extra Start-menu shortcuts, and its WiX invocation
+  is harder to debug remotely on the VM. The hand-written wxs is ~40 lines
+  of product metadata + generated payload and keeps upstream's CMake
+  untouched.
 * **Inno Setup (upstream as-is)**: rejected — produces setup.exe, not MSI;
   user explicitly wants MSI.
 * **Reuse upstream's Windows release binaries + inject altawr pieces**:
   evaluated and rejected honestly — the AltAWR bridge (importer, Run AltAWR
-  dialog, plots) is **compiled into** qucs-s.exe (static library linked into
-  the qucs-s target), so stock binaries do not contain it and there is no
-  injection path.
+  dialog, plots) is **compiled into** qucs-s.exe (static library linked
+  into the qucs-s target), so stock binaries do not contain it and there is
+  no injection path.
 
-### Windows build path: VM-native MSYS2 (chosen) vs Linux cross-compile
+### Windows toolchain: native kit (chosen) — no MSYS2
 
-* **Chosen: build on the VM (altawr-win-dev) in MSYS2 ucrt64** — the exact
-  toolchain upstream uses for its shipped Windows installers, so runtime
-  behavior (which Qt6 DLLs, which MinGW runtime, windeployqt layout) is
-  proven by upstream CI. One-time cost: MSYS2 + Qt6 ucrt64 packages
-  (~30–60 min, persists on the VM disk for future builds).
-  * The **worker** is also built on the VM in the same environment with the
-    phase-B static flags (`-static -static-libgcc -static-libstdc++`); its
-    import table is asserted system-DLL-only in `build-msi.sh`.
-* **Cross-compilation of the full Qt6 GUI from Linux (MXE)**: rejected —
-  MXE's Qt6 support is still partial (the fork needs Core, Gui, Widgets,
-  Svg, SvgWidgets, Xml, PrintSupport, Multimedia, LinguistTools; MXE qt6
-  coverage of svg/multimedia/tools is not release-grade), and windeployqt
-  has no Linux-hosted MinGW-Qt6 equivalent of the upstream flow. The worker
-  alone does cross-compile trivially (phase B, `infra/worker-win/
-  cross_compile.sh` — still the Linux-side build gate), but the GUI decides
-  the path.
+**The toolchain is a fully native Windows kit of standalone zips**
+(`setup-toolchain.ps1`, idempotent, all steps re-runnable):
+
+* **gcc**: the MinGW-w64 13.1.0 compiler kit Qt's own `win64_mingw` targets
+  (`tools_mingw1310`, extracted via aqtinstall; direct archive URL
+  fallback). Same compiler family as upstream's shipped installers →
+  runtime-DLL parity. A self-contained winlibs UCRT GCC or LLVM-MinGW
+  (clang) works the same way and is the documented alternative if this
+  kit ever disappears from download.qt.io.
+* **Qt 6.9.3 win64_mingw** via the aqtinstall standalone exe (aqt_x64.exe,
+  v3.3.0 — no python/pypi needed; downloads straight from download.qt.io;
+  pypi.org times out from this VM). Kit covers qtbase/qttools/qtsvg —
+  everything the fork's `find_package(Qt6 ...)` list needs.
+* **CMake 4.5.1 + Ninja 1.13.2** official zips, .NET SDK 8.0.428 zip
+  (xcopy), WiX v4 dotnet tool **pinned 4.0.6** + `WixToolset.UI.wixext`
+  4.0.6 (the standard WixUI_InstallDir wizard).
+
+Rationale: this VM's virtual CPUID advertises XSAVE without OSXSAVE, so
+every msys2-runtime 3.6.x `fork()` crashes — the MSYS2/pacman path is
+unusable here without a DLL byte-patch (`fix-msys2-runtime-osxsave.ps1`,
+kept in msi-evidence as the documented fallback). The native kit contains
+nothing that forks, so the broken CPUID is bypassed entirely; no system
+patch, no msys2. Cross-compilation of the full Qt6 GUI from Linux (MXE)
+stays rejected: MXE's Qt6 module coverage (Svg/SvgWidgets/Multimedia/
+LinguistTools on Windows) is not release-grade; the worker alone keeps its
+trivial Linux cross-compile gate (`infra/worker-win/cross_compile.sh`).
 
 ## 3. MSI structure
 
@@ -106,8 +117,8 @@ WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
 | file | role |
 |------|------|
 | `gen-wxs.py` | bundle tree → `msi.wxs` (WiX v4) + `gate.wxs` (v3-compatible) |
-| `build-msi.sh` | VM build pipeline (upstream deploy steps + worker + WiX) |
-| `setup-toolchain.ps1` | idempotent VM bootstrap: MSYS2 + ucrt64 Qt6 toolchain + .NET SDK + wix tool |
+| `build-msi.ps1` | native-kit VM build pipeline (upstream deploy steps + worker + WiX) |
+| `setup-toolchain.ps1` | idempotent native toolchain bootstrap (MinGW/Qt/CMake/Ninja/.NET/WiX zips) |
 | `verify-install.ps1` | quiet install/uninstall matrix + worker bare probe + GUI start |
 | `lint-linux.sh` | Linux gate: synthetic tree → xmllint + `wixl` real MSI build |
 
@@ -119,11 +130,12 @@ WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
   2. `lint-linux.sh` — the generated WiX source builds a **real MSI** on
      Linux via msitools `wixl` from a synthetic tree, and the MSI's tables
      are inspected (Master/Slave features, worker file, shortcuts).
-* **Windows (VM)**: `build-msi.sh` asserts the bridge is configured in and
-  the worker import table is system-DLL-only; `verify-install.ps1` runs the
-  install/uninstall matrix; the VM agent captures the interactive wizard,
-  Start menu and GUI screenshots; the installed worker is probed from the
-  laptop over the tunnel with `probe_worker.py`.
+* **Windows (VM)**: `build-msi.ps1` gates the configure output on the
+  AltAWR bridge being enabled and the worker import table being
+  system-DLL-only; `verify-install.ps1` runs the install/uninstall matrix;
+  the VM agent captures the interactive wizard, Start menu and GUI
+  screenshots; the installed worker is probed from the laptop over the
+  tunnel with `probe_worker.py`.
 
 ### Gate-flavor differences (gate.wxs vs msi.wxs)
 
@@ -137,19 +149,18 @@ VM window.
 ## 6. Running it on the VM (the one-window cycle)
 
 ```powershell
-# 1. toolchain (once; persists on the VM disk)
-powershell -ExecutionPolicy Bypass -File C:\Work\AltAwr\qucs_s\contrib\AltAWR-MSI\setup-toolchain.ps1
+# 0. sources: fork branch (public -> git clone) + altawr core (private ->
+#    scp a tarball from the laptop to C:\Work\AltAwr\altawr-core.tar.gz and
+#    extract with tar -xzf ... -C altawr-core --strip-components=1)
+git clone --recurse-submodules -b altawr/msi-packaging https://github.com/whetherharder/qucs_s.git C:\Work\AltAwr\qucs_s
 
-# 2. sources: fork branch + altawr core (altawr repo is private -> scp a
-#    tarball of CMakeLists.txt + cmake/ + src/ + tests/ from the laptop to
-#    C:\Work\AltAwr\altawr-core; the fork is public -> git clone)
-cd C:\Work\AltAwr
-git clone --recurse-submodules -b altawr/msi-packaging https://github.com/whetherharder/qucs_s.git
+# 1. toolchain (once; persists on the VM disk; no msys2/fork involved)
+powershell -ExecutionPolicy Bypass -File C:\Work\AltAwr\qucs_s\contrib\AltAWR-MSI\setup-toolchain.ps1 *> C:\Work\AltAwr\msi-evidence\setup-toolchain.log
 
-# 3. build + MSI
-C:\msys64\usr\bin\bash.exe -lc 'export MSYSTEM=UCRT64; /c/Work/AltAwr/qucs_s/contrib/AltAWR-MSI/build-msi.sh'
+# 2. build + MSI
+powershell -ExecutionPolicy Bypass -File C:\Work\AltAwr\qucs_s\contrib\AltAWR-MSI\build-msi.ps1 *> C:\Work\AltAwr\msi-evidence\build-msi.log
 
-# 4. verify (quiet matrix), then the agent does the interactive wizard +
+# 3. verify (quiet matrix), then the agent does the interactive wizard +
 #    screenshots; the installed worker is probed from the laptop
 powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\verify-install.ps1 -MsiPath C:\Work\AltAwr\msi-build\out\*.msi -GuiHoldSeconds 180
 ```
