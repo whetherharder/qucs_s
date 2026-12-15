@@ -19,7 +19,9 @@ param(
     [string]$Src = "C:\Work\AltAwr\qucs_s",
     [string]$AltawrCore = "C:\Work\AltAwr\altawr-core",
     [string]$Work = "C:\Work\AltAwr\msi-build",
-    [string]$NgspiceUrl = "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/46/ngspice-46_64.7z"
+    # ngspice 46 is gone from sourceforge (moved to old-releases); 47 is the
+    # current release with the same Spice64 layout — the bundle carries it
+    [string]$NgspiceUrl = "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47_64.7z"
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -112,9 +114,9 @@ New-Item -ItemType Directory -Force -Path "$Work\ngspice-dl" | Out-Null
 $ngArc = "$Work\ngspice-dl\ngspice.7z"
 if (-not (Test-Path $ngArc)) {
     # offline bundle first (sourceforge is flaky from some networks)
-    $ngBundle = "C:\Work\AltAwr\offline-bundle\ngspice-46_64.7z"
+    $ngBundle = "C:\Work\AltAwr\offline-bundle\ngspice-47_64.7z"
     if (Test-Path $ngBundle) {
-        Say "offline bundle: ngspice-46_64.7z"
+        Say "offline bundle: ngspice-47_64.7z"
         Copy-Item $ngBundle $ngArc -Force
     } else {
         curl.exe -sSL --retry 3 --retry-delay 5 -o $ngArc $NgspiceUrl

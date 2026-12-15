@@ -167,3 +167,42 @@ powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\verify-install.ps1 -
 
 Artifacts (the MSI, logs, screenshots) are NOT committed; they go to
 `altawr/results/msi-20261215/` (untracked).
+
+## 7. Offline toolchain bundle (reusable artifact)
+
+Prepared on the notebook (pypi/download.qt.io reachable there) and scp'd
+over the tunnel to `C:\Work\AltAwr\offline-bundle\` — makes the VM build
+mirror-independent and future VM reinstalls one-run:
+
+```
+offline-bundle\
+  Qt\6.9.3\mingw_64\...       Qt kit, aqt-extracted (qtbase/qtsvg/qttools/
+                              qttranslations archives only — the fork
+                              needs no QML; ~270 MB)
+  Qt\Tools\mingw1310_64\...   paired MinGW-w64 13.1.0 compiler (~1 GB)
+  7zr.exe                     7-Zip standalone console (extracts ngspice)
+  cmake\cmake-4.5.1-windows-x86_64.zip
+  ninja\ninja-win.zip
+  dotnet\dotnet-sdk-8.0.428-win-x64.zip
+  nuget\wix.4.0.6.nupkg            (dotnet tool install --add-source)
+  nuget\wixtoolset.ui.wixext.4.0.6.nupkg  (wix reads NuGet.Config)
+  ngspice-47_64.7z            consumed by build-msi.ps1 (46 was removed
+                              from sourceforge — moved to old-releases;
+                              47 ships the same Spice64 layout)
+```
+
+Reproduce on the notebook:
+
+```bash
+python3 -m venv /tmp/aqt-venv && /tmp/aqt-venv/bin/pip install aqtinstall
+/tmp/aqt-venv/bin/aqt install-qt windows desktop 6.9.3 win64_mingw \
+    --archives qtbase qtsvg qttools qttranslations --outputdir <bundle>/Qt
+/tmp/aqt-venv/bin/aqt install-tool windows desktop tools_mingw1310 \
+    qt.tools.win64_mingw1310 --outputdir <bundle>/Qt
+# + curl the zips/nupkgs per the layout above
+```
+
+`setup-toolchain.ps1` prefers the bundle per component (idempotent
+"already present" checks unchanged; the aqt/mirror path stays as the
+fallback for anything missing from the bundle).
+

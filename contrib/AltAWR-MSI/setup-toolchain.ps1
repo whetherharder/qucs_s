@@ -149,7 +149,8 @@ if (-not $gcc) {
         Copy-Tree $bundleMingw.FullName "$QtDir\Tools\$($bundleMingw.Name)"
     } else {
         Step "aqt: install MinGW tool $MINGW_TOOL_VER (mirror list)"
-        & $AqtExe tool windows $MINGW_TOOL_PKG $MINGW_TOOL_VER win64 `
+        # aqt v3 CLI: install-tool <host> <target> <tool_name> <tool_variant>
+        & $AqtExe install-tool windows desktop $MINGW_TOOL_PKG qt.tools.win64_mingw1310 `
             --outputdir $QtDir @aqtBaseArgs
         if ($LASTEXITCODE -ne 0) {
             Step "aqt tool failed (exit $LASTEXITCODE) — direct archive fallback (mirror list)"
