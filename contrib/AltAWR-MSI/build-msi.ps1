@@ -111,8 +111,15 @@ Say "ngspice"
 New-Item -ItemType Directory -Force -Path "$Work\ngspice-dl" | Out-Null
 $ngArc = "$Work\ngspice-dl\ngspice.7z"
 if (-not (Test-Path $ngArc)) {
-    curl.exe -sSL --retry 3 --retry-delay 5 -o $ngArc $NgspiceUrl
-    if ($LASTEXITCODE -ne 0) { Die "ngspice download failed" }
+    # offline bundle first (sourceforge is flaky from some networks)
+    $ngBundle = "C:\Work\AltAwr\offline-bundle\ngspice-46_64.7z"
+    if (Test-Path $ngBundle) {
+        Say "offline bundle: ngspice-46_64.7z"
+        Copy-Item $ngBundle $ngArc -Force
+    } else {
+        curl.exe -sSL --retry 3 --retry-delay 5 -o $ngArc $NgspiceUrl
+        if ($LASTEXITCODE -ne 0) { Die "ngspice download failed" }
+    }
 }
 & $SevenZr x -y -o"$Work\ngspice-dl\x" $ngArc | Out-Null
 if ($LASTEXITCODE -ne 0) { Die "ngspice extraction failed" }
