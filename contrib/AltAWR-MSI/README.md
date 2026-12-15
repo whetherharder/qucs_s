@@ -80,6 +80,29 @@ WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
 * **CMake 4.5.1 + Ninja 1.13.2** official zips, .NET SDK 8.0.428 zip
   (xcopy), WiX v4 dotnet tool **pinned 4.0.6** + `WixToolset.UI.wixext`
   4.0.6 (the standard WixUI_InstallDir wizard).
+* **Host tools for qucsator_rf**: winflexbison 2.5.26 (win_flex 2.6.4 /
+  win_bison 3.8.2), GNU gperf 3.3 (MSYS2 ucrt64 package + the kit's own
+  runtime DLLs app-local), dos2unix 7.5.8 — the same set upstream CI
+  installs via msys2; versions + sha256 digests recorded in
+  `msi-evidence/hosttools-provenance.txt`.
+
+### altawr-core delivery discipline (git, pinned sha)
+
+The VM must ALWAYS build against a PINNED altawr core — today's
+S9-vs-bridge link skew (bridge built against pre-S9 core API; core tree
+drifted) is the proof. Transport (user directive, 16.12.2026): **git, not
+tarballs** — a shallow fetch of the exact pinned sha from the private
+`whetherharder/altawr` (deploy key on the VM), never a default-main clone:
+
+```powershell
+git init C:\Work\AltAwr\altawr-core
+git -C C:\Work\AltAwr\altawr-core remote add origin https://github.com/whetherharder/altawr.git
+git -C C:\Work\AltAwr\altawr-core fetch --depth 1 origin <pinned-sha>
+git -C C:\Work\AltAwr\altawr-core checkout FETCH_HEAD
+```
+
+The resolved sha goes into the evidence. The one-off tarball used for the
+current build (6c85cbd) is retired once this rebuild completes.
 
 Rationale: this VM's virtual CPUID advertises XSAVE without OSXSAVE, so
 every msys2-runtime 3.6.x `fork()` crashes — the MSYS2/pacman path is

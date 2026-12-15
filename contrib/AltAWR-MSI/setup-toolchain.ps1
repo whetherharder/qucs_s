@@ -228,9 +228,59 @@ if (-not $?) {
     # "already installed" is fine; a hard failure surfaces at wix build time
 }
 
+# ---- 5. host tools for qucsator_rf (flex/bison/gperf/dos2unix) --------------
+# qucsator_rf: find_package(FLEX 2.5.9 REQUIRED), find_package(BISON 2.4
+# REQUIRED), find_program(GPERF_TOOL gperf) and a dos2unix call on the
+# WIN32 branch — upstream CI installs them via the msys2 package list; the
+# native kit carries them explicitly (versions/digests recorded in
+# msi-evidence/hosttools-provenance.txt on the VM).
+$WfbDir = "C:\tools\winflexbison"
+if (-not (Test-Path "$WfbDir\win_flex.exe")) {
+    Get-FileOrBundle "winflexbison\win_flex_bison-2.5.26.zip" `
+        "https://github.com/lexxmark/winflexbison/releases/download/v2.5.26/win_flex_bison-2.5.26.zip" `
+        (Join-Path $Tmp "win_flex_bison-2.5.26.zip")
+    New-Item -ItemType Directory -Force -Path $WfbDir | Out-Null
+    Expand-Archive (Join-Path $Tmp "win_flex_bison-2.5.26.zip") $WfbDir -Force
+} else { Step "winflexbison already present" }
+
+$GperfDir = "C:\tools\gperf"
+if (-not (Test-Path "$GperfDir\gperf.exe")) {
+    # GNU gperf 3.3 as the MSYS2 ucrt64 package (native build, GPG-verified
+    # by MSYS2 on first use; sha256 d502483b… in the provenance record).
+    $pkg = Join-Path $Tmp "mingw-w64-ucrt-x86_64-gperf-3.3-1-any.pkg.tar.zst"
+    Get-FileOrBundle "gperf\mingw-w64-ucrt-x86_64-gperf-3.3-1-any.pkg.tar.zst" `
+        "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gperf-3.3-1-any.pkg.tar.zst" $pkg
+    New-Item -ItemType Directory -Force -Path $GperfDir | Out-Null
+    # bsdtar (Windows tar) reads zstd; extract into a scratch and take bin/
+    tar --zstd -xf $pkg -C "$GperfDir-tmp"
+    if ($LASTEXITCODE -ne 0) { throw "gperf package extraction failed (tar --zstd)" }
+    Copy-Item "$GperfDir-tmp\ucrt64\bin\gperf.exe" $GperfDir -Force
+    # app-local runtime DLLs: the kit's own runtime (the gperf build's ABI)
+    foreach ($d in @("libstdc++-6.dll", "libgcc_s_seh-1.dll", "libwinpthread-1.dll")) {
+        Copy-Item (Join-Path $MingwBin $d) $GperfDir -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item "$GperfDir-tmp" -Recurse -Force -ErrorAction SilentlyContinue
+} else { Step "gperf already present" }
+
+$D2uDir = "C:\tools\dos2unix"
+if (-not (Test-Path "$D2uDir\dos2unix.exe")) {
+    Get-FileOrBundle "dos2unix\dos2unix-7.5.8-win64.zip" `
+        "https://downloads.sourceforge.net/project/dos2unix/dos2unix/7.5.8/dos2unix-7.5.8-win64.zip" `
+        (Join-Path $Tmp "dos2unix-7.5.8-win64.zip")
+    New-Item -ItemType Directory -Force -Path $D2uDir | Out-Null
+    Expand-Archive (Join-Path $Tmp "dos2unix-7.5.8-win64.zip") $D2uDir -Force
+    # the zip carries dos2unix.exe at its root (checked 7.5.8); if nested,
+    # take the first dos2unix.exe found
+    if (-not (Test-Path "$D2uDir\dos2unix.exe")) {
+        $d2u = Get-ChildItem $D2uDir -Recurse -Filter dos2unix.exe | Select-Object -First 1
+        if ($d2u) { Copy-Item $d2u.FullName $D2uDir -Force }
+    }
+} else { Step "dos2unix already present" }
+
 # ---- PATH (Machine, persisted for build-msi.ps1 and future shells) ------------
 $entries = @("$CmakeRoot\bin", $NinjaDir, $QtBin, $MingwBin, $DotnetDir,
-             "$env:USERPROFILE\.dotnet\tools")
+             "$env:USERPROFILE\.dotnet\tools",
+             $WfbDir, $GperfDir, $D2uDir)
 $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
 $added = @()
 foreach ($e in $entries) {
@@ -251,6 +301,10 @@ Write-Host "`n===== toolchain versions ====="
 & "$QtBin\windeployqt.exe" --version
 & "$DotnetDir\dotnet.exe" --version
 & $wix --version
+& "$WfbDir\win_flex.exe" --version
+& "$WfbDir\win_bison.exe" --version
+& "$GperfDir\gperf.exe" --version | Select-Object -First 1
+& "$D2uDir\dos2unix.exe" -V | Select-Object -First 1
 Write-Host "Qt kit: $QtBin"
 Write-Host "MinGW:  $MingwBin"
 Write-Host "===== done ====="
