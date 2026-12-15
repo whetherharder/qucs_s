@@ -154,6 +154,7 @@ public:
   Axis  xAxis, yAxis, zAxis;   // axes (x, y left, y right)
   int State;  // to remember which resize area was touched
   bool engineeringNotation;
+  bool showLegend; // draw an in-plot legend of the graphs (the AWR convention)
 
   bool hideLines;       // for "Rect3D": hide invisible lines ?
   int rotX, rotY, rotZ; // for "Rect3D": rotation around x, y and z axis
@@ -163,6 +164,7 @@ protected:
   void createSmithChart(Axis*, int Mode=7);
   void calcPolarAxisScale(Axis*, double&, double&, double&);
   void createPolarDiagram(Axis*, int Mode=3);
+  void paintLegend(QPainter* painter); // the in-plot legend of the graphs
 
   bool calcAxisScale(Axis*, double&, double&, double&, double&, double);
   bool calcAxisLogScale(Axis*, int&, double&, double&, double&, int);

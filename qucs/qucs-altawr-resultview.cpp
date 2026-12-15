@@ -98,6 +98,9 @@ AltawrResultPlotWidget::AltawrResultPlotWidget(QWidget* parent)
   diagram.y2 = 355;
   diagram.xAxis.Label = QStringLiteral("frequency");
   diagram.yAxis.Label = QStringLiteral("|S|");
+  // This view documents its curves with the chip legend below the panels
+  // (the G1 slice), so the in-plot legend stays off here.
+  diagram.showLegend = false;
   setMinimumSize(715, 460);
 }
 
@@ -221,6 +224,7 @@ bool AltawrResultPlotWidget::setGoals(const QList<AltawrRunoptGoal>& goals,
     panel.diagram = std::make_unique<RectDiagram>(GoalPanelX, 260);
     panel.diagram->x2 = GoalPanelX2;
     panel.diagram->y2 = GoalPanelY2;
+    panel.diagram->showLegend = false; // the chip legend documents the goals
     panel.diagram->xAxis.Label = QStringLiteral("frequency");
     panel.diagram->yAxis.Label = altawrGoalPanelLabel(entry.kind);
     if(altawrGoalPanelIsDb(entry.kind)) {

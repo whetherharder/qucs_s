@@ -161,6 +161,7 @@ private:
   QLineEdit   *GraphInput, *xLabel, *ylLabel, *yrLabel;
   QSpinBox    *thicknessSpin, *precisionSpin;
   QCheckBox   *GridOn, *GridLogX, *GridLogY, *GridLogZ;
+  QCheckBox   *LegendOn;
   QCheckBox   *manualX, *manualY, *manualZ, *hideInvisible;
   QLineEdit   *startX, *stepX, *stopX;
   QLineEdit   *startY, *stepY, *stopY;

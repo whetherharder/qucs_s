@@ -90,6 +90,9 @@ AltawrMonitorPlotWidget::AltawrMonitorPlotWidget(
   setObjectName(QStringLiteral("altawrMonitorPlot"));
   objectiveDiagram.x2 = PanelX2;
   objectiveDiagram.y2 = PanelY2;
+  // The live window documents its curves with the chip legend below the
+  // panels (the G1 slice), so the in-plot legend stays off here.
+  objectiveDiagram.showLegend = false;
   objectiveDiagram.xAxis.Label = QStringLiteral("evaluation");
   objectiveDiagram.yAxis.Label = QStringLiteral("Objective: cost");
 
@@ -124,6 +127,7 @@ AltawrMonitorPlotWidget::AltawrMonitorPlotWidget(
     panel.diagram = std::make_unique<RectDiagram>(PanelX, 260);
     panel.diagram->x2 = PanelX2;
     panel.diagram->y2 = PanelY2;
+    panel.diagram->showLegend = false; // the chip legend documents the goals
     panel.diagram->xAxis.Label = QStringLiteral("frequency");
     panel.diagram->yAxis.Label = altawrGoalPanelLabel(entry.kind);
     if(altawrGoalPanelIsDb(entry.kind)) {
