@@ -61,10 +61,11 @@ cmake -S "$SRC" -B "$WORK/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$BUNDLE" \
     -DCI_VERSION="$CI_VERSION" \
-    -DALTAWR_CORE_DIR="$ALTAWR_CORE" 2>&1 | tail -5
-grep -q "AltAWR canonical JSON bridge: enabled" "$WORK/build/CMakeCache.txt" 2>/dev/null \
-    || grep -rn "AltAWR" "$WORK/build/CMakeFiles"/*.cmake 2>/dev/null | head -2 \
-    || say "NOTE: AltAWR bridge enablement not visible in cache (checking configure output)"
+    -DALTAWR_CORE_DIR="$ALTAWR_CORE" 2>&1 | tee "$WORK/configure.log" | tail -5
+# gate: the AltAWR bridge must be configured in (qucs/qucs-altawr-bridge.cpp
+# compiled into the qucs-s target) — evidence for the master role.
+grep -q "AltAWR canonical JSON bridge: enabled" "$WORK/configure.log" \
+    || die "AltAWR bridge NOT enabled in configure output (ALTAWR_CORE_DIR mismatch?)"
 say "cmake build"
 cmake --build "$WORK/build" --parallel
 say "cmake install"
