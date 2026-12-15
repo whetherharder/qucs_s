@@ -87,6 +87,7 @@ Diagram::Diagram(int _cx, int _cy) {
     hideLines = true;  // hide invisible lines
 
     engineeringNotation = true;
+    showLegend = true;
 
     Type = isDiagram;
     isSelected = false;
@@ -141,6 +142,8 @@ void Diagram::paintDiagram(QPainter *painter) {
         painter->restore();
     }
 
+    paintLegend(painter);
+
     if (isSelected) {
         QRectF bounds(0, -y2, x2, y2);
         painter->setPen(QPen(Qt::darkGray, 3));
@@ -150,6 +153,93 @@ void Diagram::paintDiagram(QPainter *painter) {
         misc::draw_resize_handle(painter, bounds.bottomLeft());
         misc::draw_resize_handle(painter, bounds.bottomRight());
         misc::draw_resize_handle(painter, bounds.topRight());
+    }
+    painter->restore();
+}
+
+/*!
+   The in-plot legend of the graphs (the AWR Microwave Office convention):
+   an opaque box in the top-right corner of the plot area listing every
+   graph with a line sample in the graph's color/style and its variable
+   name. Hidden by the "Legend" checkbox of the diagram dialog.
+*/
+void Diagram::paintLegend(QPainter* painter) {
+    if (!showLegend || Graphs.isEmpty()) {
+        return;
+    }
+
+    const QFontMetrics metrics(QucsSettings.font, nullptr);
+    const int rowH = metrics.lineSpacing() + 2;
+    const int margin = 5;    // gap to the plot frame
+    const int sampleW = 30;  // the line sample of one row
+    const int innerPad = 4;  // gap between box edge and content
+    const int sampleY = rowH / 2;
+
+    // How many rows fit into the plot area: the box never grows beyond it.
+    int rows = qMin(static_cast<int>(Graphs.size()),
+                    qMax(0, (y2 - 2 * margin) / rowH));
+    if (rows <= 0) {
+        return;
+    }
+
+    int textW = 0;
+    for (int i = 0; i < rows; ++i) {
+        int w = metrics.boundingRect(Graphs.at(i)->Var).width();
+        if (w > textW) textW = w;
+    }
+    const int boxW = innerPad + sampleW + innerPad + textW + innerPad;
+    const int boxH = rows * rowH + 2 * innerPad;
+    if (boxW >= x2 - 2 * margin || boxH >= y2 - 2 * margin) {
+        return; // no room next to the plot itself
+    }
+
+    // Local coordinates: the plot spans x in [0, x2], y in [-y2, 0].
+    const QRectF box(x2 - margin - boxW, -y2 + margin, boxW, boxH);
+
+    painter->save();
+    // The opaque body hides the traces underneath, like the AWR legend.
+    painter->setPen(QPen(Qt::black, 0));
+    painter->setBrush(Qt::white);
+    painter->drawRect(box);
+
+    const QPointF sampleStart = QPointF(box.left() + innerPad, 0);
+    QPen samplePen;
+    for (int i = 0; i < rows; ++i) {
+        Graph* pg = Graphs.at(i);
+        const qreal rowTop = box.top() + innerPad + i * rowH;
+
+        samplePen = QPen(QColor(pg->Color), qMax(1, pg->Thick), Qt::SolidLine);
+        switch (pg->Style) {
+        case GRAPHSTYLE_DASH:      samplePen.setDashPattern({10.0, 6.0}); break;
+        case GRAPHSTYLE_DOT:       samplePen.setDashPattern({2.0, 4.0}); break;
+        case GRAPHSTYLE_LONGDASH:  samplePen.setDashPattern({24.0, 8.0}); break;
+        default: break;
+        }
+        painter->setPen(samplePen);
+        const QPointF y0 = QPointF(sampleStart.x(), rowTop + sampleY);
+        if (pg->Style == GRAPHSTYLE_CIRCLE) {
+            painter->drawLine(QLineF(y0.x(), y0.y(), y0.x() + sampleW, y0.y()));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawEllipse(QPointF(y0.x() + sampleW / 2.0, y0.y()), 3.0, 3.0);
+        } else if (pg->Style == GRAPHSTYLE_STAR) {
+            painter->drawLine(QLineF(y0.x(), y0.y(), y0.x() + sampleW, y0.y()));
+            painter->translate(y0.x() + sampleW / 2.0, y0.y());
+            painter->drawLine(-4, 0, 4, 0);
+            painter->rotate(60);
+            painter->drawLine(-4, 0, 4, 0);
+            painter->rotate(-120);
+            painter->drawLine(-4, 0, 4, 0);
+            painter->rotate(60); // back to 0 rotation
+            painter->translate(-y0.x() - sampleW / 2.0, -y0.y());
+        } else { // plain line styles (and arrows)
+            painter->drawLine(QLineF(y0.x(), y0.y(), y0.x() + sampleW, y0.y()));
+        }
+
+        painter->setPen(QColor(pg->Color));
+        painter->drawText(QPointF(box.left() + innerPad + sampleW + innerPad,
+                                  rowTop + rowH / 2.0 + metrics.ascent() / 2.0
+                                  - metrics.descent() / 2.0 + 1.0),
+                          pg->Var);
     }
     painter->restore();
 }
@@ -1230,6 +1320,7 @@ QString Diagram::save() {
     char c = '0';
     if (xAxis.GridOn) c |= 1;
     if (hideLines) c |= 2;
+    if (!showLegend) c |= 4; // bit set = the in-plot legend is hidden
     s += c;
     s += " " + GridPen.color().name() + " " + QString::number(GridPen.style());
 
@@ -1305,6 +1396,9 @@ bool Diagram::load(const QString &Line, QTextStream *stream) {
     c = n.at(0).toLatin1() - '0';
     xAxis.GridOn = yAxis.GridOn = (c & 1) != 0;
     hideLines = (c & 2) != 0;
+    // bit 4 set = the in-plot legend is hidden; older files never set it,
+    // so pre-existing schematics pick up the legend (the AWR default).
+    showLegend = (c & 4) == 0;
 
     n = s.section(' ', 6, 6);    // color for GridPen
     QColor co = misc::ColorFromString(n);
@@ -1912,7 +2006,9 @@ bool Diagram::calcYAxis(Axis *Axis, int x0) {
 
             if ((zD < 1.5 * zDstep) || (z == 0)) {
                 double yVal = qucs::num2db(zD, Axis->Units);
-                if (engineeringNotation) tmp = misc::num2str(yVal, 2);
+                // AWR-style minimal tick labels: no forced decimal padding
+                // ("0" instead of "0.00"); the decimals follow the value.
+                if (engineeringNotation) tmp = misc::num2str(yVal);
                 else tmp = misc::StringNiceNum(yVal);
 
                 if (Axis->up < 0.0) tmp = '-' + tmp;

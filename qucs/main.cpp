@@ -997,7 +997,7 @@ int main(int argc, char *argv[])
     }
 
     if(!QucsSettings.BGColor.isValid())
-      QucsSettings.BGColor.setRgb(255, 250, 225);
+      QucsSettings.BGColor.setRgb(255, 255, 255); // white canvas, like AWR
 
     // syntax highlighting
     if(!QucsSettings.Comment.isValid())
