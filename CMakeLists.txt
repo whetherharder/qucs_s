@@ -149,6 +149,7 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/optimizer/multistart.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/evaluation.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/detail/mna.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/detail/solver_backend.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
@@ -168,6 +169,14 @@ inline constexpr std::string_view kAwrExprGrammar =
   target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
       "${ALTAWR_PEGLIB_DIR}")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
+  # S9 core (whetherharder/altawr main since b3dec13): the MNA solver is a
+  # pluggable backend; the bridge compiles detail/mna.cpp and
+  # detail/solver_backend.cpp directly, so the compiled-default backend
+  # selection must match the altawr build (backend "own" is the certified
+  # default and the carrier of the golden tables). PRIVATE mirrors the
+  # altawr repository (altawr_engine gets the backend define PRIVATE).
+  target_compile_definitions(qucs_altawr_bridge PRIVATE
+      ALTAWR_SOLVER_BACKEND_OWN=1)
   target_compile_features(qucs_altawr_bridge PUBLIC cxx_std_17)
   set_target_properties(qucs_altawr_bridge PROPERTIES AUTOMOC ON)
   target_link_libraries(qucs_altawr_bridge PUBLIC
