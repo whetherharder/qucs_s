@@ -136,9 +136,22 @@ Copy-Item "$Src\contrib\InnoSetup\misc" "$Bundle\misc" -Recurse -Force
 
 # ---- 6. the slave role: statically linked altawr-worker.exe
 Say "altawr worker"
-& $CmakeExe -S $AltawrCore -B "$Work\build-worker" `
-    -DCMAKE_BUILD_TYPE=Release `
-    -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" | Out-Null
+# The altawr CMakeLists has find_package(ZLIB REQUIRED) at configure (only
+# emp_patcher targets link it, not the worker). The native kit has no zlib
+# dev files, so the offline bundle carries a static MinGW zlib; hint it.
+# The static-link flags go through the CMAKE_EXE_LINKER_FLAGS environment
+# variable (cmake seeds the cache from it) — avoids PowerShell quoting.
+$env:CMAKE_EXE_LINKER_FLAGS = "-static -static-libgcc -static-libstdc++"
+$workerArgs = @("-S", $AltawrCore, "-B", "$Work\build-worker",
+                "-DCMAKE_BUILD_TYPE=Release")
+$zlibBundle = "C:\Work\AltAwr\offline-bundle\zlib-mingw"
+if (Test-Path "$zlibBundle\include\zlib.h") {
+    Say "zlib hints from offline bundle: $zlibBundle"
+    $workerArgs += @("-DZLIB_INCLUDE_DIR=$zlibBundle\include",
+                     "-DZLIB_LIBRARY=$zlibBundle\lib\libz.a")
+}
+& $CmakeExe @workerArgs 2>&1 | Select-Object -Last 3
+if ($LASTEXITCODE -ne 0) { Die "worker configure failed" }
 if ($LASTEXITCODE -ne 0) { Die "worker configure failed" }
 & $CmakeExe --build "$Work\build-worker" --target altawr_worker --parallel
 if ($LASTEXITCODE -ne 0) { Die "worker build exit $LASTEXITCODE" }
