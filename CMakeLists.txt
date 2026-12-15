@@ -129,6 +129,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-goalvis.cpp
     qucs/qucs-altawr-monitor.cpp
     qucs/qucs-altawr-optsetup.cpp
     qucs/qucs-altawr-resultplot.cpp
@@ -152,6 +153,8 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/mlin_geometry.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/hybrid.cpp"
     "${ALTAWR_CORE_DIR}/src/emp_patcher/emp_patcher.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/e2e_core.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/opt_checkpoint.cpp"
@@ -321,6 +324,8 @@ inline constexpr std::string_view kAwrExprGrammar =
       "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/mlin_geometry.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/hybrid.cpp"
   )
   add_test(NAME altawr_opt_e2e_test
       COMMAND altawr_opt_e2e_test

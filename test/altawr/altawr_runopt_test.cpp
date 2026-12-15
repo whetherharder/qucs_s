@@ -45,9 +45,21 @@
 //                the corrupt-file warning path (named, not overwritten)
 //                and the save -> reopen -> identical-plan chain;
 //   algorithms   the build's algorithm list matches the compiled-in NLopt
-//                state.
+//                state;
+//   goalvis      the G1 goal-visualization mapping (kind -> panel routing,
+//                rule -> line style, palette, legend labels, target-line
+//                coordinates incl. sloped endpoints, panel-unit target
+//                conversion, measured-curve samples mirroring the core's
+//                VSWR clamp and the angle family, and the panel dataset
+//                builder incl. its named fail-fasts);
+//   acceptance   the headless dry-run of the user scenario: a synthetic
+//                optimization run (LPF fixture, three goals of different
+//                kinds) with monitoring on whose cost curve matches the
+//                committed evaluations and whose goal-panel datasets carry
+//                the goal target coordinates of the run's goal definitions.
 
 #include "qucs-altawr-bridge.hpp"
+#include "qucs-altawr-goalvis.hpp"
 #include "qucs-altawr-monitordialog.hpp"
 #include "qucs-altawr-monitor.hpp"
 #include "qucs-altawr-optsetup.hpp"
@@ -1041,6 +1053,28 @@ void runResultViewSmoke()
         "the plot widget accepts the synthetic curves: " +
             error.toStdString());
 
+  // The G1 goal visualization: a mixed goal set draws its target lines per
+  // mode (dB goals in the dB display, linear goals in the linear display)
+  // and stacks the VSWR/Angle goal panels below the main panel.
+  AltawrRunoptGoal dbGoal;
+  dbGoal.db = true;
+  dbGoal.rowPort = 2;
+  dbGoal.columnPort = 1;
+  dbGoal.rule = AltawrRunoptRule::LessThan;
+  dbGoal.target = -20.0;
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::LessThan;
+  vswrGoal.target = 1.5;
+  AltawrRunoptGoal slopedGoal = dbGoal;
+  slopedGoal.slopedTarget = true;
+  slopedGoal.targetStop = -40.0;
+  const QList<AltawrRunoptGoal> viewGoals = {defaultGoal(), dbGoal,
+                                             slopedGoal, vswrGoal};
+  check(plot.setGoals(viewGoals, 1.0e6, 3.0e6, &error),
+        "the plot widget accepts the goal visualization: " +
+            error.toStdString());
+
   // Rendering (dB mode is the default): the painted plot must be non-blank
   // and carry curve pixels of the first curve color (blue).
   QImage image(715, 460, QImage::Format_ARGB32);
@@ -1059,18 +1093,42 @@ void runResultViewSmoke()
   }
   check(dark > 500, "the painted results plot is non-blank");
   check(blue > 10, "the painted plot carries the before-curve blue pixels");
+  // The dB display draws the two dB goals' target lines in their palette
+  // colors (goal 2 is the teal 0x008080, distinct from the curve green's
+  // zero blue).
+  int teal = 0;
+  for(int y = 0; y < image.height(); ++y) {
+    for(int x = 0; x < image.width(); ++x) {
+      const QRgb pixel = image.pixel(x, y);
+      if(qRed(pixel) <= 90 && qGreen(pixel) >= 110 && qGreen(pixel) <= 150 &&
+          qBlue(pixel) >= 110) {
+        ++teal;
+      }
+    }
+  }
+  check(teal > 5,
+        "the painted results view carries the dB goal's line pixels");
 
-  // The linear mode switch paints as well.
+  // The linear mode switch paints as well (the linear |S| goal's target
+  // line replaces the dB goals' lines).
   plot.setMode(AltawrResultPlotWidget::Mode::Linear);
   image.fill(0xffffffff);
   plot.render(&image);
   dark = 0;
+  int orange = 0;
   for(int y = 0; y < image.height(); ++y) {
     for(int x = 0; x < image.width(); ++x) {
-      if(qGray(image.pixel(x, y)) < 128) ++dark;
+      const QRgb pixel = image.pixel(x, y);
+      if(qGray(pixel) < 128) ++dark;
+      if(qRed(pixel) >= 200 && qGreen(pixel) >= 70 && qGreen(pixel) <= 130 &&
+          qBlue(pixel) <= 70) {
+        ++orange;
+      }
     }
   }
   check(dark > 500, "the linear-mode plot is non-blank");
+  check(orange > 5,
+        "the linear display carries the linear goal's line pixels");
 
   // Invalid curves fail with a named error.
   AltawrRunoptSCurves empty;
@@ -2576,7 +2634,8 @@ void runMonitorLiveRunThrough(const QString& runoptPath)
 void runMonitorDialogSmoke()
 {
   // The live window (offscreen): the queued marshalling delivers the
-  // snapshot to the GUI thread and the plot paints non-blank output; the
+  // snapshot to the GUI thread and the plot paints non-blank output (the
+  // goal panels included — the smoke carries a mixed goal set); the
   // completion transition keeps the window open as the results view.
   AltawrMonitorSetup setup;
   setup.enabled = true;
@@ -2585,8 +2644,21 @@ void runMonitorDialogSmoke()
   setup.plotScatter = true;
   setup.plotSCurves = true;
 
-  AltawrMonitorDialog dialog(setup, nullptr);
+  AltawrRunoptGoal dbGoal;
+  dbGoal.db = true;
+  dbGoal.rowPort = 2;
+  dbGoal.columnPort = 1;
+  dbGoal.rule = AltawrRunoptRule::LessThan;
+  dbGoal.target = -20.0;
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::LessThan;
+  vswrGoal.target = 1.5;
+  const QList<AltawrRunoptGoal> goals = {defaultGoal(), dbGoal, vswrGoal};
+
+  AltawrMonitorDialog dialog(setup, goals, 1.0e6, 3.0e6, nullptr);
   dialog.setObjectName(QStringLiteral("altawrMonitorDialogSmoke"));
+  dialog.resize(715, 1200);
   dialog.show();
 
   AltawrMonitorSnapshot snapshot;
@@ -2616,17 +2688,30 @@ void runMonitorDialogSmoke()
   check(statusLabel->text().contains(QStringLiteral("3")),
         "monitor dialog: the delivered snapshot updates the status line");
 
-  // The painted cost plot is non-blank.
-  QImage image(715, 560, QImage::Format_ARGB32);
+  // The painted live plot is non-blank and carries the goal palette pixels
+  // (the goal target lines of the smoke's mixed goal set); the bare plot
+  // widget keeps the legend chips out of the pixel count.
+  auto* smokePlot =
+      dialog.findChild<QWidget*>(QStringLiteral("altawrMonitorPlot"));
+  check(smokePlot != nullptr, "monitor dialog: the live plot widget exists");
+  QImage image(715, 4 * 280, QImage::Format_ARGB32);
   image.fill(0xffffffff);
-  dialog.render(&image);
+  if(smokePlot != nullptr) smokePlot->render(&image);
   int dark = 0;
+  int goalColor = 0;
   for(int y = 0; y < image.height(); ++y) {
     for(int x = 0; x < image.width(); ++x) {
-      if(qGray(image.pixel(x, y)) < 128) ++dark;
+      const QRgb pixel = image.pixel(x, y);
+      if(qGray(pixel) < 128) ++dark;
+      if(qRed(pixel) >= 200 && qGreen(pixel) >= 70 && qGreen(pixel) <= 130 &&
+          qBlue(pixel) <= 70) {
+        ++goalColor;
+      }
     }
   }
   check(dark > 200, "monitor dialog: the painted live plot is non-blank");
+  check(goalColor > 5,
+        "monitor dialog: the painted plot carries goal-line pixels");
 
   // The completion transition: the window remains the results view — it
   // stays visible, keeps the live plots and gains the before/after panel.
@@ -2637,11 +2722,592 @@ void runMonitorDialogSmoke()
   report.evaluations = 3;
   report.curvesBefore = plotCurves;
   report.curvesAfter = plotIgnored;
+  report.goals = goals;
+  report.gridStartHz = 1.0e6;
+  report.gridStopHz = 3.0e6;
   dialog.showFinalResults(report);
   check(dialog.isVisible(),
         "monitor dialog: the window stays open as the results view");
   check(dialog.property("altawrResultDialog").toBool(),
         "monitor dialog: the window carries the results-dialog property");
+}
+
+// --- G1 goal visualization ---------------------------------------------------
+//
+// The pure goal->visual mapping (the single source of truth behind the live
+// window's goal panels and the results view's goal lines): kind -> panel
+// routing, rule -> line style, the goal palette, the legend labels, the
+// target-line coordinates (flat and sloped), the panel-unit target
+// conversion of the dB panels, the measured-curve samples (the core's
+// clamped VSWR and the wrapped angle, mirrored exactly) and the panel
+// dataset builder with its named fail-fasts.
+
+void runGoalVisMapping()
+{
+  const AltawrGoalPanelKind kLinear = AltawrGoalPanelKind::SMagnitudeLinear;
+  const AltawrGoalPanelKind kDb = AltawrGoalPanelKind::SMagnitudeDb;
+  const AltawrGoalPanelKind kVswr = AltawrGoalPanelKind::VswrLinear;
+  const AltawrGoalPanelKind kVswrDb = AltawrGoalPanelKind::VswrDb;
+  const AltawrGoalPanelKind kAngle = AltawrGoalPanelKind::Angle;
+
+  // Kind -> panel routing (the dB checkbox turns the magnitude families
+  // into their dB panels; the angle family has no dB form).
+  AltawrRunoptGoal goal;
+  check(altawrGoalPanelKind(goal) == kLinear,
+        "goalvis: the default |S| goal routes to the linear |S| panel");
+  goal.db = true;
+  check(altawrGoalPanelKind(goal) == kDb,
+        "goalvis: the dB |S| goal routes to the dB |S| panel");
+  goal.kind = AltawrRunoptGoalKind::Vswr;
+  goal.db = false;
+  check(altawrGoalPanelKind(goal) == kVswr,
+        "goalvis: the VSWR goal routes to the VSWR panel");
+  goal.db = true;
+  check(altawrGoalPanelKind(goal) == kVswrDb,
+        "goalvis: the DB(VSWR) goal routes to the VSWR dB panel");
+  goal.kind = AltawrRunoptGoalKind::Angle;
+  goal.db = true; // the angle family ignores the dB flag
+  check(altawrGoalPanelKind(goal) == kAngle,
+        "goalvis: the angle goal routes to the angle panel (dB ignored)");
+
+  check(altawrGoalPanelLabel(kLinear) == QStringLiteral("|S|") &&
+            altawrGoalPanelLabel(kDb) == QStringLiteral("|S|, dB") &&
+            altawrGoalPanelLabel(kVswr) == QStringLiteral("VSWR") &&
+            altawrGoalPanelLabel(kVswrDb) == QStringLiteral("VSWR, dB") &&
+            altawrGoalPanelLabel(kAngle) == QStringLiteral("Ang, rad"),
+        "goalvis: the panel labels name the measurement families");
+  check(altawrGoalPanelIsDb(kDb) && altawrGoalPanelIsDb(kVswrDb) &&
+            !altawrGoalPanelIsDb(kLinear) && !altawrGoalPanelIsDb(kVswr) &&
+            !altawrGoalPanelIsDb(kAngle),
+        "goalvis: exactly the two dB panels render on the log axis");
+
+  // Rule -> style (the certified scheme: solid = equal, dashed =
+  // less_than, dash-dot = greater_than).
+  check(altawrGoalRuleStyle(AltawrRunoptRule::Equal) == 0,
+        "goalvis: the equal rule draws the solid target line");
+  check(altawrGoalRuleStyle(AltawrRunoptRule::LessThan) == 1,
+        "goalvis: the less_than rule draws the dashed target line");
+  check(altawrGoalRuleStyle(AltawrRunoptRule::GreaterThan) == 3,
+        "goalvis: the greater_than rule draws the dash-dot target line");
+
+  // The palette: stable, distinct, wrapping at six.
+  check(altawrGoalColor(0) != altawrGoalColor(1) &&
+            altawrGoalColor(1) != altawrGoalColor(2) &&
+            altawrGoalColor(4) != altawrGoalColor(5),
+        "goalvis: the palette entries are distinct");
+  check(altawrGoalColor(6) == altawrGoalColor(0),
+        "goalvis: the palette wraps at six with a stable order");
+
+  // The legend labels: the certified task spelling for the dB goal.
+  AltawrRunoptGoal dbGoal;
+  dbGoal.db = true;
+  dbGoal.rowPort = 2;
+  dbGoal.columnPort = 1;
+  dbGoal.rule = AltawrRunoptRule::LessThan;
+  dbGoal.target = -40.0;
+  dbGoal.weight = 2.0;
+  check(altawrGoalLegendLabel(dbGoal, 0) ==
+            QStringLiteral("G1: DB(|S(2,1)|) < -40 dB (weight 2)"),
+        "goalvis: the dB goal legend label spells the task's example");
+  check(altawrGoalLegendLabel(defaultGoal(), 0) ==
+            QStringLiteral("G1: |S(1,1)| = 0 (weight 1)"),
+        "goalvis: the default goal's legend label carries the equal glyph");
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::GreaterThan;
+  vswrGoal.target = 1.5;
+  check(altawrGoalLegendLabel(vswrGoal, 1) ==
+            QStringLiteral("G2: VSWR(1) > 1.5 (weight 1)"),
+        "goalvis: the VSWR goal's legend label carries the greater glyph");
+  AltawrRunoptGoal angleGoal;
+  angleGoal.kind = AltawrRunoptGoalKind::Angle;
+  angleGoal.columnPort = 2;
+  angleGoal.target = 0.5;
+  check(altawrGoalLegendLabel(angleGoal, 2) ==
+            QStringLiteral("G3: Ang(S(1,2)) = 0.5 rad (weight 1)"),
+        "goalvis: the angle goal's legend label carries the rad unit");
+  check(altawrGoalMeasurementSpelling(dbGoal) ==
+            QStringLiteral("DB(|S(2,1)|)"),
+        "goalvis: the measurement spelling matches the summary's form");
+
+  // The target-line coordinates: flat, sloped, and the degenerate slope.
+  AltawrRunoptGoal flat;
+  flat.target = 0.25;
+  const AltawrGoalTargetLine flatLine =
+      altawrGoalTargetLine(flat, 1.0e8, 5.0e8);
+  check(flatLine.x1 == 1.0e8 && flatLine.x2 == 5.0e8 &&
+            flatLine.y1 == 0.25 && flatLine.y2 == 0.25,
+        "goalvis: a flat goal's target line is horizontal over the grid");
+  AltawrRunoptGoal sloped;
+  sloped.target = -10.0;
+  sloped.slopedTarget = true;
+  sloped.targetStop = -40.0;
+  const AltawrGoalTargetLine slopedLine =
+      altawrGoalTargetLine(sloped, 1.0e8, 5.0e8);
+  check(slopedLine.x1 == 1.0e8 && slopedLine.x2 == 5.0e8 &&
+            slopedLine.y1 == sloped.target &&
+            slopedLine.y2 == sloped.targetStop,
+        "goalvis: a sloped goal's line endpoints carry target and "
+        "target_stop");
+  AltawrRunoptGoal degenerate = sloped;
+  degenerate.targetStop = degenerate.target;
+  const AltawrGoalTargetLine degenerateLine =
+      altawrGoalTargetLine(degenerate, 1.0e8, 5.0e8);
+  check(degenerateLine.y1 == degenerateLine.y2,
+        "goalvis: a degenerate slope (stop == target) is horizontal");
+
+  // The panel-unit target conversion: dB panels spell 10^(target/20),
+  // every other panel takes the base-unit target verbatim.
+  check(std::abs(altawrGoalTargetDatasetValue(dbGoal, -40.0) - 0.01) < 1e-18,
+        "goalvis: a -40 dB target spells as the 0.01 linear magnitude");
+  check(std::abs(altawrGoalTargetDatasetValue(flat, 0.25) - 0.25) < 1e-18,
+        "goalvis: a linear target spells verbatim");
+  AltawrRunoptGoal vswrDbGoal = vswrGoal;
+  vswrDbGoal.db = true;
+  check(std::abs(altawrGoalTargetDatasetValue(vswrDbGoal, 20.0) - 10.0) <
+            1e-12,
+        "goalvis: a +20 dB VSWR target spells as the 10x VSWR magnitude");
+
+  // The measured-curve samples: |S|, the clamped VSWR, the wrapped angle.
+  AltawrRunoptGoal magnitudeGoal; // |S(1,1)|
+  check(altawrGoalPanelMeasurement(magnitudeGoal, {3.0, 4.0}) == 5.0,
+        "goalvis: the magnitude family spells |S| = 5 for {3,4j}");
+  AltawrRunoptGoal vswrMeasurement;
+  vswrMeasurement.kind = AltawrRunoptGoalKind::Vswr;
+  check(std::abs(altawrGoalPanelMeasurement(vswrMeasurement, {0.5, 0.0}) -
+                 3.0) < 1e-15,
+        "goalvis: the VSWR of |S| = 0.5 is exactly 3");
+  check(std::abs(altawrGoalPanelMeasurement(vswrMeasurement, {0.2, 0.0}) -
+                 1.5) < 1e-15,
+        "goalvis: the VSWR of |S| = 0.2 is exactly 1.5");
+  check(altawrGoalPanelMeasurement(vswrMeasurement, {1.0, 0.0}) == 1.0e15,
+        "goalvis: |S| = 1 clamps to the positive +1e15 VSWR bound");
+  check(std::abs(altawrGoalPanelMeasurement(vswrMeasurement, {1.2, 0.0}) +
+                 11.0) < 1e-12,
+        "goalvis: |S| > 1 keeps the core's negative VSWR ratio");
+  AltawrRunoptGoal angleMeasurement;
+  angleMeasurement.kind = AltawrRunoptGoalKind::Angle;
+  check(std::abs(altawrGoalPanelMeasurement(angleMeasurement, {1.0, 1.0}) -
+                 0.7853981633974483) < 1e-15,
+        "goalvis: the angle of {1,1j} is the wrapped pi/4");
+  check(std::abs(altawrGoalPanelMeasurement(angleMeasurement, {-1.0, 0.0}) -
+                 3.141592653589793) < 1e-15,
+        "goalvis: the angle of {-1,0} is exactly pi (the wrap boundary)");
+
+  // The sample routing: VSWR reads the row port (the column is ignored),
+  // the other families read S(row,column).
+  const std::complex<double> s11{1.0, 0.0};
+  const std::complex<double> s21{2.0, 0.0};
+  const std::complex<double> s12{3.0, 0.0};
+  const std::complex<double> s22{4.0, 0.0};
+  AltawrRunoptGoal vswrRow2 = vswrMeasurement;
+  vswrRow2.rowPort = 2;
+  vswrRow2.columnPort = 5; // ignored for the VSWR families
+  check(altawrGoalSample(vswrRow2, s11, s21, s12, s22) == s22,
+        "goalvis: a VSWR(2) goal reads S(2,2) ignoring the column port");
+  AltawrRunoptGoal mag21;
+  mag21.rowPort = 2;
+  mag21.columnPort = 1;
+  check(altawrGoalSample(mag21, s11, s21, s12, s22) == s21,
+        "goalvis: an |S(2,1)| goal reads S(2,1)");
+  check(altawrGoalHasPlottableSample(vswrRow2) &&
+            altawrGoalHasPlottableSample(mag21),
+        "goalvis: the VSWR row gate is the row port alone");
+  AltawrRunoptGoal vswrRow3 = vswrRow2;
+  vswrRow3.rowPort = 3;
+  check(!altawrGoalHasPlottableSample(vswrRow3),
+        "goalvis: a VSWR goal beyond the two-port grid plots no curve");
+  AltawrRunoptGoal mag13;
+  mag13.columnPort = 3;
+  check(!altawrGoalHasPlottableSample(mag13),
+        "goalvis: a goal beyond the two-port grid draws no measured curve");
+
+  // The measured-curve variable names.
+  check(altawrGoalCurveVariable(dbGoal, QStringLiteral(".live")) ==
+            QStringLiteral("S[2,1].live"),
+        "goalvis: the magnitude curve variable is the S spelling");
+  check(altawrGoalCurveVariable(vswrGoal, QStringLiteral(".opt_before")) ==
+            QStringLiteral("vswr1.opt_before"),
+        "goalvis: the VSWR curve variable names the row port");
+  check(altawrGoalCurveVariable(angleGoal, QStringLiteral(".live")) ==
+            QStringLiteral("ang[1,2].live"),
+        "goalvis: the angle curve variable names the ports");
+
+  // The kind routing of a mixed goal list.
+  const QList<AltawrRunoptGoal> mixed = {defaultGoal(), dbGoal, vswrGoal,
+                                         angleGoal};
+  check(altawrGoalIndicesForPanel(kLinear, mixed) == QList<int>{0},
+        "goalvis: the linear panel routes the |S| goal");
+  check(altawrGoalIndicesForPanel(kDb, mixed) == QList<int>{1},
+        "goalvis: the dB panel routes the DB(|S|) goal");
+  check(altawrGoalIndicesForPanel(kVswr, mixed) == QList<int>{2},
+        "goalvis: the VSWR panel routes the VSWR goal");
+  check(altawrGoalIndicesForPanel(kAngle, mixed) == QList<int>{3},
+        "goalvis: the angle panel routes the angle goal");
+  check(!altawrPanelHasGoals(kVswrDb, mixed),
+        "goalvis: a family without goals builds no panel");
+
+  // The target blocks: global goal numbering, dataset-unit values,
+  // sloped endpoints.
+  QString blocks;
+  QString gvError;
+  AltawrRunoptGoal slopedGoal = sloped;
+  slopedGoal.db = true; // the dB panel conversion applies to the slope too
+  const QList<AltawrRunoptGoal> blockGoals = {flat, slopedGoal};
+  check(altawrGoalTargetBlocksText(kLinear, blockGoals, 1.0e8, 5.0e8,
+                                   &blocks, &gvError),
+        "goalvis: the linear target blocks build: " +
+            gvError.toStdString());
+  checkContains(blocks, "<indep goalfreq1 3>",
+                "goalvis: the first target block owns its three-point "
+                "independent variable (the collinear middle point keeps "
+                "the line drawable)");
+  checkContains(blocks, "<dep goal.1.target goalfreq1>",
+                "goalvis: the first target block spells the global goal "
+                "number");
+  checkContains(blocks, "+2.50000000000000000e-01",
+                "goalvis: the flat target's value is spelled at all three "
+                "collinear points");
+  // A kind's target blocks carry only the routed goals (the flat linear
+  // goal stays off the dB blocks).
+  check(altawrGoalTargetBlocksText(kDb, blockGoals, 1.0e8, 5.0e8, &blocks,
+                                   &gvError),
+        "goalvis: the dB blocks build for the routed sloped goal");
+  check(!blocks.contains(QLatin1String("goal.1.target")),
+        "goalvis: the dB blocks skip the unrouted linear goal");
+  const QString slopedStopExpected = QString::number(
+      altawrGoalTargetDatasetValue(slopedGoal, slopedGoal.targetStop), 'e', 17);
+  checkContains(blocks, slopedStopExpected.toStdString(),
+                "goalvis: the sloped -40 dB stop spells as the 0.01 linear "
+                "magnitude: " + slopedStopExpected.toStdString());
+  // A non-finite target fails fast naming the goal.
+  AltawrRunoptGoal nanGoal = flat;
+  nanGoal.target = std::nan("");
+  gvError.clear();
+  check(!altawrGoalTargetBlocksText(kLinear, {nanGoal}, 1.0e8, 5.0e8,
+                                    &blocks, &gvError),
+        "goalvis: a non-finite target rejects the target blocks");
+  checkContains(gvError, "non-finite target",
+                "goalvis: the target error names the rule");
+
+  // The panel dataset builder: curves + targets, stages, fail-fasts.
+  AltawrRunoptSCurves before;
+  AltawrRunoptSCurves after;
+  makePlotCurves(&before, &after);
+  AltawrGoalPanelStage beforeStage;
+  beforeStage.curves = &before;
+  beforeStage.variableSuffix = QStringLiteral(".opt_before");
+  AltawrGoalPanelStage afterStage;
+  afterStage.curves = &after;
+  afterStage.variableSuffix = QStringLiteral(".opt_after");
+  const QList<AltawrRunoptGoal> vswrGoals = {vswrGoal};
+  QString dataset;
+  check(altawrGoalPanelDatasetText(kVswr, vswrGoals, 1.0e6, 3.0e6,
+                                   {beforeStage, afterStage}, &dataset,
+                                   &gvError),
+        "goalvis: the VSWR panel dataset builds: " + gvError.toStdString());
+  checkContains(dataset, "<indep frequency 3>",
+                "goalvis: the panel dataset spans the curve grid");
+  checkContains(dataset, "<dep vswr1.opt_before frequency>",
+                "goalvis: the before stage's VSWR curve is a dep block");
+  checkContains(dataset, "<dep vswr1.opt_after frequency>",
+                "goalvis: the after stage's VSWR curve is a dep block");
+  checkContains(dataset, "<dep goal.1.target goalfreq1>",
+                "goalvis: the target block rides the panel dataset");
+  // The VSWR curve block carries one clamped-VSWR sample per grid point.
+  {
+    const QString block = dataset.mid(
+        dataset.indexOf(QLatin1String("<dep vswr1.opt_before frequency>")));
+    const QString body = block.left(block.indexOf(QLatin1String("</dep>")));
+    int samples = 0;
+    for(const QString& line : body.split(QLatin1Char('\n'))) {
+      if(line.trimmed().startsWith(QLatin1Char('+')) ||
+          line.trimmed().startsWith(QLatin1Char('-')) ||
+          line.trimmed().startsWith(QLatin1Char('0')) ||
+          line.trimmed().startsWith(QLatin1Char('1'))) {
+        ++samples;
+      }
+    }
+    check(samples == before.points.size(),
+          "goalvis: the VSWR curve block carries one sample per point");
+  }
+
+  // Without curve data the two-point run grid backs the panel.
+  QString bare;
+  check(altawrGoalPanelDatasetText(kVswr, vswrGoals, 1.0e6, 3.0e6, {},
+                                   &bare, &gvError),
+        "goalvis: the curve-free panel dataset builds");
+  checkContains(bare, "<indep frequency 2>",
+                "goalvis: the curve-free panel spans the run grid");
+  check(!bare.contains("<dep vswr1"),
+        "goalvis: a curve-free panel spells no measured curves");
+
+  // A goals-without-plottable-samples panel spells targets only.
+  AltawrRunoptGoal farGoal = dbGoal;
+  farGoal.rowPort = 3;
+  farGoal.columnPort = 3;
+  QString farDataset;
+  check(altawrGoalPanelDatasetText(kDb, {farGoal}, 1.0e6, 3.0e6,
+                                   {beforeStage}, &farDataset, &gvError),
+        "goalvis: an out-of-range goal still builds its panel dataset");
+  checkContains(farDataset, "<dep goal.1.target goalfreq1>",
+                "goalvis: the out-of-range goal's target line still draws");
+  check(!farDataset.contains("<dep S[3,3]"),
+        "goalvis: the out-of-range goal spells no measured curve");
+
+  // Named fail-fasts: no routed goals, a non-ascending grid, disagreeing
+  // stage grids, non-finite curve data.
+  gvError.clear();
+  check(!altawrGoalPanelDatasetText(kAngle, vswrGoals, 1.0e6, 3.0e6, {},
+                                    &dataset, &gvError),
+        "goalvis: a panel without routed goals is rejected");
+  checkContains(gvError, "no routed goals",
+                "goalvis: the routing error names the state");
+  AltawrRunoptSCurves unordered = before;
+  unordered.points[1].frequencyHz = unordered.points[0].frequencyHz;
+  AltawrGoalPanelStage unorderedStage;
+  unorderedStage.curves = &unordered;
+  unorderedStage.variableSuffix = QStringLiteral(".opt_before");
+  gvError.clear();
+  check(!altawrGoalPanelDatasetText(kVswr, vswrGoals, 1.0e6, 3.0e6,
+                                    {unorderedStage}, &dataset, &gvError),
+        "goalvis: a non-ascending curve grid is rejected");
+  checkContains(gvError, "not strictly ascending",
+                "goalvis: the grid error names the rule");
+  AltawrRunoptSCurves shortAfter = after;
+  shortAfter.points.removeLast();
+  AltawrGoalPanelStage shortStage;
+  shortStage.curves = &shortAfter;
+  shortStage.variableSuffix = QStringLiteral(".opt_after");
+  gvError.clear();
+  check(!altawrGoalPanelDatasetText(kVswr, vswrGoals, 1.0e6, 3.0e6,
+                                    {beforeStage, shortStage}, &dataset,
+                                    &gvError),
+        "goalvis: disagreeing stage grids are rejected");
+  checkContains(gvError, "grids disagree",
+                "goalvis: the stage error names the mismatch");
+}
+
+// The acceptance dry-run of the G1 slice (headless): the synthetic
+// optimization run of the user scenario — a small LPF, three goals of
+// different kinds (linear |S|, dB |S|, VSWR), live monitoring at K=1 —
+// asserting the plotted data structures: the cost curve matches the
+// committed evaluations, the goal-panel datasets carry the goal target
+// coordinates of the run's goal definitions, and the report carries the
+// goal definitions + grid the final views draw from.
+
+void runAcceptanceDryRun(const QString& runoptPath)
+{
+  AltawrMonitorSetup setup;
+  setup.enabled = true;
+  setup.everyEvaluations = 1;
+  setup.plotBestCost = true;
+  setup.plotScatter = true;
+  setup.plotSCurves = true;
+
+  const QString schText = readText(runoptPath);
+  AltawrRunoptPreflight preflight;
+  QString preflightError;
+  check(altawrPreflightRunopt(schText, QLatin1String(RunoptFixtureName),
+                              &preflight, &preflightError),
+        "acceptance: the pre-flight succeeds: " +
+            preflightError.toStdString());
+
+  AltawrRunoptRequest request;
+  request.schematicPath = runoptPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  AltawrRunoptGoal linearGoal = defaultGoal(); // |S(1,1)| equal 0
+  AltawrRunoptGoal dbGoal;
+  dbGoal.db = true;
+  dbGoal.rowPort = 2;
+  dbGoal.columnPort = 1;
+  dbGoal.rule = AltawrRunoptRule::LessThan;
+  dbGoal.target = -20.0;
+  dbGoal.weight = 2.0;
+  AltawrRunoptGoal vswrGoal;
+  vswrGoal.kind = AltawrRunoptGoalKind::Vswr;
+  vswrGoal.rule = AltawrRunoptRule::LessThan;
+  vswrGoal.target = 1.5;
+  request.goals = {linearGoal, dbGoal, vswrGoal};
+  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic; feed
+                                                   // carries engine S
+  request.monitor = setup;
+  request.maxEvals = 24;
+
+  QList<AltawrMonitorSnapshot> snapshots;
+  const AltawrMonitorSink sink =
+      [&snapshots](const AltawrMonitorSnapshot& snapshot) {
+        snapshots.append(snapshot);
+      };
+  AltawrRunoptReport report;
+  QString error;
+  check(altawrRunOptimization(request, &report, &error, {}, sink),
+        "acceptance: the monitored run succeeds: " + error.toStdString());
+  check(snapshots.size() == static_cast<int>(report.evaluations) + 1,
+        "acceptance: K=1 publishes at every commit plus one flush (got " +
+            QString::number(snapshots.size()).toStdString() + " of " +
+            QString::number(report.evaluations).toStdString() + ")");
+  check(!snapshots.isEmpty() && snapshots.back().finalFlush,
+        "acceptance: the last publish is the documented completion flush");
+
+  // The report carries the goal definitions and the grid the views draw.
+  check(report.goals.size() == 3 && report.goals.at(1).db &&
+            report.goals.at(2).kind == AltawrRunoptGoalKind::Vswr,
+        "acceptance: the report carries the run's goal definitions");
+  check(report.goals.at(1).target == -20.0 &&
+            report.goals.at(1).weight == 2.0,
+        "acceptance: the report goal fields mirror the request");
+  check(report.gridStartHz == request.gridStartHz &&
+            report.gridStopHz == request.gridStopHz,
+        "acceptance: the report carries the run grid");
+  check(report.goalCosts.size() == 3,
+        "acceptance: the report lists the per-goal costs");
+
+  // The Objective panel's cost curve matches the committed evaluations:
+  // every committed grid evaluation carries its total cost, the scatter is
+  // the 1..N index sequence, and the best-so-far curve ends at the run's
+  // best cost.
+  const AltawrMonitorSnapshot& last = snapshots.back();
+  check(last.scatterCurve.size() == static_cast<int>(report.evaluations),
+        "acceptance: the scatter collects exactly the committed "
+        "evaluations (got " +
+            QString::number(last.scatterCurve.size()).toStdString() + ")");
+  bool ascending = true;
+  for(int index = 0; index < last.scatterCurve.size(); ++index) {
+    if(last.scatterCurve.at(index).x != static_cast<double>(index + 1)) {
+      ascending = false;
+    }
+  }
+  check(ascending, "acceptance: the scatter x values are the 1..N commit "
+                   "sequence");
+  check(last.hasBest && std::abs(last.bestCostCurve.back().y -
+                                 report.bestCost) < 1e-15,
+        "acceptance: the best-cost curve ends at the run's best cost");
+  bool bestNonIncreasing = true;
+  for(int index = 1; index < last.bestCostCurve.size(); ++index) {
+    if(last.bestCostCurve.at(index).y >
+        last.bestCostCurve.at(index - 1).y) {
+      bestNonIncreasing = false;
+    }
+  }
+  check(bestNonIncreasing,
+        "acceptance: the best-so-far cost curve never increases");
+
+  // The goal-panel datasets of the final snapshot: per-goal target
+  // coordinates matching the goal definitions, on the goals' panels.
+  const AltawrGoalPanelStage liveStage = [&]() {
+    AltawrGoalPanelStage stage;
+    stage.curves = &last.bestSCurves;
+    stage.variableSuffix = QStringLiteral(".live");
+    return stage;
+  }();
+  const QList<AltawrGoalPanelKind> panelKinds = {
+      AltawrGoalPanelKind::SMagnitudeLinear, AltawrGoalPanelKind::SMagnitudeDb,
+      AltawrGoalPanelKind::VswrLinear};
+  for(const AltawrGoalPanelKind kind : panelKinds) {
+    QString dataset;
+    QString datasetError;
+    check(altawrGoalPanelDatasetText(kind, report.goals, report.gridStartHz,
+                                     report.gridStopHz, {liveStage},
+                                     &dataset, &datasetError),
+          "acceptance: the live panel dataset builds: " +
+              datasetError.toStdString());
+    if(kind == AltawrGoalPanelKind::SMagnitudeLinear) {
+      checkContains(dataset, "<dep goal.1.target goalfreq1>",
+                    "acceptance: the |S| goal's target line rides its "
+                    "panel dataset");
+      checkContains(dataset, "+0.00000000000000000e+00",
+                    "acceptance: the |S| goal's target 0 is spelled");
+    } else if(kind == AltawrGoalPanelKind::SMagnitudeDb) {
+      checkContains(dataset, "<dep goal.2.target goalfreq2>",
+                    "acceptance: the DB(|S|) goal's target line rides its "
+                    "panel dataset");
+      checkContains(dataset,
+                    QString::number(std::pow(10.0, -20.0 / 20.0), 'e', 17)
+                        .toStdString(),
+                    "acceptance: the -20 dB target spells as the 0.1 "
+                    "linear magnitude");
+      checkContains(dataset, "<dep S[2,1].live frequency>",
+                    "acceptance: the dB goal's measured curve rides the "
+                    "same panel");
+    } else {
+      checkContains(dataset, "<dep goal.3.target goalfreq3>",
+                    "acceptance: the VSWR goal's target line rides its "
+                    "panel dataset");
+      checkContains(dataset, "1.50000000000000000e+00",
+                    "acceptance: the VSWR target 1.5 is spelled");
+      checkContains(dataset, "<dep vswr1.live frequency>",
+                    "acceptance: the VSWR goal's measured curve rides the "
+                    "same panel");
+    }
+  }
+
+  // The live window with the run's goals (offscreen): the painted view is
+  // non-blank and carries the first goal's palette pixels (the target
+  // lines), the status line updates, and the completion transition fills
+  // the per-goal chips with the final costs.
+  AltawrMonitorDialog dialog(setup, request.goals, request.gridStartHz,
+                             request.gridStopHz, nullptr);
+  dialog.setObjectName(QStringLiteral("altawrAcceptanceDialog"));
+  dialog.resize(715, 900);
+  dialog.show();
+  dialog.publishSnapshot(last);
+  QEventLoop loop;
+  QTimer::singleShot(50, &loop, &QEventLoop::quit);
+  loop.exec();
+  auto* statusLabel =
+      dialog.findChild<QLabel*>(QStringLiteral("altawrMonitorStatusLabel"));
+  check(statusLabel != nullptr &&
+            statusLabel->text().contains(
+                QString::number(report.evaluations)),
+        "acceptance: the status line names the final evaluation count");
+  // Render the bare plot widget (no legend chips): the goal-palette pixels
+  // can only come from the goal target lines themselves.
+  auto* plotWidget =
+      dialog.findChild<QWidget*>(QStringLiteral("altawrMonitorPlot"));
+  check(plotWidget != nullptr,
+        "acceptance: the live plot widget exists");
+  QImage image(715, 1 + 3 * 280 + 20, QImage::Format_ARGB32);
+  image.fill(0xffffffff);
+  if(plotWidget != nullptr) plotWidget->render(&image);
+  int dark = 0;
+  int goalColor = 0;
+  for(int y = 0; y < image.height(); ++y) {
+    for(int x = 0; x < image.width(); ++x) {
+      const QRgb pixel = image.pixel(x, y);
+      if(qGray(pixel) < 128) ++dark;
+      // The first goal's palette color (0xe06000 orange): its target line
+      // is the only orange element of the |S| panel.
+      if(qRed(pixel) >= 200 && qGreen(pixel) >= 70 && qGreen(pixel) <= 130 &&
+          qBlue(pixel) <= 70) {
+        ++goalColor;
+      }
+    }
+  }
+  check(dark > 500, "acceptance: the painted live window is non-blank");
+  check(goalColor > 5,
+        "acceptance: the painted window carries the goal-1 target line "
+        "pixels (widget-level, no legend chips)");
+  dialog.showFinalResults(report);
+  check(dialog.isVisible(),
+        "acceptance: the window stays open as the results view");
+  auto* legend =
+      dialog.findChild<QWidget*>(QStringLiteral("altawrObjectiveGoalLegend"));
+  check(legend != nullptr, "acceptance: the Objective goal legend exists");
+  bool costShown = false;
+  if(legend != nullptr) {
+    for(const QLabel* label : legend->findChildren<QLabel*>()) {
+      if(label->text().contains(QStringLiteral("cost"))) {
+        costShown = true;
+      }
+    }
+  }
+  check(costShown,
+        "acceptance: the completion fills the goal chips with the final "
+        "costs");
 }
 
 int main(int argc, char* argv[])
@@ -2695,6 +3361,8 @@ int main(int argc, char* argv[])
   runMonitorOffIsZeroOverhead(runoptPath);
   runMonitorLiveRunThrough(runoptPath);
   runMonitorDialogSmoke();
+  runGoalVisMapping();
+  runAcceptanceDryRun(runoptPath);
 
   if(failures != 0) {
     std::printf("altawr_runopt_test: %d/%d checks FAILED\n", failures,
@@ -2712,8 +3380,14 @@ int main(int argc, char* argv[])
               "precedence project > QSettings > defaults, corrupt-file "
               "warning, save -> reopen -> identical-plan chain), fail-fasts "
               "incl. per-row goal validation, before/after S curves vs the "
-              "engine, dB conversion, dataset writer, results-view smoke, "
-              "algorithm list)\n",
+              "engine, dB conversion, dataset writer, results-view smoke "
+              "with goal visualization, algorithm list, G1 goal->visual "
+              "mapping (kind->panel, rule->style, legend labels, target "
+              "lines incl. sloped, panel-unit conversion, clamped VSWR/"
+              "angle samples, panel dataset builder), acceptance dry-run "
+              "(cost curve vs committed evaluations, goal target "
+              "coordinates on the run's goal panels, live window with goal "
+              "chips))\n",
               checks);
   return 0;
 }

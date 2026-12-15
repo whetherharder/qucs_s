@@ -25,16 +25,24 @@
 #define QUCS_ALTAWR_RESULTVIEW_HPP
 
 #include "diagrams/rectdiagram.h"
+#include "qucs-altawr-goalvis.hpp"
 #include "qucs-altawr-resultplot.hpp"
 #include "qucs-altawr-runopt.hpp"
 
 #include <QTemporaryDir>
 #include <QWidget>
 
+#include <memory>
+#include <vector>
+
 // The plot host of the results dialog: renders the eight before/after
-// S-parameter magnitude curves with a native RectDiagram. The dataset file
-// backing the graphs lives in a private temporary directory for this
-// widget's lifetime.
+// S-parameter magnitude curves with a native RectDiagram, plus the G1 goal
+// visualization — each goal's target line on its measurement-family panel
+// (dB |S| goals and linear |S| goals on the main panel per the display
+// mode, VSWR/VSWR-dB/Angle goals on their own stacked panels with the
+// before/after measured curves), styled by the rule and colored by the
+// goal palette of qucs-altawr-goalvis. The dataset files backing the
+// graphs live in a private temporary directory for this widget's lifetime.
 class AltawrResultPlotWidget : public QWidget {
   Q_OBJECT
  public:
@@ -48,19 +56,48 @@ class AltawrResultPlotWidget : public QWidget {
   bool setCurves(const AltawrRunoptSCurves& before,
                  const AltawrRunoptSCurves& after, QString* error);
 
+  // The G1 goal visualization: stores the run's goal definitions and the
+  // run grid, appends the goal target lines onto the main panel per the
+  // display mode and builds the VSWR/VSWR-dB/Angle goal panels (before/
+  // after measured curves + target lines). Call after setCurves; a failure
+  // names its panel-local error while the main panel keeps plotting.
+  bool setGoals(const QList<AltawrRunoptGoal>& goals, double gridStartHz,
+                double gridStopHz, QString* error);
+
   // Switches the magnitude display: dB (logarithmic axis with dB tick
   // labels, the diagram layer's Axis::dbUnits) or linear (linear axis, |S|).
+  // The main panel's goal target lines follow the mode: dB goals draw in
+  // the dB display, linear goals in the linear display.
   void setMode(Mode mode);
 
  protected:
   void paintEvent(QPaintEvent* event) override;
 
  private:
+  struct GoalPanel {
+    AltawrGoalPanelKind kind;
+    std::unique_ptr<RectDiagram> diagram;
+  };
+
+  // Rewrites the main panel's dataset (the legacy before/after layout plus
+  // the current mode's goal target blocks) and reloads the graphs.
+  bool rebuildMainDataset(QString* error);
+  // Creates the graph list of the main panel (the eight before/after
+  // curves plus the current mode's goal target lines).
+  void buildMainGraphs();
+  // Recomputes the main panel's axis configuration from the display mode.
   void rebuildGraphData();
 
   RectDiagram diagram;
   QTemporaryDir temporaryDirectory;
   Mode mode = Mode::Db;
+  AltawrRunoptSCurves curvesBefore_;
+  AltawrRunoptSCurves curvesAfter_;
+  bool curvesStored_ = false;
+  QList<AltawrRunoptGoal> goals_;
+  double gridStartHz_ = 0.0;
+  double gridStopHz_ = 0.0;
+  std::vector<GoalPanel> goalPanels; // the VSWR/VSWR-dB/Angle kind panels
 };
 
 // Stores the last optimization results of a project, in memory only. The

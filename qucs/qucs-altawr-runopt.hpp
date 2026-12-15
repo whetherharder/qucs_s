@@ -97,6 +97,12 @@ enum class AltawrRunoptGoalKind {
 // One goal of the run (the multi-goal extension of the Goal section). Ports
 // are one-based S(i,j) matrix indices; the VSWR family reads |S_row,row| and
 // ignores columnPort exactly like AWR ignores the second VSWR argument.
+// The sloped-target members are the GUI-slice G1 visualization capability
+// (the target line interpolates target -> targetStop over the goal window
+// on the plot panels): the Run dialog cannot create sloped goals yet and
+// the e2e core's goal config carries flat targets only, so a sloped goal
+// in a request would run as its flat start target — the members default to
+// the flat case and every certified request shape is unchanged.
 struct AltawrRunoptGoal {
   AltawrRunoptGoalKind kind = AltawrRunoptGoalKind::SMagnitude;
   bool db = false;
@@ -105,6 +111,8 @@ struct AltawrRunoptGoal {
   AltawrRunoptRule rule = AltawrRunoptRule::Equal;
   double target = 0.0;
   double weight = 1.0;
+  bool slopedTarget = false; // target interpolates to targetStop (G1 visual)
+  double targetStop = 0.0;   // target at the goal window stop (sloped only)
 };
 
 // Validates the goal rows before any run: fail-fast per row (the error names
@@ -235,6 +243,14 @@ struct AltawrRunoptReport {
   double bestCost = 0.0;
   quint64 evaluations = 0;
   QList<AltawrRunoptGoalCost> goalCosts;      // per-goal costs, in goal order
+  // The goal definitions of the run, in goal order (the G1 goal-visualization
+  // slice): the results view and the live window's final panel draw each
+  // goal's target line from these, over the run grid below (every goal
+  // window covers the whole run grid). Filled by the orchestration from the
+  // request; empty only for reports built outside a run (tests).
+  QList<AltawrRunoptGoal> goals;
+  double gridStartHz = 0.0; // the run grid the goals' windows cover
+  double gridStopHz = 0.0;
   QList<AltawrRunoptChange> changes;          // old -> new, with units
   QList<AltawrUnmatchedElement> unmatched;    // elements that could not apply
   // The initial-value and best-value S curves of the run, evaluated on the

@@ -2108,7 +2108,9 @@ bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
   AltawrMonitorDialog* live = nullptr;
   if(request.monitor.enabled &&
      altawrValidateMonitorSetup(request.monitor, error)) {
-    live = new AltawrMonitorDialog(request.monitor, app);
+    live = new AltawrMonitorDialog(request.monitor, request.goals,
+                                   request.gridStartHz, request.gridStopHz,
+                                   app);
     live->show();
   }
   if(liveOut != nullptr) {
