@@ -48,6 +48,8 @@
 //                state.
 
 #include "qucs-altawr-bridge.hpp"
+#include "qucs-altawr-monitordialog.hpp"
+#include "qucs-altawr-monitor.hpp"
 #include "qucs-altawr-optsetup.hpp"
 #include "qucs-altawr-resultplot.hpp"
 #include "qucs-altawr-resultview.hpp"
@@ -62,6 +64,7 @@
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -70,6 +73,7 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 
 #include <core/canonical_json_importer.hpp>
 #include <engine/awr_closed_form.hpp>
@@ -2223,6 +2227,423 @@ void runOptSetupPrecedence(const QString& schPath)
 
 } // namespace
 
+
+// --- run-monitor extension --------------------------------------------------
+//
+// The live monitoring configuration surface and its pure logic: the
+// parallel-execution request fields map onto the e2e core (the validation
+// fail-fasts mirror the core's named rules), the throttled accumulator
+// publishes exactly at the configured evaluation multiples plus one
+// completion flush, the free/costly plot modes differ only in what the
+// snapshot carries, monitoring OFF keeps the whole layer out of the run,
+// and the live window receives the marshalled snapshots (offscreen queued
+// delivery) and remains the results view on completion.
+
+void runParallelConfigValidation()
+{
+  AltawrRunoptRequest request;
+  request.algorithm = AltawrRunoptAlgorithm::Multistart;
+  request.workers = 2;
+  request.freqThreads = 2;
+  QString error;
+  check(altawrValidateParallelConfig(request, &error),
+        "parallel: the 2x2 explicit product validates: " +
+            error.toStdString());
+
+  // The P_total budget rule: freq_threads above the worker budget fails
+  // fast naming both numbers.
+  request.freqThreads = 4;
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: freq_threads=4 inside worker budget 2 is rejected");
+  checkContains(error, "must not exceed the worker count",
+                "parallel: the P_total error names the rule");
+
+  // Grid ignores the executor layout: any positive pair validates.
+  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  check(altawrValidateParallelConfig(request, &error),
+        "parallel: grid runs any positive pair: " + error.toStdString());
+
+  // The multistart parameters.
+  request.algorithm = AltawrRunoptAlgorithm::Multistart;
+  request.workers = 1;
+  request.freqThreads = 1;
+  request.multistartK = 0;
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: multistart k=0 is rejected");
+  checkContains(error, "start count must be at least one",
+                "parallel: the multistart k error names the field");
+  request.multistartK = 4;
+  request.multistartLocalAlgorithm = QStringLiteral("BOGUS");
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: an unknown multistart local algorithm is rejected");
+  checkContains(error, "LN_SBPLX, LN_NELDERMEAD, or LD_SLSQP",
+                "parallel: the local-algorithm error names the certified set");
+  request.multistartLocalAlgorithm = QStringLiteral("LN_SBPLX");
+
+  // The archipelago parameters.
+  request.algorithm = AltawrRunoptAlgorithm::Archipelago;
+  request.archIslands = 1;
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: archipelago islands=1 is rejected");
+  checkContains(error, "at least two",
+                "parallel: the islands error names the minimum");
+  request.archIslands = 3;
+  request.archGensPerBarrier = 0;
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: archipelago generations=0 is rejected");
+  request.archGensPerBarrier = 2;
+  request.archLocalAlgorithm = QStringLiteral("bogus");
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: an unknown archipelago local algorithm is rejected");
+  checkContains(error, "de or pso_gen",
+                "parallel: the archipelago kernel error names the set");
+  request.archLocalAlgorithm = QStringLiteral("de");
+  request.archPopSizes = {12, 12};
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: a partial population list is rejected");
+  checkContains(error, "exactly one size per island",
+                "parallel: the population list error names the shape");
+  request.archPopSizes = {4, 4, 4};
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: de islands below the five-member minimum are rejected");
+  checkContains(error, "at least five members",
+                "parallel: the kernel minimum is named");
+  request.archPopSizes = {12, 12, 12};
+  check(altawrValidateParallelConfig(request, &error),
+        "parallel: a full-size population list validates: " +
+            error.toStdString());
+  request.archPopSizes.clear();
+
+  // The pagmo seed range.
+  request.algorithm = AltawrRunoptAlgorithm::PagmoSga;
+  request.pagmoSeed = quint64(1) << 32;
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: an out-of-range pagmo seed is rejected");
+  checkContains(error, "32-bit pagmo seed range",
+                "parallel: the pagmo seed error names the range");
+  request.pagmoSeed = 42;
+  check(altawrValidateParallelConfig(request, &error),
+        "parallel: an in-range pagmo seed validates: " + error.toStdString());
+
+  // The monitoring setup: disabled monitoring has no constraints; enabled
+  // monitoring requires a positive update frequency.
+  request.monitor = AltawrMonitorSetup();
+  check(altawrValidateParallelConfig(request, &error),
+        "parallel: disabled monitoring validates: " + error.toStdString());
+  request.monitor.enabled = true;
+  request.monitor.everyEvaluations = 0;
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: enabled monitoring with K=0 is rejected");
+  checkContains(error, "update frequency must be at least one",
+                "parallel: the monitoring error names the frequency");
+}
+
+void runMonitorAccumulatorThrottle()
+{
+  // Throttle exactness: K = 3 publishes exactly at the committed counts
+  // 3, 6, 9 and once more at the documented completion flush.
+  AltawrMonitorSetup setup;
+  setup.enabled = true;
+  setup.everyEvaluations = 3;
+  setup.plotBestCost = true;
+  setup.plotScatter = true;
+  AltawrMonitorAccumulator accumulator(setup);
+
+  AltawrRunoptSCurves bestSCurves;
+  AltawrRunoptSCurves liveSCurves;
+  makeSyntheticCurves(&bestSCurves, &liveSCurves);
+
+  int published = 0;
+  quint64 lastPublishedCount = 0;
+  bool bestCarried = false;
+  for(quint64 index = 1; index <= 10; ++index) {
+    // A deterministic landscape: every third commit improves.
+    const bool improved = (index % 3 == 0);
+    const std::optional<double> cost =
+        (index % 2 == 0) ? std::optional<double>(0.5 * double(index))
+                         : std::nullopt; // odd commits fail
+    AltawrRunoptSCurves evaluationSCurves;
+    const bool carriesSCurves = (index % 2 == 1);
+    if(carriesSCurves) {
+      evaluationSCurves = bestSCurves;
+    }
+    const auto snapshot = accumulator.feed(
+        index, cost.has_value(), cost, improved,
+        improved ? 0.1 * double(index) : 0.3,
+        setup.plotSCurves && carriesSCurves ? &evaluationSCurves : nullptr);
+    if(snapshot.has_value()) {
+      ++published;
+      lastPublishedCount = snapshot->evaluations;
+      check(snapshot->evaluations == index,
+            "monitor: the publish snapshot names the committed count");
+      bestCarried = bestCarried || snapshot->hasBest;
+    }
+  }
+  check(published == 3, "monitor: K=3 publishes exactly at 3/6/9 (got " +
+                            std::to_string(published) + ")");
+  check(lastPublishedCount == 9,
+        "monitor: the last throttled publish sits at count 9");
+  check(bestCarried, "monitor: the improvement chain reaches the snapshots");
+
+  // The completion flush: always published once, flagged, and carrying the
+  // final state.
+  const AltawrMonitorSnapshot flush = accumulator.flush();
+  check(flush.finalFlush, "monitor: the flush snapshot is flagged");
+  check(flush.evaluations == 10,
+        "monitor: the flush carries the final committed count");
+  check(flush.scatterCurve.size() == 5,
+        "monitor: the scatter collects exactly the successful commits");
+  check(flush.bestCostCurve.size() == 3,
+        "monitor: the best curve collects exactly the improving commits");
+  check(flush.bestCostCurve.back().x == 9.0 &&
+            flush.bestCostCurve.back().y == 0.9,
+        "monitor: the best curve ends at the last improvement");
+
+  // K = 1 publishes at every commit.
+  setup.everyEvaluations = 1;
+  AltawrMonitorAccumulator every(setup);
+  int everyPublished = 0;
+  for(quint64 index = 1; index <= 5; ++index) {
+    if(every.feed(index, true, 1.0, false, 2.0, nullptr).has_value()) {
+      ++everyPublished;
+    }
+  }
+  check(everyPublished == 5, "monitor: K=1 publishes at every commit");
+
+  // The S mode: only a plotSCurves setup retains the best commit's curves.
+  setup.everyEvaluations = 1;
+  setup.plotSCurves = true;
+  AltawrMonitorAccumulator sMode(setup);
+  auto first = sMode.feed(1, true, 1.0, true, 1.0, &bestSCurves);
+  check(first.has_value() && first->hasSCurves,
+        "monitor: the S mode carries the best commit's curves");
+  auto second = sMode.feed(2, true, 1.0, false, 1.0, nullptr);
+  check(second.has_value() && second->hasSCurves,
+        "monitor: the S curves of the best commit are retained across "
+        "non-improving commits");
+  AltawrMonitorSetup noS = setup;
+  noS.plotSCurves = false;
+  AltawrMonitorAccumulator plainMode(noS);
+  auto plain = plainMode.feed(1, true, 1.0, true, 1.0, &bestSCurves);
+  check(plain.has_value() && !plain->hasSCurves,
+        "monitor: the S-free mode never carries curves (no marshalling "
+        "cost)");
+}
+
+void runMonitorDatasetWriter()
+{
+  AltawrMonitorSnapshot snapshot;
+  snapshot.evaluations = 4;
+  snapshot.hasBest = true;
+  snapshot.bestCost = 0.2;
+  snapshot.bestCostCurve = {{1.0, 0.5}, {3.0, 0.2}};
+  snapshot.scatterCurve = {{1.0, 0.5}, {2.0, 0.4}, {3.0, 0.2}, {4.0, 0.3}};
+
+  QString text;
+  QString error;
+  check(altawrMonitorCostDatasetText(snapshot, &text, &error),
+        "monitor dataset: the cost dataset builds: " + error.toStdString());
+  checkContains(text, "<indep evaluation 4>",
+                "monitor dataset: the independent variable spans the "
+                "committed evaluations");
+  checkContains(text, "<dep cost.best evaluation>",
+                "monitor dataset: the best-cost curve is a dep block");
+  checkContains(text, "<dep cost.eval evaluation>",
+                "monitor dataset: the scatter is a dep block");
+
+  // Byte stability: identical input, identical bytes.
+  QString text2;
+  check(altawrMonitorCostDatasetText(snapshot, &text2, &error),
+        "monitor dataset: the second build succeeds");
+  check(text == text2, "monitor dataset: identical input builds identical "
+                       "bytes");
+
+  // Named fail-fasts.
+  AltawrMonitorSnapshot empty;
+  check(!altawrMonitorCostDatasetText(empty, &text, &error),
+        "monitor dataset: a snapshot without commits is rejected");
+  checkContains(error, "no successful evaluation yet",
+                "monitor dataset: the empty error names the state");
+  AltawrMonitorSnapshot unordered = snapshot;
+  unordered.scatterCurve[1].x = 3.0; // breaks the ascending index order
+  check(!altawrMonitorCostDatasetText(unordered, &text, &error),
+        "monitor dataset: a non-ascending index list is rejected");
+  checkContains(error, "not strictly ascending",
+                "monitor dataset: the order error names the rule");
+
+  // The live S dataset: the four variables carry the .live suffix.
+  AltawrRunoptSCurves curves;
+  AltawrRunoptSCurves ignored;
+  makeSyntheticCurves(&curves, &ignored);
+  check(altawrMonitorSDatasetText(curves, &text, &error),
+        "monitor dataset: the S dataset builds: " + error.toStdString());
+  checkContains(text, "S[1,1].live", "monitor dataset: the S variables are "
+                                     "spelled live");
+  AltawrRunoptSCurves emptyCurves;
+  check(!altawrMonitorSDatasetText(emptyCurves, &text, &error),
+        "monitor dataset: empty S curves are rejected");
+}
+
+void runMonitorOffIsZeroOverhead(const QString& runoptPath)
+{
+  // Monitoring OFF: the run request carries no enabled monitor setup and
+  // the sink never fires — the run stays the byte-identical legacy path
+  // (the same request shape as the plain happy path).
+  const QString schText = readText(runoptPath);
+  AltawrRunoptPreflight preflight;
+  QString preflightError;
+  check(altawrPreflightRunopt(schText, QLatin1String(RunoptFixtureName),
+                              &preflight, &preflightError),
+        "monitor off: the pre-flight succeeds: " +
+            preflightError.toStdString());
+  AltawrRunoptRequest request;
+  request.schematicPath = runoptPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  request.goals.append(defaultGoal());
+  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.monitor = AltawrMonitorSetup(); // enabled = false
+  bool sinkFired = false;
+  AltawrRunoptReport report;
+  QString error;
+  const bool ok = altawrRunOptimization(
+      request, &report, &error, {},
+      [&sinkFired](const AltawrMonitorSnapshot&) { sinkFired = true; });
+  check(ok, "monitor off: the run succeeds with an off setup: " +
+                error.toStdString());
+  check(!sinkFired, "monitor off: the sink never fires");
+}
+
+void runMonitorLiveRunThrough(const QString& runoptPath)
+{
+  // Monitoring ON through the real in-process run: the throttled snapshots
+  // arrive on the calling thread and the completion flush closes the feed.
+  AltawrMonitorSetup setup;
+  setup.enabled = true;
+  setup.everyEvaluations = 5;
+  setup.plotBestCost = true;
+  setup.plotScatter = true;
+  setup.plotSCurves = true;
+
+  const QString schText = readText(runoptPath);
+  AltawrRunoptPreflight preflight;
+  QString preflightError;
+  check(altawrPreflightRunopt(schText, QLatin1String(RunoptFixtureName),
+                              &preflight, &preflightError),
+        "monitor live: the pre-flight succeeds: " +
+            preflightError.toStdString());
+
+  AltawrRunoptRequest request;
+  request.schematicPath = runoptPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  request.goals.append(defaultGoal());
+  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic; feed
+                                                   // carries the engine S
+  request.monitor = setup;
+  request.maxEvals = 24;
+
+  int publishes = 0;
+  int flushes = 0;
+  quint64 lastEvaluations = 0;
+  bool carriedSCurves = false;
+  const AltawrMonitorSink sink =
+      [&publishes, &flushes, &lastEvaluations,
+       &carriedSCurves](const AltawrMonitorSnapshot& snapshot) {
+        ++publishes;
+        lastEvaluations = snapshot.evaluations;
+        if(snapshot.finalFlush) ++flushes;
+        carriedSCurves = carriedSCurves || snapshot.hasSCurves;
+      };
+  AltawrRunoptReport report;
+  QString error;
+  check(altawrRunOptimization(request, &report, &error, {}, sink),
+        "monitor live: the monitored run succeeds: " + error.toStdString());
+  check(publishes >= 2,
+        "monitor live: the throttle publishes during the run (got " +
+            std::to_string(publishes) + ")");
+  check(flushes == 1, "monitor live: exactly one completion flush");
+  check(lastEvaluations == report.evaluations,
+        "monitor live: the flush names the final committed count");
+  check(carriedSCurves,
+        "monitor live: the feed carries the best commit's S curves");
+}
+
+void runMonitorDialogSmoke()
+{
+  // The live window (offscreen): the queued marshalling delivers the
+  // snapshot to the GUI thread and the plot paints non-blank output; the
+  // completion transition keeps the window open as the results view.
+  AltawrMonitorSetup setup;
+  setup.enabled = true;
+  setup.everyEvaluations = 1;
+  setup.plotBestCost = true;
+  setup.plotScatter = true;
+  setup.plotSCurves = true;
+
+  AltawrMonitorDialog dialog(setup, nullptr);
+  dialog.setObjectName(QStringLiteral("altawrMonitorDialogSmoke"));
+  dialog.show();
+
+  AltawrMonitorSnapshot snapshot;
+  snapshot.evaluations = 3;
+  snapshot.hasBest = true;
+  snapshot.bestCost = 0.25;
+  snapshot.bestCostCurve = {{1.0, 0.5}, {2.0, 0.3}, {3.0, 0.25}};
+  snapshot.scatterCurve = {{1.0, 0.5}, {2.0, 0.4}, {3.0, 0.25}};
+  AltawrRunoptSCurves curves;
+  AltawrRunoptSCurves ignored;
+  makeSyntheticCurves(&curves, &ignored);
+  AltawrRunoptSCurves plotCurves;
+  AltawrRunoptSCurves plotIgnored;
+  makePlotCurves(&plotCurves, &plotIgnored);
+  snapshot.hasSCurves = true;
+  snapshot.bestSCurves = plotCurves;
+
+  dialog.publishSnapshot(snapshot);
+  // The queued connection delivers on the GUI event loop.
+  QEventLoop loop;
+  QTimer::singleShot(50, &loop, &QEventLoop::quit);
+  loop.exec();
+
+  auto* statusLabel =
+      dialog.findChild<QLabel*>(QStringLiteral("altawrMonitorStatusLabel"));
+  check(statusLabel != nullptr, "monitor dialog: the status label exists");
+  check(statusLabel->text().contains(QStringLiteral("3")),
+        "monitor dialog: the delivered snapshot updates the status line");
+
+  // The painted cost plot is non-blank.
+  QImage image(715, 560, QImage::Format_ARGB32);
+  image.fill(0xffffffff);
+  dialog.render(&image);
+  int dark = 0;
+  for(int y = 0; y < image.height(); ++y) {
+    for(int x = 0; x < image.width(); ++x) {
+      if(qGray(image.pixel(x, y)) < 128) ++dark;
+    }
+  }
+  check(dark > 200, "monitor dialog: the painted live plot is non-blank");
+
+  // The completion transition: the window remains the results view — it
+  // stays visible, keeps the live plots and gains the before/after panel.
+  AltawrRunoptReport report;
+  report.engine = QStringLiteral("AwrClosedFormEngine");
+  report.algorithm = QStringLiteral("grid");
+  report.termination = QStringLiteral("grid_exhausted");
+  report.evaluations = 3;
+  report.curvesBefore = plotCurves;
+  report.curvesAfter = plotIgnored;
+  dialog.showFinalResults(report);
+  check(dialog.isVisible(),
+        "monitor dialog: the window stays open as the results view");
+  check(dialog.property("altawrResultDialog").toBool(),
+        "monitor dialog: the window carries the results-dialog property");
+}
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -2268,6 +2689,12 @@ int main(int argc, char* argv[])
   runDatasetWriter();
   runCurveCollectorFailFasts();
   runResultViewSmoke();
+  runParallelConfigValidation();
+  runMonitorAccumulatorThrottle();
+  runMonitorDatasetWriter();
+  runMonitorOffIsZeroOverhead(runoptPath);
+  runMonitorLiveRunThrough(runoptPath);
+  runMonitorDialogSmoke();
 
   if(failures != 0) {
     std::printf("altawr_runopt_test: %d/%d checks FAILED\n", failures,

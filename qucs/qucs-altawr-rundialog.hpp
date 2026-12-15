@@ -42,10 +42,12 @@
 
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPushButton;
 class QSettings;
+class QSpinBox;
 class QTableWidget;
 
 class AltawrRunDialog : public QDialog {
@@ -87,8 +89,16 @@ class AltawrRunDialog : public QDialog {
   // Parses and validates every goal row (fail-fast per row, the error names
   // the one-based row number); fills *goals only on success.
   bool parseGoals(QList<AltawrRunoptGoal>* goals, QString* error) const;
+  // Parses and validates the parallel-execution + live-monitoring fields
+  // (the named fail-fasts mirror the core's rules); fills *workers,
+  // *freqThreads and the seeds only on success.
+  bool parseParallel(AltawrRunoptRequest* request, QString* error) const;
+  bool parseMonitor(AltawrMonitorSetup* setup, QString* error) const;
   // Removes every goal row and appends one editable row per settings.goals.
   void rebuildGoalRows(const QList<AltawrRunoptGoal>& goals);
+  // Shows only the algorithm-specific parameter rows of the current
+  // algorithmCombo selection (multistart/archipelago/pagmo-seed groups).
+  void updateAlgorithmVisibility();
 
   // Appends one editable goal row (the historical |S(1,1)| equal / target 0
   // default when no arguments are given) and wires the row's kind combo to
@@ -109,6 +119,27 @@ class AltawrRunDialog : public QDialog {
   QPushButton* addGoalButton;
   QPushButton* removeGoalButton;
   QComboBox* algorithmCombo;
+  // The budget and the parallel-execution section (run-monitor
+  // configuration slice). The algorithm-specific rows show/hide with the
+  // algorithmCombo selection.
+  QLineEdit* maxEvalsEdit;
+  QSpinBox* workersSpin;
+  QSpinBox* freqThreadsSpin;
+  QSpinBox* multistartKSpin;
+  QComboBox* multistartLocalCombo;
+  QLineEdit* multistartSeedEdit;
+  QSpinBox* archIslandsSpin;
+  QSpinBox* archGensSpin;
+  QComboBox* archLocalCombo;
+  QLineEdit* archPopSizesEdit;
+  QLineEdit* archSeedEdit;
+  QLineEdit* pagmoSeedEdit;
+  // The live-monitoring section (run-monitor extension; OFF by default).
+  QCheckBox* monitorCheck;
+  QSpinBox* monitorEverySpin;
+  QCheckBox* monitorBestCheck;
+  QCheckBox* monitorScatterCheck;
+  QCheckBox* monitorSCheck;
 };
 
 #endif // QUCS_ALTAWR_RUNDIALOG_HPP

@@ -33,20 +33,41 @@
 class QSettings;
 
 // Everything the run dialog persists between opens: the frequency grid, the
-// goal rows (in table order, weights included) and the algorithm selection.
+// goal rows (in table order, weights included), the algorithm selection, the
+// budget, and the parallel-execution + live-monitoring configuration of the
+// run-monitor configuration slice (additive members with the certified e2e
+// defaults).
 struct AltawrRunSettings {
   double gridStartHz = 0.0;
   double gridStopHz = 0.0;
   quint64 gridPoints = 0;
   QList<AltawrRunoptGoal> goals;
   AltawrRunoptAlgorithm algorithm = AltawrRunoptAlgorithm::Grid;
+  quint64 maxEvals = 200;
+  quint64 workers = 1;
+  quint64 freqThreads = 1;
+  quint64 multistartK = 4;
+  QString multistartLocalAlgorithm = QStringLiteral("LN_SBPLX");
+  quint64 multistartSeed = 0;
+  quint64 archIslands = 4;
+  quint64 archGensPerBarrier = 5;
+  QString archLocalAlgorithm = QStringLiteral("de");
+  QList<quint64> archPopSizes;
+  quint64 archSeed = 0;
+  quint64 pagmoSeed = 0;
+  AltawrMonitorSetup monitor;
 };
 
 // Pure state <-> QVariantMap serialization (no I/O). The map layout is part
 // of the persisted format: scalar keys plus a "goals" QVariantList of
-// per-row maps. altawrRunSettingsFromMap validates every field (finite grid,
-// points >= 2, certified goal rows, a known algorithm) and returns false
-// with a named error instead of accepting a half-valid state.
+// per-row maps, plus the additive run-monitor keys (the budget and the
+// parallel-execution/monitoring members). To stay compatible with states
+// stored by pre-slice builds, every additive key is OPTIONAL on load: an
+// absent key keeps its certified default (and a "legacy" flag-free stored
+// algorithm value still loads). altawrRunSettingsFromMap validates every
+// field (finite grid, points >= 2, certified goal rows, a known algorithm,
+// the parallel rules of the run gate) and returns false with a named error
+// instead of accepting a half-valid state.
 QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings);
 bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
                               QString* error);

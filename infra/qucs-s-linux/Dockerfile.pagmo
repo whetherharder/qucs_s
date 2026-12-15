@@ -1,0 +1,14 @@
+# Derived fork dependency image for the ALTAWR_ENABLE_PAGMO build (the
+# run-monitor configuration slice): the pinned fork deps image plus the
+# binary pagmo runtime/development packages the altawr repository's own
+# optimization-linux Dockerfile installs (Noble binary packages only — no
+# dependency source compilation).
+FROM altawr-qucs-s-linux-deps:26.1.1-ccache-git
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libboost-serialization-dev=1.83.0.1ubuntu2 \
+        libboost-serialization1.83-dev=1.83.0-2.1ubuntu3.3 \
+        libboost-serialization1.83.0=1.83.0-2.1ubuntu3.3 \
+        libtbb-dev=2021.11.0-2ubuntu2 \
+        libtbb12=2021.11.0-2ubuntu2 \
+    && rm -rf /var/lib/apt/lists/*

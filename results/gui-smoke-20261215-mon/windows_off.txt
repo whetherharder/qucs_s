@@ -1,0 +1,4 @@
+Qt Selection Owner for qucs-s
+Run AltAWR optimization
+qucs-s
+qucs-s 26.1.1

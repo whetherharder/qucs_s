@@ -58,6 +58,7 @@
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-monitordialog.hpp"
 #include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-runopt.hpp"
 #include "qucs-altawr-rundialog.hpp"
@@ -2086,8 +2087,14 @@ QDialog* altawrMakeProgressDialog(QucsApp* app, QLabel** labelOut,
 // keeps the GUI responsive and offers the cooperative Stop button: clicking
 // it (or trying to close the dialog) asks the core to cancel between
 // evaluations; the run then ends cleanly with the best point found so far.
+// With live monitoring enabled (run-monitor extension) the non-modal live
+// plot window opens before the run and receives the throttled snapshots of
+// the monitoring feed through Qt queued connections; *liveOut carries it
+// (null when monitoring is off — the zero-overhead default — and the
+// caller then opens the plain results dialog at completion).
 bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
-                    AltawrRunoptReport* report, QString* error)
+                    AltawrRunoptReport* report, QString* error,
+                    AltawrMonitorDialog** liveOut = nullptr)
 {
   const auto cancelled = std::make_shared<std::atomic_bool>(false);
   const auto ok = std::make_shared<bool>(false);
@@ -2096,12 +2103,31 @@ bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
   QPushButton* stopButton = nullptr;
   QDialog* progress = altawrMakeProgressDialog(app, &label, &stopButton);
   app->altawrProgressDialog = progress;
+  // The live monitor window of an enabled monitoring setup; kept alive
+  // through the run (delete-on-close, parented to the app).
+  AltawrMonitorDialog* live = nullptr;
+  if(request.monitor.enabled &&
+     altawrValidateMonitorSetup(request.monitor, error)) {
+    live = new AltawrMonitorDialog(request.monitor, app);
+    live->show();
+  }
+  if(liveOut != nullptr) {
+    *liveOut = live;
+  }
+  AltawrMonitorDialog* liveForThread = live;
   QThread* thread = QThread::create(
-      [cancelled, ok, errorText, request, report]() {
+      [cancelled, ok, errorText, request, report, liveForThread]() {
+        AltawrMonitorSink sink;
+        if(liveForThread != nullptr) {
+          sink = [liveForThread](const AltawrMonitorSnapshot& snapshot) {
+            liveForThread->publishSnapshot(snapshot);
+          };
+        }
         *ok = altawrRunOptimization(request, report, errorText.get(),
             [cancelled]() {
               return cancelled->load(std::memory_order_relaxed);
-            });
+            },
+            sink);
       });
   QObject::connect(stopButton, &QPushButton::clicked, progress,
                    [cancelled, label]() {
@@ -2164,7 +2190,8 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
                      const QString& schPath,
                      const AltawrRunoptPreflight& preflight,
                      const AltawrRunoptRequest& request,
-                     const AltawrRunoptReport& report)
+                     const AltawrRunoptReport& report,
+                     AltawrMonitorDialog* live = nullptr)
 {
   const bool stopped = report.termination == QLatin1String("cancelled");
   const bool budget = report.termination == QLatin1String("budget_exhausted");
@@ -2262,9 +2289,15 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   box.exec();
 
   // Keep the results available for this project ("Show last AltAWR
-  // optimization results") and open the before/after curves view.
+  // optimization results") and open the before/after curves view. With a
+  // live monitor window (run-monitor extension) the window itself receives
+  // the final results view instead — it stays the open results window.
   altawrStoreRunResults(app->altawrResultsStoreKey(), report);
-  altawrShowResultDialog(app, report);
+  if(live != nullptr) {
+    live->showFinalResults(report);
+  } else {
+    altawrShowResultDialog(app, report);
+  }
   return true;
 }
 
@@ -2299,9 +2332,11 @@ void QucsApp::slotAltawrRunOptimization()
   statusBar()->showMessage(tr("Running AltAWR optimization..."));
   AltawrRunoptReport report;
   QString runError;
-  const bool ok = altawrRunAsync(this, request, &report, &runError);
+  AltawrMonitorDialog* live = nullptr;
+  const bool ok = altawrRunAsync(this, request, &report, &runError, &live);
   statusBar()->showMessage(tr("Ready."));
   if(!ok) {
+    if(live != nullptr) live->close();
     QMessageBox::warning(this, title, runError);
     return;
   }
@@ -2309,7 +2344,7 @@ void QucsApp::slotAltawrRunOptimization()
   Schematic *Sch = dynamic_cast<Schematic*>(getDoc());
   if(!Sch)
     return;
-  altawrFinishRun(this, Sch, title, schPath, preflight, request, report);
+  altawrFinishRun(this, Sch, title, schPath, preflight, request, report, live);
 #endif
 }
 

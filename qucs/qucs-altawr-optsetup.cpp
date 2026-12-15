@@ -27,6 +27,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -529,6 +530,53 @@ bool requireBoolean(const SetupJson& object, const char* key,
   return value->boolean;
 }
 
+// The optional-member readers of the additive run-monitor configuration
+// slice (format 1 extension): an absent member keeps the certified default
+// (pre-slice setup files load unchanged); a present member carries the same
+// strictness as its required twin.
+std::uint64_t optionalUnsigned(const SetupJson& object, const char* key,
+                               std::uint64_t fallback, const std::string& where)
+{
+  const SetupJson* const member = object.find(key);
+  if(member == nullptr || member->kind == SetupJson::Kind::null) {
+    return fallback;
+  }
+  return requireUnsigned(object, key, where);
+}
+
+bool optionalBoolean(const SetupJson& object, const char* key, bool fallback,
+                     const std::string& where)
+{
+  const SetupJson* const member = object.find(key);
+  if(member == nullptr || member->kind == SetupJson::Kind::null) {
+    return fallback;
+  }
+  return requireBoolean(object, key, where);
+}
+
+std::string optionalString(const SetupJson& object, const char* key,
+                           const std::string& fallback,
+                           const std::string& where)
+{
+  const SetupJson* const member = object.find(key);
+  if(member == nullptr || member->kind == SetupJson::Kind::null) {
+    return fallback;
+  }
+  return requireString(object, key, where);
+}
+
+// The object member pointer when present (and not an explicit null),
+// nullptr otherwise — the shape of the optional run-monitor objects.
+const SetupJson* requireMemberIfPresent(const SetupJson& object,
+                                        const char* key)
+{
+  const SetupJson* const member = object.find(key);
+  if(member == nullptr || member->kind == SetupJson::Kind::null) {
+    return nullptr;
+  }
+  return member;
+}
+
 // The canonical goal row of an AltAWR goal row: the certified AWR spelling
 // of the row's measurement (+ ports), with the row/col/db members derived
 // from the spelling (the spelling is the single source of truth — the
@@ -701,6 +749,13 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     case AltawrRunoptAlgorithm::Grid: coreAlgorithm = altawr::tools::E2eAlgorithm::grid; break;
     case AltawrRunoptAlgorithm::Random: coreAlgorithm = altawr::tools::E2eAlgorithm::random; break;
     case AltawrRunoptAlgorithm::Nlopt: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt; break;
+    case AltawrRunoptAlgorithm::Multistart: coreAlgorithm = altawr::tools::E2eAlgorithm::multistart; break;
+    case AltawrRunoptAlgorithm::Archipelago: coreAlgorithm = altawr::tools::E2eAlgorithm::archipelago; break;
+    case AltawrRunoptAlgorithm::NloptGnMlslLds: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt_gn_mlsl_lds; break;
+    case AltawrRunoptAlgorithm::NloptLdCcsaq: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt_ld_ccsaq; break;
+    case AltawrRunoptAlgorithm::PagmoSga: coreAlgorithm = altawr::tools::E2eAlgorithm::pagmo_sga; break;
+    case AltawrRunoptAlgorithm::PagmoSade: coreAlgorithm = altawr::tools::E2eAlgorithm::pagmo_sade; break;
+    case AltawrRunoptAlgorithm::PagmoDe1220: coreAlgorithm = altawr::tools::E2eAlgorithm::pagmo_de1220; break;
     }
     algorithmName = altawr::tools::checkpointAlgorithmName(coreAlgorithm);
   } catch(const std::exception& e) {
@@ -718,6 +773,43 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
         << ", \"stop_hz\": " << formatNumber(state.gridStopHz)
         << ", \"points\": " << state.gridPoints << "},\n";
     out << "  \"algorithm\": " << jsonEscape(algorithmName) << ",\n";
+    // The additive run-monitor configuration slice (format 1 extension):
+    // the budget, the parallel-execution configuration and the live
+    // monitoring configuration. The members are OPTIONAL on parse (an
+    // absent member keeps the certified default), so pre-slice setup files
+    // and pre-slice builds both keep working; the format_version stays 1.
+    out << "  \"budget\": {\"max_evals\": " << state.maxEvals << "},\n";
+    out << "  \"parallel\": {\"workers\": " << state.workers
+        << ", \"freq_threads\": " << state.freqThreads << "},\n";
+    out << "  \"multistart\": {\"k\": " << state.multistartK
+        << ", \"local_algorithm\": "
+        << jsonEscape(state.multistartLocalAlgorithm.toStdString())
+        << ", \"seed\": " << state.multistartSeed << "},\n";
+    out << "  \"archipelago\": {\"islands\": " << state.archIslands
+        << ", \"gens_per_barrier\": " << state.archGensPerBarrier
+        << ", \"local_algorithm\": "
+        << jsonEscape(state.archLocalAlgorithm.toStdString());
+    if(state.archPopSizes.isEmpty()) {
+      out << ", \"pop_sizes\": []";
+    } else {
+      out << ", \"pop_sizes\": [";
+      for(int index = 0; index < state.archPopSizes.size(); ++index) {
+        out << (index == 0 ? "" : ", ")
+            << state.archPopSizes.at(index);
+      }
+      out << "]";
+    }
+    out << ", \"seed\": " << state.archSeed << "},\n";
+    out << "  \"pagmo_seed\": " << state.pagmoSeed << ",\n";
+    out << "  \"monitoring\": {\"enabled\": "
+        << (state.monitor.enabled ? "true" : "false")
+        << ", \"every_evaluations\": " << state.monitor.everyEvaluations
+        << ", \"plot_best_cost\": "
+        << (state.monitor.plotBestCost ? "true" : "false")
+        << ", \"plot_scatter\": "
+        << (state.monitor.plotScatter ? "true" : "false")
+        << ", \"plot_s_curves\": "
+        << (state.monitor.plotSCurves ? "true" : "false") << "},\n";
     out << "  \"goals\": [";
     for(int index = 0; index < state.goals.size(); ++index) {
       const CanonicalGoal goal = canonicalGoal(state.goals.at(index));
@@ -792,9 +884,142 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
       case altawr::tools::E2eAlgorithm::nlopt:
         settings.algorithm = AltawrRunoptAlgorithm::Nlopt;
         break;
+      case altawr::tools::E2eAlgorithm::multistart:
+        settings.algorithm = AltawrRunoptAlgorithm::Multistart;
+        break;
+      case altawr::tools::E2eAlgorithm::archipelago:
+        settings.algorithm = AltawrRunoptAlgorithm::Archipelago;
+        break;
+      case altawr::tools::E2eAlgorithm::nlopt_gn_mlsl_lds:
+        settings.algorithm = AltawrRunoptAlgorithm::NloptGnMlslLds;
+        break;
+      case altawr::tools::E2eAlgorithm::nlopt_ld_ccsaq:
+        settings.algorithm = AltawrRunoptAlgorithm::NloptLdCcsaq;
+        break;
+      case altawr::tools::E2eAlgorithm::pagmo_sga:
+        settings.algorithm = AltawrRunoptAlgorithm::PagmoSga;
+        break;
+      case altawr::tools::E2eAlgorithm::pagmo_sade:
+        settings.algorithm = AltawrRunoptAlgorithm::PagmoSade;
+        break;
+      case altawr::tools::E2eAlgorithm::pagmo_de1220:
+        settings.algorithm = AltawrRunoptAlgorithm::PagmoDe1220;
+        break;
       }
     } catch(const std::exception& e) {
       throw setupError(std::string(e.what()));
+    }
+
+    // The additive run-monitor configuration slice (format 1 extension):
+    // every member below is OPTIONAL — a pre-slice setup file carries none
+    // of them and keeps the certified defaults.
+    if(const SetupJson* const budget =
+           requireMemberIfPresent(root, "budget")) {
+      settings.maxEvals = optionalUnsigned(*budget, "max_evals", 200, "budget");
+      if(settings.maxEvals < 1) {
+        throw setupError("budget 'max_evals' must be a positive integer");
+      }
+    }
+    if(const SetupJson* const parallel =
+           requireMemberIfPresent(root, "parallel")) {
+      settings.workers = optionalUnsigned(*parallel, "workers", 1, "parallel");
+      settings.freqThreads =
+          optionalUnsigned(*parallel, "freq_threads", 1, "parallel");
+      if(settings.workers < 1 || settings.freqThreads < 1) {
+        throw setupError(
+            "parallel 'workers' and 'freq_threads' must be positive integers");
+      }
+    }
+    if(const SetupJson* const multistart =
+           requireMemberIfPresent(root, "multistart")) {
+      settings.multistartK =
+          optionalUnsigned(*multistart, "k", 4, "multistart");
+      const std::string localAlgorithm = optionalString(
+          *multistart, "local_algorithm", "LN_SBPLX", "multistart");
+      if(localAlgorithm != "LN_SBPLX" && localAlgorithm != "LN_NELDERMEAD" &&
+         localAlgorithm != "LD_SLSQP") {
+        throw setupError(
+            "multistart 'local_algorithm' must be LN_SBPLX, LN_NELDERMEAD, "
+            "or LD_SLSQP");
+      }
+      settings.multistartLocalAlgorithm =
+          QString::fromStdString(localAlgorithm);
+      settings.multistartSeed =
+          optionalUnsigned(*multistart, "seed", 0, "multistart");
+      if(settings.multistartK < 1) {
+        throw setupError("multistart 'k' must be a positive integer");
+      }
+    }
+    if(const SetupJson* const archipelago =
+           requireMemberIfPresent(root, "archipelago")) {
+      settings.archIslands =
+          optionalUnsigned(*archipelago, "islands", 4, "archipelago");
+      settings.archGensPerBarrier = optionalUnsigned(
+          *archipelago, "gens_per_barrier", 5, "archipelago");
+      const std::string localAlgorithm = optionalString(
+          *archipelago, "local_algorithm", "de", "archipelago");
+      if(localAlgorithm != "de" && localAlgorithm != "pso_gen") {
+        throw setupError(
+            "archipelago 'local_algorithm' must be de or pso_gen");
+      }
+      settings.archLocalAlgorithm = QString::fromStdString(localAlgorithm);
+      if(const SetupJson* const popSizes = archipelago->find("pop_sizes");
+          popSizes != nullptr && popSizes->kind != SetupJson::Kind::null) {
+        if(popSizes->kind != SetupJson::Kind::array) {
+          throw setupError("archipelago 'pop_sizes' must be an array");
+        }
+        for(std::size_t index = 0; index < popSizes->items.size(); ++index) {
+          const SetupJson& entry = popSizes->items.at(index);
+          if(entry.kind != SetupJson::Kind::number) {
+            throw setupError("archipelago 'pop_sizes' must carry integers");
+          }
+          const double number = parseNumberToken(entry.number_token);
+          if(number < 1.0 || number > 1.0e18 ||
+              entry.number_token.find('.') != std::string::npos) {
+            throw setupError(
+                "archipelago 'pop_sizes' must carry positive integers");
+          }
+          settings.archPopSizes.append(static_cast<quint64>(number));
+        }
+        if(static_cast<std::uint64_t>(settings.archPopSizes.size()) !=
+               settings.archIslands &&
+           !settings.archPopSizes.isEmpty()) {
+          throw setupError(
+              "archipelago 'pop_sizes' must be empty or carry exactly one "
+              "size per island");
+        }
+      }
+      settings.archSeed =
+          optionalUnsigned(*archipelago, "seed", 0, "archipelago");
+      if(settings.archIslands < 2 || settings.archGensPerBarrier < 1) {
+        throw setupError(
+            "archipelago 'islands' must be at least two and "
+            "'gens_per_barrier' at least one");
+      }
+    }
+    settings.pagmoSeed = optionalUnsigned(root, "pagmo_seed", 0, "setup");
+    if(settings.pagmoSeed > quint64(0xffffffffULL)) {
+      throw setupError(
+          "setup 'pagmo_seed' must fit the 32-bit pagmo seed range");
+    }
+    if(const SetupJson* const monitoring =
+           requireMemberIfPresent(root, "monitoring")) {
+      settings.monitor.enabled =
+          optionalBoolean(*monitoring, "enabled", false, "monitoring");
+      const std::uint64_t every = optionalUnsigned(
+          *monitoring, "every_evaluations", 10, "monitoring");
+      if(every < 1 || every > static_cast<std::uint64_t>(
+                                 std::numeric_limits<int>::max())) {
+        throw setupError(
+            "monitoring 'every_evaluations' must be a positive integer");
+      }
+      settings.monitor.everyEvaluations = static_cast<int>(every);
+      settings.monitor.plotBestCost = optionalBoolean(
+          *monitoring, "plot_best_cost", true, "monitoring");
+      settings.monitor.plotScatter =
+          optionalBoolean(*monitoring, "plot_scatter", true, "monitoring");
+      settings.monitor.plotSCurves = optionalBoolean(
+          *monitoring, "plot_s_curves", false, "monitoring");
     }
 
     const SetupJson* const goals = requireKind(

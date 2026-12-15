@@ -446,6 +446,30 @@ QList<QPair<AltawrRunoptAlgorithm, QString>> altawrRunoptAlgorithms()
 #endif
   algorithms.append({AltawrRunoptAlgorithm::Grid, QStringLiteral("Grid")});
   algorithms.append({AltawrRunoptAlgorithm::Random, QStringLiteral("Random")});
+  // The certified parallel algorithms (run-monitor configuration slice,
+  // additive): each entry appears only in builds with its library.
+#if defined(ALTAWR_WITH_NLOPT)
+  algorithms.append({AltawrRunoptAlgorithm::Multistart,
+                     QStringLiteral("Multistart (parallel NLopt)")});
+#endif
+#if defined(ALTAWR_WITH_PAGMO)
+  algorithms.append({AltawrRunoptAlgorithm::Archipelago,
+                     QStringLiteral("Archipelago (parallel pagmo)")});
+#endif
+#if defined(ALTAWR_WITH_NLOPT)
+  algorithms.append({AltawrRunoptAlgorithm::NloptGnMlslLds,
+                     QStringLiteral("NLopt GN_MLSL_LDS")});
+  algorithms.append({AltawrRunoptAlgorithm::NloptLdCcsaq,
+                     QStringLiteral("NLopt LD_CCSAQ")});
+#endif
+#if defined(ALTAWR_WITH_PAGMO)
+  algorithms.append({AltawrRunoptAlgorithm::PagmoSga,
+                     QStringLiteral("pagmo sga")});
+  algorithms.append({AltawrRunoptAlgorithm::PagmoSade,
+                     QStringLiteral("pagmo sade")});
+  algorithms.append({AltawrRunoptAlgorithm::PagmoDe1220,
+                     QStringLiteral("pagmo de1220")});
+#endif
   return algorithms;
 }
 
@@ -545,12 +569,117 @@ void altawrGoalFromCoreKind(altawr::tools::E2eGoalKind kind,
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error)
 {
-  return altawrRunOptimization(request, report, error, {});
+  return altawrRunOptimization(request, report, error, {}, {});
+}
+
+bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
+                                  QString* error)
+{
+  if(request.workers < 1) {
+    *error = QStringLiteral("the worker count must be at least one");
+    return false;
+  }
+  if(request.freqThreads < 1) {
+    *error = QStringLiteral("the frequency-thread count must be at least one");
+    return false;
+  }
+  const bool executorAlgorithm =
+      request.algorithm == AltawrRunoptAlgorithm::Multistart ||
+      request.algorithm == AltawrRunoptAlgorithm::Archipelago;
+  if(executorAlgorithm && request.workers > 1 &&
+     request.freqThreads > request.workers) {
+    // The core's P_total budget rule: a worker's engine may not ask for
+    // more frequency threads than its enclosing worker budget.
+    *error = QStringLiteral(
+        "the frequency-thread count (%1) must not exceed the worker count "
+        "(%2); one worker owns one engine and the total parallelism is "
+        "workers x freq_threads")
+            .arg(request.freqThreads)
+            .arg(request.workers);
+    return false;
+  }
+  if(request.algorithm == AltawrRunoptAlgorithm::Multistart) {
+    if(request.multistartK < 1) {
+      *error = QStringLiteral("the multistart start count must be at least one");
+      return false;
+    }
+    if(request.multistartLocalAlgorithm != QLatin1String("LN_SBPLX") &&
+       request.multistartLocalAlgorithm != QLatin1String("LN_NELDERMEAD") &&
+       request.multistartLocalAlgorithm != QLatin1String("LD_SLSQP")) {
+      *error = QStringLiteral(
+          "the multistart local algorithm must be LN_SBPLX, LN_NELDERMEAD, "
+          "or LD_SLSQP; got '%1'")
+          .arg(request.multistartLocalAlgorithm);
+      return false;
+    }
+  }
+  if(request.algorithm == AltawrRunoptAlgorithm::Archipelago) {
+    if(request.archIslands < 2) {
+      *error = QStringLiteral(
+          "the archipelago island count must be at least two");
+      return false;
+    }
+    if(request.archGensPerBarrier < 1) {
+      *error = QStringLiteral(
+          "the archipelago generations per barrier must be at least one");
+      return false;
+    }
+    if(request.archLocalAlgorithm != QLatin1String("de") &&
+       request.archLocalAlgorithm != QLatin1String("pso_gen")) {
+      *error = QStringLiteral(
+          "the archipelago local algorithm must be de or pso_gen; got '%1'")
+          .arg(request.archLocalAlgorithm);
+      return false;
+    }
+    if(!request.archPopSizes.isEmpty()) {
+      if(request.archPopSizes.size() != static_cast<int>(request.archIslands)) {
+        *error = QStringLiteral(
+            "the archipelago population list must be empty (the default 20 "
+            "per island) or carry exactly one size per island (%1 islands; "
+            "got %2 entries)")
+            .arg(request.archIslands)
+            .arg(request.archPopSizes.size());
+        return false;
+      }
+      const quint64 minimum =
+          request.archLocalAlgorithm == QLatin1String("de") ? 5 : 1;
+      for(int index = 0; index < request.archPopSizes.size(); ++index) {
+        if(request.archPopSizes.at(index) < minimum) {
+          *error = QStringLiteral(
+              "archipelago island %1 carries a population of %2; the de "
+              "kernel requires at least five members per island and the "
+              "pso_gen kernel at least one")
+              .arg(index + 1)
+              .arg(request.archPopSizes.at(index));
+          return false;
+        }
+      }
+    }
+  }
+  if(request.pagmoSeed > quint64(0xffffffffULL)) {
+    *error = QStringLiteral(
+        "the pagmo seed must fit the 32-bit pagmo seed range (max "
+        "4294967295); got %1")
+        .arg(request.pagmoSeed);
+    return false;
+  }
+  if(!altawrValidateMonitorSetup(request.monitor, error)) {
+    return false;
+  }
+  return true;
 }
 
 bool altawrRunOptimization(const AltawrRunoptRequest& request,
                            AltawrRunoptReport* report, QString* error,
                            const std::function<bool()>& cancelled)
+{
+  return altawrRunOptimization(request, report, error, cancelled, {});
+}
+
+bool altawrRunOptimization(const AltawrRunoptRequest& request,
+                           AltawrRunoptReport* report, QString* error,
+                           const std::function<bool()>& cancelled,
+                           const AltawrMonitorSink& monitorSink)
 {
   // Clean gate before any file is created: the grid must satisfy the
   // canonical importer's validate() (0 <= start < stop, points >= 2).
@@ -575,6 +704,11 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // Clean gate before any file is created: the goal rows must validate
   // (fail-fast per row) and at least one row must be present.
   if(!altawrValidateRunoptGoals(request.goals, error)) {
+    return false;
+  }
+  // Clean gate before any file is created: the parallel-execution and
+  // monitoring configuration must satisfy the core's named rules.
+  if(!altawrValidateParallelConfig(request, error)) {
     return false;
   }
 
@@ -646,8 +780,47 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   case AltawrRunoptAlgorithm::Nlopt:
     config.algorithm = altawr::tools::E2eAlgorithm::nlopt;
     break;
+  case AltawrRunoptAlgorithm::Multistart:
+    config.algorithm = altawr::tools::E2eAlgorithm::multistart;
+    break;
+  case AltawrRunoptAlgorithm::Archipelago:
+    config.algorithm = altawr::tools::E2eAlgorithm::archipelago;
+    break;
+  case AltawrRunoptAlgorithm::NloptGnMlslLds:
+    config.algorithm = altawr::tools::E2eAlgorithm::nlopt_gn_mlsl_lds;
+    break;
+  case AltawrRunoptAlgorithm::NloptLdCcsaq:
+    config.algorithm = altawr::tools::E2eAlgorithm::nlopt_ld_ccsaq;
+    break;
+  case AltawrRunoptAlgorithm::PagmoSga:
+    config.algorithm = altawr::tools::E2eAlgorithm::pagmo_sga;
+    break;
+  case AltawrRunoptAlgorithm::PagmoSade:
+    config.algorithm = altawr::tools::E2eAlgorithm::pagmo_sade;
+    break;
+  case AltawrRunoptAlgorithm::PagmoDe1220:
+    config.algorithm = altawr::tools::E2eAlgorithm::pagmo_de1220;
+    break;
   }
   config.max_evals = static_cast<std::size_t>(request.maxEvals);
+  // The parallel-execution configuration (run-monitor configuration slice,
+  // additive; the certified defaults above keep a legacy-shaped request
+  // byte-identical).
+  config.workers = static_cast<std::size_t>(request.workers);
+  config.freq_threads = static_cast<std::size_t>(request.freqThreads);
+  config.multistart_k = static_cast<std::size_t>(request.multistartK);
+  config.multistart_local_algorithm =
+      request.multistartLocalAlgorithm.toStdString();
+  config.multistart_seed = request.multistartSeed;
+  config.arch_islands = static_cast<std::size_t>(request.archIslands);
+  config.arch_gens_per_barrier =
+      static_cast<std::size_t>(request.archGensPerBarrier);
+  config.arch_local_algorithm = request.archLocalAlgorithm.toStdString();
+  for (quint64 size : request.archPopSizes) {
+    config.arch_pop_sizes.push_back(static_cast<std::size_t>(size));
+  }
+  config.arch_seed = request.archSeed;
+  config.pagmo_seed = request.pagmoSeed;
   config.run_id = "qucs-s-runopt";
   // Cooperative cancellation (Stop + checkpoint extension): only a set hook
   // reaches the core, so a plain run is unchanged.
@@ -664,9 +837,53 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
                             request.initialValuesSi.cend());
   }
 
+  // Live monitoring (run-monitor extension): the throttled accumulator is
+  // fed by the core's per-commit monitor callback on this (worker) thread;
+  // every publish point goes to the sink, which the caller marshals to the
+  // GUI thread. An exception inside the plotting layer is swallowed here —
+  // plotting is auxiliary and must never stop the optimization (the core
+  // contract lets monitor exceptions propagate; this sink is the fork's
+  // protective boundary). Disabled monitoring sets no callback at all: the
+  // core then runs its byte-identical legacy path with zero overhead.
+  AltawrMonitorAccumulator accumulator(request.monitor);
+  if(request.monitor.enabled && monitorSink) {
+    config.monitor = [&accumulator, &monitorSink](
+        const altawr::optimizer::EvaluationMonitorRecord& record) {
+      try {
+        AltawrRunoptSCurves curves;
+        const AltawrRunoptSCurves* curvesPointer = nullptr;
+        if(accumulator.setup().plotSCurves && record.evaluation) {
+          if(altawrMonitorSCurvesFromEvaluation(*record.evaluation, &curves)) {
+            curvesPointer = &curves;
+          }
+        }
+        std::optional<double> totalCost;
+        if(record.total_cost) {
+          totalCost = *record.total_cost;
+        }
+        std::optional<AltawrMonitorSnapshot> snapshot = accumulator.feed(
+            record.evaluation_index,
+            record.status == altawr::optimizer::EvaluationStatus::success,
+            totalCost, record.improved,
+            record.has_best ? record.best_cost : 0.0, curvesPointer);
+        if(snapshot) {
+          monitorSink(*snapshot);
+        }
+      } catch(const std::exception&) {
+        // Auxiliary plotting never stops the optimization.
+      } catch(...) {
+      }
+    };
+  }
+
   altawr::tools::E2eSummary summary;
   try {
     summary = altawr::tools::runE2e(config);
+    if(request.monitor.enabled && monitorSink) {
+      // The documented completion flush: the final state reaches the live
+      // view once, regardless of the throttle phase.
+      monitorSink(accumulator.flush());
+    }
   } catch (const std::exception& e) {
     *error = QString::fromUtf8(e.what());
     return false;
@@ -788,14 +1005,15 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
 {
   altawr::tools::OptCheckpoint checkpoint;
   // The report stores the e2e algorithm name verbatim; accept only the
-  // certified names so the stored value always round-trips.
+  // certified names so the stored value always round-trips (the certified
+  // parallel algorithms of the run-monitor configuration slice included).
   {
     const std::string name = report.algorithm.toStdString();
-    if(name == "grid") {
-      checkpoint.algorithm = name;
-    } else if(name == "random") {
-      checkpoint.algorithm = name;
-    } else if(name == "nlopt_ln_sbplx") {
+    if(name == "grid" || name == "random" || name == "nlopt_ln_sbplx" ||
+       name == "multistart" || name == "archipelago" ||
+       name == "nlopt_GN_MLSL_LDS" || name == "nlopt_LD_CCSAQ" ||
+       name == "pagmo_sga" || name == "pagmo_sade" ||
+       name == "pagmo_de1220") {
       checkpoint.algorithm = name;
     } else {
       *error = QStringLiteral(
