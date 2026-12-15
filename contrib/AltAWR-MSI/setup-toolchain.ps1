@@ -53,12 +53,22 @@ $MingwToolUrls = $QtBases | ForEach-Object {
     "/online/qtsdkrepository/windows_x86/desktop/tools_mingw1310/qt.tools.win64_mingw1310/$MINGW_TOOL_VER" +
     "mingw1310.7z"
 }
-$aqtBaseArgs = @()
-foreach ($b in $QtBases) { $aqtBaseArgs += @("-B", $b) }
 
 New-Item -ItemType Directory -Force -Path $ToolsDir, $Tmp | Out-Null
 
 function Step($msg) { Write-Host "[setup-toolchain] $msg" }
+# aqt mirror walk: ONE base per attempt (aqt's flag is lowercase -b/--base;
+# repeated -b in one invocation is unverified), first mirror that succeeds
+# wins.
+function Invoke-Aqt([string[]]$AqtArgs) {
+    foreach ($b in $QtBases) {
+        Step "aqt -b $b : $($AqtArgs -join ' ')"
+        & $AqtExe @AqtArgs -b $b
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Step "aqt failed with base $b (exit $LASTEXITCODE) — next mirror"
+    }
+    return $false
+}
 function Get-File($url, $out) {
     Step "GET $url"
     curl.exe -sSL --retry 3 --retry-delay 5 -o $out $url
@@ -126,9 +136,10 @@ if (-not $QtFound) {
         Copy-Tree "$bundleQt" "$QtDir\$QT_VERSION"
     } else {
         Step "aqt: install Qt $QT_VERSION $QT_ARCH (mirror list: tuna -> bfsu -> download.qt.io)"
-        & $AqtExe install-qt windows desktop $QT_VERSION $QT_ARCH `
-            --outputdir $QtDir @aqtBaseArgs
-        if ($LASTEXITCODE -ne 0) { throw "aqt install-qt failed (exit $LASTEXITCODE)" }
+        if (-not (Invoke-Aqt @("install-qt", "windows", "desktop", $QT_VERSION,
+                               $QT_ARCH, "--outputdir", $QtDir))) {
+            throw "aqt install-qt failed on every configured mirror"
+        }
     }
 } else { Step "Qt $QT_VERSION already present" }
 $QtBin = (Get-ChildItem "$QtDir\$QT_VERSION" -Directory |
@@ -148,12 +159,14 @@ if (-not $gcc) {
         New-Item -ItemType Directory -Force -Path "$QtDir\Tools" | Out-Null
         Copy-Tree $bundleMingw.FullName "$QtDir\Tools\$($bundleMingw.Name)"
     } else {
-        Step "aqt: install MinGW tool $MINGW_TOOL_VER (mirror list)"
+        Step "aqt: install MinGW tool (mirror list)"
         # aqt v3 CLI: install-tool <host> <target> <tool_name> <tool_variant>
-        & $AqtExe install-tool windows desktop $MINGW_TOOL_PKG qt.tools.win64_mingw1310 `
-            --outputdir $QtDir @aqtBaseArgs
-        if ($LASTEXITCODE -ne 0) {
-            Step "aqt tool failed (exit $LASTEXITCODE) — direct archive fallback (mirror list)"
+        Invoke-Aqt @("install-tool", "windows", "desktop",
+                     $MINGW_TOOL_PKG, "qt.tools.win64_mingw1310",
+                     "--outputdir", $QtDir) | Out-Null
+        if (-not (Get-ChildItem "$QtDir\Tools" -Recurse -Filter gcc.exe -ErrorAction SilentlyContinue |
+                Where-Object { $_.DirectoryName -like "*\bin" })) {
+            Step "aqt tool failed on every mirror — direct archive fallback (mirror list)"
             $ok = $false
             foreach ($u in $MingwToolUrls) {
                 try { Get-File $u (Join-Path $Tmp "mingw1310.7z"); $ok = $true; break } catch { Step "mirror failed: $u" }
