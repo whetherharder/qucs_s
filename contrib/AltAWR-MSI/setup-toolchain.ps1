@@ -176,9 +176,20 @@ if (-not $QtFound) {
         New-Item -ItemType Directory -Force -Path "$QtDir\$QT_VERSION" | Out-Null
         Copy-Tree "$bundleQt" "$QtDir\$QT_VERSION"
     } else {
-        Step "aqt: install Qt $QT_VERSION $QT_ARCH (mirror list: tuna -> bfsu -> download.qt.io)"
+        Step "aqt: install Qt $QT_VERSION $QT_ARCH + qtcharts (mirror list: tuna -> bfsu -> download.qt.io)"
+        # -m qtcharts: the AltAWR plot platform module (the W-F slice; the
+        # addon archive qt.qt6.<ver>.addons.qtcharts.win64_mingw exists for
+        # the supported Qt kits — verified for 6.9.3 in the online SDK
+        # repository). The offline-bundle path above stays valid either
+        # way: a bundle Qt tree prepared with this line carries the
+        # module, and a pre-qtcharts bundle keeps working — the fork's
+        # plot factories fall back to the native RectDiagram panels when
+        # the module is absent at build time (the ALTAWR_QTCHARTS option
+        # auto-disables). Coordinate with build-msi.ps1's windeployqt
+        # pass: it picks Qt6Charts.dll up from the kit automatically.
         if (-not (Invoke-Aqt @("install-qt", "windows", "desktop", $QT_VERSION,
-                               $QT_ARCH, "--outputdir", $QtDir))) {
+                               $QT_ARCH, "--modules", "qtcharts",
+                               "--outputdir", $QtDir))) {
             throw "aqt install-qt failed on every configured mirror"
         }
     }

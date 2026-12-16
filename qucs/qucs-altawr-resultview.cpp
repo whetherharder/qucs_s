@@ -91,7 +91,7 @@ QString writeDatasetFile(const QTemporaryDir& directory,
 } // namespace
 
 AltawrResultPlotWidget::AltawrResultPlotWidget(QWidget* parent)
-  : QWidget(parent), diagram(64, 415)
+  : AltawrResultPlotBase(parent), diagram(64, 415)
 {
   setObjectName(QStringLiteral("altawrResultPlot"));
   diagram.x2 = 586; // the plot area of the diagram, in diagram units
@@ -401,8 +401,11 @@ class AltawrResultDialog : public QDialog {
       layout->addWidget(errorLabel);
     }
 
-    // The plot: native RectDiagram with the eight before/after curves.
-    plot = new AltawrResultPlotWidget(this);
+    // The plot: the Qt Charts panel when compiled in (the W-F platform
+    // default), the native RectDiagram otherwise or when the environment
+    // forces it back (ALTAWR_USE_NATIVE_DIAGRAMS=1) — the shared entry
+    // point of qucs-altawr-plotwidgets.
+    plot = altawrCreateResultPlotWidget(this);
     layout->addWidget(plot);
 
     // Mode selector (dB magnitude is the default display).
@@ -415,13 +418,13 @@ class AltawrResultDialog : public QDialog {
     connect(dbButton, &QRadioButton::toggled, plot,
             [this](bool checked) {
               if(checked) {
-                plot->setMode(AltawrResultPlotWidget::Mode::Db);
+                plot->setMode(AltawrResultPlotBase::Mode::Db);
               }
             });
     connect(linearButton, &QRadioButton::toggled, plot,
             [this](bool checked) {
               if(checked) {
-                plot->setMode(AltawrResultPlotWidget::Mode::Linear);
+                plot->setMode(AltawrResultPlotBase::Mode::Linear);
               }
             });
     modeRow->addWidget(dbButton);
@@ -431,6 +434,9 @@ class AltawrResultDialog : public QDialog {
 
     // Legend: one chip per curve (before solid, after dashed, one color per
     // S-parameter), in the dataset order of altawrResultLegendLabels.
+    // Skipped when the plot renders its own legend (the Qt Charts QLegend
+    // replaces the G3 chip legend on those panels).
+    if(!plot->hasBuiltInLegend()) {
     auto* legend = new QWidget(this);
     auto* legendGrid = new QGridLayout(legend);
     legendGrid->setContentsMargins(8, 4, 8, 4);
@@ -482,6 +488,7 @@ class AltawrResultDialog : public QDialog {
       goalGrid->setColumnStretch(2, 1);
       layout->addWidget(goalLegend);
     }
+    } // the chip legends (curve + goal) of the native-fallback path
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -489,7 +496,7 @@ class AltawrResultDialog : public QDialog {
   }
 
   // Loads the curves after construction (named error handled by the caller).
-  AltawrResultPlotWidget* plotWidget() const { return plot; }
+  AltawrResultPlotBase* plotWidget() const { return plot; }
 
   // The named, non-fatal goal-visualization failure of setGoals joins the
   // dialog below the summary (the rest of the view keeps plotting).
@@ -504,7 +511,7 @@ class AltawrResultDialog : public QDialog {
   }
 
  private:
-  AltawrResultPlotWidget* plot;
+  AltawrResultPlotBase* plot;
 };
 
 } // namespace
