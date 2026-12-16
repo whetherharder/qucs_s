@@ -1585,7 +1585,7 @@ void runSettingsPersistenceRoundTrip()
   QVariantMap bogusBackend = altawrRunSettingsToMap(stored);
   bogusBackend.insert(QStringLiteral("solverBackend"),
                       QStringLiteral("perkus"));
-  check(!altawrRunSettingsFromMap(bogusBackend, &loaded, &error),
+  check(!altawrRunSettingsFromMap(bogusBackend, &fromMap, &error),
         "an unknown solver-backend spelling fails the map parse");
   checkContains(error, "solverBackend",
                 "the unknown solver-backend error names the key");

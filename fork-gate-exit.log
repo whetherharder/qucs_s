@@ -1,0 +1,18 @@
+branch: altawr/solver-backend-combo  head: b4bfeb37
+[627/764] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/hybrid.cpp.o
+[628/764] Automatic MOC for target altawr_runopt_test
+[629/764] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/detail/mna.cpp.o
+[630/764] Building CXX object CMakeFiles/altawr_runopt_test.dir/altawr_runopt_test_autogen/mocs_compilation.cpp.o
+[631/764] Building CXX object CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_test.cpp.o
+FAILED: CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_test.cpp.o 
+ccache /usr/bin/c++ -DALTAWR_BRIDGE=1 -DALTAWR_NLOPT_SOURCE_COMMIT=\"7d04da19236148f9ae9d8dfa470a2264f5d2aa33\" -DALTAWR_NLOPT_SOURCE_VERSION=\"2.10.0\" -DALTAWR_PAGMO_SOURCE_COMMIT=\"f3f3932ea2bd4fce0aa7a07bb1626561ef8b84b9\" -DALTAWR_PAGMO_SOURCE_VERSION=\"2.20.0\" -DALTAWR_WITH_NLOPT=1 -DALTAWR_WITH_PAGMO=1 -DBOOST_SERIALIZATION_DYN_LINK -DBOOST_SERIALIZATION_NO_LIB -DHAVE_CONFIG_H -DQT_CORE_LIB -DQT_GUI_LIB -DQT_NO_DEBUG -DQT_NO_DEBUG_OUTPUT -DQT_WIDGETS_LIB -I/out/build/altawr_runopt_test_autogen/include -I/work/qucs_s/qucs -I/work/qucs_s/qucs/components -I/work/qucs_s/qucs/diagrams -I/work/qucs_s/qucs/dialogs -I/work/qucs_s/qucs/geometry -I/work/qucs_s/qucs/paintings -I/work/qucs_s/qucs/extsimkernels -I/work/qucs_s/qucs/spicecomponents -I/out/build/qucs -I/altawr/src -I/out/build/generated -I/work/nlopt-src/src/api -I/out/build/_deps/nlopt-build -I/work/pagmo-src/include -I/out/build/_deps/pagmo_source-build/include -isystem /altawr/vendor/source/cpp-peglib -isystem /usr/include/x86_64-linux-gnu/qt6/QtCore -isystem /usr/include/x86_64-linux-gnu/qt6 -isystem /usr/lib/x86_64-linux-gnu/qt6/mkspecs/linux-g++ -isystem /usr/include/x86_64-linux-gnu/qt6/QtWidgets -isystem /usr/include/x86_64-linux-gnu/qt6/QtGui -O3 -DNDEBUG -std=gnu++20 -fPIE -fPIC -Wall -Wextra -Wpedantic -MD -MT CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_test.cpp.o -MF CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_test.cpp.o.d -o CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_test.cpp.o -c /work/qucs_s/test/altawr/altawr_runopt_test.cpp
+/work/qucs_s/test/altawr/altawr_runopt_test.cpp: In function ‘void {anonymous}::runSettingsPersistenceRoundTrip()’:
+/work/qucs_s/test/altawr/altawr_runopt_test.cpp:1588:50: error: ‘loaded’ was not declared in this scope; did you mean ‘kluLoaded’?
+ 1588 |   check(!altawrRunSettingsFromMap(bogusBackend, &loaded, &error),
+      |                                                  ^~~~~~
+      |                                                  kluLoaded
+[632/764] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-resultview.cpp.o
+[633/764] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/optimizer/optimization.cpp.o
+ninja: build stopped: subcommand failed.
+fork solver-combo build exit=1
+fork gate rc=1

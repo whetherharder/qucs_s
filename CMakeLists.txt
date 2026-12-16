@@ -257,7 +257,7 @@ inline constexpr std::string_view kAwrExprGrammar =
     endforeach()
   endif()
 
-  message(STATUS "AltAWR bridge solver backends: own (always)"
+  message(STATUS "AltAWR bridge solver backends: own (always) + "
       "${ALTAWR_BRIDGE_EIGEN_INCLUDE},${ALTAWR_BRIDGE_OPENBLAS_INCLUDE},${ALTAWR_BRIDGE_KLU_INCLUDE}"
       " (eigen,openblas,klu included)")
   target_compile_features(qucs_altawr_bridge PUBLIC cxx_std_17)
