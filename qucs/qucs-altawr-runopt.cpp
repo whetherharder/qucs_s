@@ -25,6 +25,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -53,15 +54,23 @@ const char* SpPropertyNames[] = {
 };
 constexpr int SpRequiredPairs = 4; // Type, Start, Stop, Points
 
-// Walks the Components section and collects the single .SP analysis record's
-// properties. Returns false with *error naming the schematic when the
-// certified profile is not met.
-bool collectSpProperties(const QString& schText, const QString& schematicName,
-                         QMap<QString, QString>* properties, QString* error)
+// One .SP analysis record of the schematic: the component name and the
+// property values of the certified positions (Type/Start/Stop/Points).
+struct CollectedSpAnalysis {
+  QString name;
+  QMap<QString, QString> properties;
+};
+
+// Walks the Components section and collects EVERY .SP analysis record
+// (multi-.SP extension, the AWR model: several .SP definitions may exist
+// side by side — nothing fails at definition time; the run binds one).
+// Returns false with *error naming the schematic when the certified record
+// shape is not met.
+bool collectSpAnalyses(const QString& schText, const QString& schematicName,
+                       QList<CollectedSpAnalysis>* analyses, QString* error)
 {
   QList<AltawrTextToken> tokens;
   QString tokenError;
-  int spCount = 0;
   const QStringList lines = schText.split(QLatin1Char('\n'));
   bool insideComponents = false;
   for (const QString& line : lines) {
@@ -82,29 +91,23 @@ bool collectSpProperties(const QString& schText, const QString& schematicName,
     }
     if (tokens.size() < 9) continue;
     if (tokens.at(0).value != QLatin1String(".SP")) continue;
-    ++spCount;
-    if (spCount > 1) {
-      *error = QStringLiteral(
-                   "schematic '%1': %2 .SP analyses found; the AltAWR run "
-                   "supports exactly one S-parameter simulation")
-                   .arg(schematicName)
-                   .arg(spCount);
-      return false;
-    }
+    CollectedSpAnalysis analysis;
+    analysis.name = tokens.at(1).value;
     const int propertyTokens = tokens.size() - 9;
     if (propertyTokens < 2 * SpRequiredPairs) {
       *error = QStringLiteral(
-                   "schematic '%1': the .SP analysis record carries %2 "
-                   "property pairs, expected at least %3")
-                   .arg(schematicName)
+                   "schematic '%1': the .SP analysis %2 carries %3 "
+                   "property pairs, expected at least %4")
+                   .arg(schematicName, analysis.name)
                    .arg(propertyTokens / 2)
                    .arg(SpRequiredPairs);
       return false;
     }
     for (int index = 0; index < SpRequiredPairs; ++index) {
-      properties->insert(QLatin1String(SpPropertyNames[index]),
-                         tokens.at(9 + 2 * index).value);
+      analysis.properties.insert(QLatin1String(SpPropertyNames[index]),
+                                 tokens.at(9 + 2 * index).value);
     }
+    analyses->append(analysis);
   }
   if (!insideComponents) {
     *error = QStringLiteral("schematic '%1': the schematic text has no "
@@ -112,7 +115,7 @@ bool collectSpProperties(const QString& schText, const QString& schematicName,
                  .arg(schematicName);
     return false;
   }
-  if (spCount == 0) {
+  if (analyses->isEmpty()) {
     *error = QStringLiteral(
                  "schematic '%1': the schematic has no .SP S-parameter "
                  "analysis; place one S-parameter simulation on the schematic "
@@ -120,6 +123,85 @@ bool collectSpProperties(const QString& schText, const QString& schematicName,
                  .arg(schematicName);
     return false;
   }
+  return true;
+}
+
+// Validates ONE .SP analysis record against the certified profile (linear
+// sweep, no noise, no characteristic-values output, a well-formed grid) —
+// the exact checks the bridge export certifies for every record. Returns
+// the parsed grid; *error names the schematic and the analysis otherwise.
+bool validateSpAnalysis(const CollectedSpAnalysis& analysis,
+                        const QString& schematicName, double* startHz,
+                        double* stopHz, quint64* points, QString* error)
+{
+  const QString what =
+      QStringLiteral("schematic '%1': the .SP analysis %2")
+          .arg(schematicName, analysis.name);
+  const QString sweepType = analysis.properties.value(QLatin1String("Type"));
+  if (sweepType != QLatin1String("lin")) {
+    *error = QStringLiteral(
+                 "%1 sweeps '%2'; the AltAWR run supports linear sweeps only")
+                 .arg(what, sweepType);
+    return false;
+  }
+  if (analysis.properties.value(QLatin1String("Noise")) ==
+      QLatin1String("yes")) {
+    *error = QStringLiteral(
+                 "%1 enables noise output; the AltAWR run does not support "
+                 "noise")
+                 .arg(what);
+    return false;
+  }
+  if (analysis.properties.value(QLatin1String("saveCVs")) ==
+          QLatin1String("yes") ||
+      analysis.properties.value(QLatin1String("saveAll")) ==
+          QLatin1String("yes")) {
+    *error = QStringLiteral(
+                 "%1 enables characteristic-values output; the AltAWR run "
+                 "does not support the saveCVs/saveAll options")
+                 .arg(what);
+    return false;
+  }
+  bool startOk = false;
+  bool stopOk = false;
+  *startHz = altawrParseQucsQuantity(
+      analysis.properties.value(QLatin1String("Start")), &startOk);
+  *stopHz = altawrParseQucsQuantity(
+      analysis.properties.value(QLatin1String("Stop")), &stopOk);
+  bool pointsOk = false;
+  const qlonglong parsedPoints =
+      analysis.properties.value(QLatin1String("Points"))
+          .trimmed()
+          .toLongLong(&pointsOk);
+  if (!startOk || !stopOk || !pointsOk) {
+    *error = QStringLiteral(
+                 "%1 carries a degenerate grid; Start, Stop and Points must "
+                 "be numbers (got \"%2\", \"%3\", \"%4\")")
+                 .arg(what,
+                      analysis.properties.value(QLatin1String("Start")),
+                      analysis.properties.value(QLatin1String("Stop")),
+                      analysis.properties.value(QLatin1String("Points")));
+    return false;
+  }
+  if (*startHz < 0.0 || *stopHz <= *startHz || !qIsFinite(*startHz) ||
+      !qIsFinite(*stopHz)) {
+    *error = QStringLiteral(
+                 "%1 carries a degenerate grid; the frequencies must "
+                 "satisfy 0 <= Start < Stop (got %2..%3 Hz)")
+                 .arg(what)
+                 .arg(QString::number(*startHz, 'g', 17))
+                 .arg(QString::number(*stopHz, 'g', 17));
+    return false;
+  }
+  if (parsedPoints < 2) {
+    *error = QStringLiteral(
+                 "%1 carries a degenerate grid; at least two frequency "
+                 "points are required (got %2)")
+                 .arg(what)
+                 .arg(parsedPoints);
+    return false;
+  }
+  *points = static_cast<quint64>(parsedPoints);
   return true;
 }
 
@@ -301,9 +383,15 @@ bool readCanonicalGrid(const QString& jsonText, double* startHz,
 
 // Overrides the exported canonical JSON's evaluation grid with the run
 // grid. The exporter is the single writer of the file, so when the grids
-// already agree the bytes stay untouched.
+// already agree the bytes stay untouched. The multi-.SP extension keeps
+// the file self-consistent: the SELECTED analysis's entry in the analyses
+// list (matched by id, the first entry for the default selection) is
+// rewritten to the same grid, because the e2e core rebinds the run grid
+// from the selected analysis's entry — a dialog-edited grid must reach the
+// run through it, not be clobbered by the rebinding.
 bool overrideCanonicalGrid(const QString& jsonInPath, double startHz,
-                           double stopHz, quint64 points, QString* error)
+                           double stopHz, quint64 points,
+                           const QString& selectedAnalysis, QString* error)
 {
   QFile file(jsonInPath);
   if (!file.open(QIODevice::ReadOnly)) {
@@ -328,15 +416,39 @@ bool overrideCanonicalGrid(const QString& jsonInPath, double startHz,
     return true; // the exported grid is already the run grid
   }
 
+  const auto gridJson = [startHz, stopHz, points]() {
+    QJsonObject grid;
+    grid.insert(QLatin1String("type"), QLatin1String("linear"));
+    grid.insert(QLatin1String("start_hz"), startHz);
+    grid.insert(QLatin1String("stop_hz"), stopHz);
+    grid.insert(QLatin1String("points"), static_cast<double>(points));
+    return grid;
+  };
+
   QJsonDocument document = QJsonDocument::fromJson(jsonText.toUtf8());
   QJsonObject root = document.object();
   QJsonObject analysis = root.value(QLatin1String("analysis")).toObject();
-  QJsonObject grid =
-      analysis.value(QLatin1String("frequency_grid")).toObject();
-  grid.insert(QLatin1String("start_hz"), startHz);
-  grid.insert(QLatin1String("stop_hz"), stopHz);
-  grid.insert(QLatin1String("points"), static_cast<double>(points));
-  analysis.insert(QLatin1String("frequency_grid"), grid);
+  analysis.insert(QLatin1String("frequency_grid"), gridJson());
+  if (analysis.contains(QLatin1String("analyses"))) {
+    QJsonArray analyses = analysis.value(QLatin1String("analyses")).toArray();
+    int selected = -1;
+    for (int index = 0; index < analyses.size(); ++index) {
+      const QJsonObject entry = analyses.at(index).toObject();
+      if (entry.value(QLatin1String("id")).toString() == selectedAnalysis) {
+        selected = index;
+        break;
+      }
+    }
+    if (selected < 0 && !analyses.isEmpty()) {
+      selected = 0; // the default (first) binding
+    }
+    if (selected >= 0) {
+      QJsonObject entry = analyses.at(selected).toObject();
+      entry.insert(QLatin1String("frequency_grid"), gridJson());
+      analyses.replace(selected, entry);
+      analysis.insert(QLatin1String("analyses"), analyses);
+    }
+  }
   root.insert(QLatin1String("analysis"), analysis);
   document.setObject(root);
 
@@ -357,86 +469,64 @@ bool overrideCanonicalGrid(const QString& jsonInPath, double startHz,
 } // namespace
 
 bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
-                           AltawrRunoptPreflight* out, QString* error)
+                           AltawrRunoptPreflight* out, QString* error,
+                           const QString& preferredAnalysis)
 {
-  QMap<QString, QString> spProperties;
-  if (!collectSpProperties(schText, schematicName, &spProperties, error)) {
+  QList<CollectedSpAnalysis> collected;
+  if (!collectSpAnalyses(schText, schematicName, &collected, error)) {
     return false;
   }
 
-  const QString sweepType = spProperties.value(QLatin1String("Type"));
-  if (sweepType != QLatin1String("lin")) {
-    *error = QStringLiteral(
-                      "schematic '%1': the .SP sweep type is '%2'; the "
-                      "AltAWR run supports linear sweeps only")
-                      .arg(schematicName, sweepType);
-    return false;
+  // Multi-.SP selection (the AWR binding model): every analysis is kept;
+  // the run binds ONE — the stored setup preference when it matches one of
+  // the schematic's analyses, else the first. The notice states the
+  // binding explicitly («analysis 'X' selected of N»), including the
+  // fallback when a stored name no longer exists — never a silent choice.
+  for (const CollectedSpAnalysis& analysis : collected) {
+    AltawrRunoptAnalysis entry;
+    entry.name = analysis.name;
+    double startHz = 0.0;
+    double stopHz = 0.0;
+    quint64 points = 0;
+    if (!validateSpAnalysis(analysis, schematicName, &startHz, &stopHz,
+                            &points, error)) {
+      return false;
+    }
+    entry.gridStartHz = startHz;
+    entry.gridStopHz = stopHz;
+    entry.gridPoints = points;
+    out->analyses.append(entry);
   }
-  if (spProperties.value(QLatin1String("Noise")) == QLatin1String("yes")) {
-    *error = QStringLiteral(
-                      "schematic '%1': the .SP analysis enables noise "
-                      "output; the AltAWR run does not support noise")
-                      .arg(schematicName);
-    return false;
+  int selectedIndex = 0;
+  QString storedNote;
+  for (int index = 0; index < out->analyses.size(); ++index) {
+    if (out->analyses.at(index).name == preferredAnalysis) {
+      selectedIndex = index;
+      storedNote = QStringLiteral(" (stored selection)");
+      break;
+    }
   }
-  if (spProperties.value(QLatin1String("saveCVs")) == QLatin1String("yes") ||
-      spProperties.value(QLatin1String("saveAll")) == QLatin1String("yes")) {
-    *error = QStringLiteral(
-                      "schematic '%1': the .SP analysis enables "
-                      "characteristic-values output; the AltAWR run does not "
-                      "support the saveCVs/saveAll options")
-                      .arg(schematicName);
-    return false;
+  if (!preferredAnalysis.isEmpty() && storedNote.isEmpty()) {
+    // The stored name no longer matches any analysis (the schematic
+    // changed): fall back to the first and mark it in the notice.
+    storedNote = QStringLiteral(" (stored selection '%1' no longer exists; "
+                                "default first)")
+                     .arg(preferredAnalysis);
   }
-
-  bool startOk = false;
-  bool stopOk = false;
-  const double startHz =
-      altawrParseQucsQuantity(spProperties.value(QLatin1String("Start")),
-                              &startOk);
-  const double stopHz =
-      altawrParseQucsQuantity(spProperties.value(QLatin1String("Stop")),
-                              &stopOk);
-  bool pointsOk = false;
-  const qlonglong points =
-      spProperties.value(QLatin1String("Points"))
-          .trimmed()
-          .toLongLong(&pointsOk);
-  if (!startOk || !stopOk || !pointsOk) {
-    *error = QStringLiteral(
-                      "schematic '%1': the .SP grid is degenerate; Start, "
-                      "Stop and Points must be numbers (got \"%2\", \"%3\", "
-                      "\"%4\")")
-                      .arg(schematicName,
-                           spProperties.value(QLatin1String("Start")),
-                           spProperties.value(QLatin1String("Stop")),
-                           spProperties.value(QLatin1String("Points")));
-    return false;
+  if (storedNote.isEmpty() && out->analyses.size() > 1) {
+    storedNote = QStringLiteral(" (default: first)");
   }
-  if (startHz < 0.0 || stopHz <= startHz || !qIsFinite(startHz) ||
-      !qIsFinite(stopHz)) {
-    *error = QStringLiteral(
-                      "schematic '%1': the .SP grid is degenerate; the "
-                      "frequencies must satisfy 0 <= Start < Stop (got %2..%3 "
-                      "Hz)")
-                      .arg(schematicName)
-                      .arg(QString::number(startHz, 'g', 17))
-                      .arg(QString::number(stopHz, 'g', 17));
-    return false;
-  }
-  if (points < 2) {
-    *error = QStringLiteral(
-                      "schematic '%1': the .SP grid is degenerate; at least "
-                      "two frequency points are required (got %2)")
-                      .arg(schematicName)
-                      .arg(points);
-    return false;
-  }
+  out->selectedAnalysis = out->analyses.at(selectedIndex).name;
+  out->analysisNotice = QStringLiteral("analysis '%1' selected of %2%3")
+                            .arg(out->selectedAnalysis)
+                            .arg(out->analyses.size())
+                            .arg(out->analyses.size() > 1 ? storedNote : QString());
+  const AltawrRunoptAnalysis& selected = out->analyses.at(selectedIndex);
+  out->gridStartHz = selected.gridStartHz;
+  out->gridStopHz = selected.gridStopHz;
+  out->gridPoints = selected.gridPoints;
 
   out->schematicName = schematicName;
-  out->gridStartHz = startHz;
-  out->gridStopHz = stopHz;
-  out->gridPoints = static_cast<quint64>(points);
   return collectOptVariables(schText, schematicName, &out->variables, error);
 }
 
@@ -803,9 +893,11 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   }
 
   // 2) honor an edited dialog grid: override the exported evaluation grid
-  // (the canonical importer uses the embedded grid when present).
+  // (the canonical importer uses the embedded grid when present). The
+  // selected analysis's entry is rewritten to the same grid, so the core's
+  // rebinding of a multi-.SP run reproduces the dialog grid exactly.
   if (!overrideCanonicalGrid(jsonIn, request.gridStartHz, request.gridStopHz,
-                             request.gridPoints, error)) {
+                             request.gridPoints, request.spAnalysis, error)) {
     return false;
   }
 
@@ -815,6 +907,11 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   config.canonical = std::filesystem::path(jsonIn.toStdString());
   config.patched_canonical_out =
       std::filesystem::path(jsonPatched.toStdString());
+  // The .SP binding (multi-.SP extension, the AWR binding model): the
+  // dialog's selected analysis feeds the core's sp_analysis verbatim; the
+  // core rebinds the run grid to the selected analysis's grid and the
+  // summary reports the binding. Empty = the default first analysis.
+  config.sp_analysis = request.spAnalysis.toStdString();
   // The goal rows become the e2e goals collection (one E2eGoalConfig per
   // row, in table order); every goal window covers the whole (possibly
   // edited) run grid, so the objective always contains grid points.
@@ -1187,6 +1284,10 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
   checkpoint.provenance_engine = report.engine.toStdString();
   checkpoint.provenance_version = altawr::tools::kAltawrOptCheckpointVersion;
   checkpoint.run_id = "qucs-s-runopt";
+  // The multi-.SP binding (additive core member): the continued run
+  // rebinds the SAME analysis (empty = the default first binding; the
+  // member is then not serialized, keeping legacy checkpoint bytes).
+  checkpoint.sp_analysis = request.spAnalysis.toStdString();
   try {
     altawr::tools::storeOptCheckpoint(
         std::filesystem::path(altawrCheckpointPath(schematicPath).toStdString()),
@@ -1337,6 +1438,9 @@ bool altawrRequestFromCheckpoint(
   }
   request.initialValuesSi =
       QList<double>(checkpoint.best_values.cbegin(), checkpoint.best_values.cend());
+  // The multi-.SP binding: the interrupted run's analysis rebinds on
+  // continue (empty for legacy checkpoints = the default first binding).
+  request.spAnalysis = QString::fromStdString(checkpoint.sp_analysis);
   request.maxEvals = newBudgetEvaluations;
   *out = request;
   return true;

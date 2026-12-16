@@ -836,6 +836,15 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
         << (state.monitor.plotScatter ? "true" : "false")
         << ", \"plot_s_curves\": "
         << (state.monitor.plotSCurves ? "true" : "false") << "},\n";
+    // The .SP binding (multi-.SP extension, the AWR binding model):
+    // serialized only when non-default (an explicit selection exists), so
+    // every default-selection setup file keeps its pre-extension bytes;
+    // OPTIONAL on parse — an absent member binds the first analysis, and
+    // pre-extension builds ignore the unknown member.
+    if(!state.spAnalysis.isEmpty()) {
+      out << "  \"sp_analysis\": " << jsonEscape(state.spAnalysis.toStdString())
+          << ",\n";
+    }
     out << "  \"goals\": [";
     for(int index = 0; index < state.goals.size(); ++index) {
       const CanonicalGoal goal = canonicalGoal(state.goals.at(index));
@@ -1036,6 +1045,11 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
       throw setupError(
           "setup 'pagmo_seed' must fit the 32-bit pagmo seed range");
     }
+    // The .SP binding (multi-.SP extension, optional member — absent keeps
+    // the default first analysis): the exact .SP component name. Matched
+    // against the schematic at preflight time, not here.
+    settings.spAnalysis = QString::fromStdString(
+        optionalString(root, "sp_analysis", "", "setup"));
     // The additive parallel-remote slice (format 1 extension): absent keeps
     // the disabled/local defaults. The endpoint format is validated only
     // when the section is enabled (a disabled section is never consumed).

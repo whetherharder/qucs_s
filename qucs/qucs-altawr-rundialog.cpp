@@ -93,9 +93,43 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   QVBoxLayout* mainLayout = new QVBoxLayout(this);
 
   // Frequency grid (.SP), prefilled and editable; the run evaluates (and
-  // sets every goal window over) exactly this grid.
+  // sets every goal window over) exactly this grid. The multi-.SP selector
+  // above the grid binds the run to one analysis (the AWR binding model):
+  // picking one prefills the grid with that analysis's sweep.
   QGroupBox* gridGroup = new QGroupBox(tr("Frequency grid (.SP)"), this);
   QFormLayout* gridForm = new QFormLayout(gridGroup);
+  analysisCombo = new QComboBox(gridGroup);
+  analysisCombo->setObjectName(QStringLiteral("altawrAnalysisCombo"));
+  for (const AltawrRunoptAnalysis& analysis : preflight.analyses) {
+    analysisCombo->addItem(analysis.name, analysis.name);
+  }
+  analysisNoticeLabel = new QLabel(preflight.analysisNotice, gridGroup);
+  analysisNoticeLabel->setObjectName(
+      QStringLiteral("altawrAnalysisNotice"));
+  gridForm->addRow(tr(".SP analysis"), analysisCombo);
+  gridForm->addRow(analysisNoticeLabel);
+  const auto analysisSelected = [this]() {
+    const QString name = analysisCombo->currentData().toString();
+    for (const AltawrRunoptAnalysis& analysis : preflight.analyses) {
+      if (analysis.name == name) {
+        // The bound analysis's sweep drives the grid fields (an AWR-like
+        // binding: selecting another analysis shows its sweep; the fields
+        // stay editable exactly like before).
+        startEdit->setText(altawrFormatCanonicalSiValue(
+            analysis.gridStartHz, QStringLiteral("Hz")));
+        stopEdit->setText(altawrFormatCanonicalSiValue(
+            analysis.gridStopHz, QStringLiteral("Hz")));
+        pointsEdit->setText(QString::number(analysis.gridPoints));
+        break;
+      }
+    }
+    analysisNoticeLabel->setText(
+        QStringLiteral("analysis '%1' selected of %2")
+            .arg(analysisCombo->currentData().toString())
+            .arg(analysisCombo->count()));
+  };
+  connect(analysisCombo, &QComboBox::currentIndexChanged, this,
+          analysisSelected);
   startEdit = new QLineEdit(gridGroup);
   stopEdit = new QLineEdit(gridGroup);
   pointsEdit = new QLineEdit(gridGroup);
@@ -479,6 +513,11 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   settings.gridStartHz = startHz;
   settings.gridStopHz = stopHz;
   settings.gridPoints = points;
+  // Same rule as fillRequest: bind explicitly only when the schematic
+  // carries a choice (a single-analysis setup file keeps its bytes).
+  settings.spAnalysis = preflight.analyses.size() > 1
+                            ? analysisCombo->currentData().toString()
+                            : QString();
   parseGoals(&settings.goals, &ignored);
   settings.algorithm = static_cast<AltawrRunoptAlgorithm>(
       algorithmCombo->currentData().toInt());
@@ -511,6 +550,17 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
 
 void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
 {
+  // The .SP binding selector first (signals blocked: the stored grid below
+  // is authoritative for the fields — it was accepted with this binding).
+  {
+    QSignalBlocker blocker(analysisCombo);
+    const int analysisIndex = analysisCombo->findData(settings.spAnalysis);
+    analysisCombo->setCurrentIndex(analysisIndex >= 0 ? analysisIndex : 0);
+    analysisNoticeLabel->setText(
+        QStringLiteral("analysis '%1' selected of %2")
+            .arg(analysisCombo->currentData().toString())
+            .arg(analysisCombo->count()));
+  }
   startEdit->setText(altawrFormatCanonicalSiValue(settings.gridStartHz,
                                                   QStringLiteral("Hz")));
   stopEdit->setText(altawrFormatCanonicalSiValue(settings.gridStopHz,
@@ -955,6 +1005,16 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
   request->gridStartHz = startHz;
   request->gridStopHz = stopHz;
   request->gridPoints = points;
+  // The .SP binding (multi-.SP extension): the combo only offers the
+  // analyses the preflight found, so the data is always a valid name. A
+  // single-analysis schematic binds NOTHING explicitly: its canonical
+  // export carries no analyses list (the byte-stable pre-extension shape),
+  // and the core resolves names against that list — the default binding is
+  // the analysis itself, so an empty request field is both correct and
+  // byte-identical with the pre-extension runs.
+  request->spAnalysis = preflight.analyses.size() > 1
+                            ? analysisCombo->currentData().toString()
+                            : QString();
   request->goals = goals;
   request->algorithm = static_cast<AltawrRunoptAlgorithm>(
       algorithmCombo->currentData().toInt());

@@ -119,6 +119,12 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
   map.insert(QStringLiteral("pagmoSeed"),
              static_cast<qulonglong>(settings.pagmoSeed));
   map.insert(QStringLiteral("solverBackend"), settings.solverBackend);
+  // The .SP binding (multi-.SP extension, optional on load like every
+  // additive key): the exact .SP component name, "" = the default first
+  // analysis. Against the schematic it is matched at preflight time (a
+  // stored name that no longer matches falls back to the first, marked in
+  // the notice), so the stored value is carried verbatim here.
+  map.insert(QStringLiteral("spAnalysis"), settings.spAnalysis);
   // The additive parallel-remote slice keys. Every store writes them; loads
   // of pre-slice states fall back to the disabled/local defaults (the keys
   // are optional on load).
@@ -303,6 +309,13 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
     *error = QStringLiteral(
         "the stored pagmo seed must fit the 32-bit pagmo seed range");
     return false;
+  }
+  // The .SP binding (multi-.SP extension, optional stored key): absent
+  // keeps the default first analysis. The name is matched against the
+  // schematic at preflight time, not here.
+  const QVariant spAnalysis = map.value(QStringLiteral("spAnalysis"));
+  if(spAnalysis.isValid() && !spAnalysis.isNull()) {
+    settings.spAnalysis = spAnalysis.toString();
   }
   // The parallel-remote slice (all keys optional: a pre-slice stored state
   // keeps the disabled/local defaults). The endpoint format is validated
