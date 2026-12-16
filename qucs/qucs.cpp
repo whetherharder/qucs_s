@@ -60,9 +60,11 @@
 #include "qucs-altawr-canonical.hpp"
 #include "qucs-altawr-export.hpp"
 #include "qucs-altawr-monitordialog.hpp"
+#include "qucs-altawr-optsetup.hpp"
 #include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-runopt.hpp"
 #include "qucs-altawr-rundialog.hpp"
+#include "qucs-altawr-runsettings.hpp"
 #include <QDialog>
 #include <QEvent>
 #include <QKeyEvent>
@@ -2448,9 +2450,30 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
   }
   *schText = QString::fromUtf8(schFile.readAll());
 
+  // The stored .SP binding preference (multi-.SP extension), resolved with
+  // the exact prefill precedence the Run dialog applies: the project setup
+  // file first, then the application's last accepted state (QSettings),
+  // then the default first analysis. A stored name that no longer matches
+  // the schematic falls back to the first — marked in the preflight notice.
+  QString preferredSp;
+  {
+    AltawrRunSettings projectSetup;
+    QString setupError;
+    if(altawrHasOptSetup(*schPath) &&
+       altawrLoadOptSetup(*schPath, &projectSetup, &setupError)) {
+      preferredSp = projectSetup.spAnalysis;
+    } else {
+      QSettings defaultSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
+      AltawrRunSettings stored;
+      if(altawrLoadRunSettings(defaultSettings, &stored, nullptr)) {
+        preferredSp = stored.spAnalysis;
+      }
+    }
+  }
+
   QString error;
   if(!altawrPreflightRunopt(*schText, QFileInfo(*schPath).fileName(),
-                            preflight, &error)) {
+                            preflight, &error, preferredSp)) {
     QMessageBox::warning(this, title, error);
     return false;
   }

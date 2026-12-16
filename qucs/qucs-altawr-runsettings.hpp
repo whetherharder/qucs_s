@@ -63,6 +63,13 @@ struct AltawrRunSettings {
   // application state; a stored explicit name that this build does not
   // compile fails the named request validation (never silently swapped).
   QString solverBackend = QStringLiteral("default");
+  // The .SP analysis binding (multi-.SP extension, the AWR binding model):
+  // the exact .SP component name the run binds, "" = the default first
+  // analysis. OPTIONAL stored key (absent keeps the default, so pre-slice
+  // stored states load unchanged); a stored name that no longer matches
+  // the schematic falls back to the first at preflight time, marked in the
+  // preflight notice (never a silent choice).
+  QString spAnalysis;
   // The remote-worker section (parallel-remote GUI slice): disabled by
   // default. Stored additively (every key OPTIONAL on load: an absent key
   // keeps this default, so pre-slice stored states load unchanged). The

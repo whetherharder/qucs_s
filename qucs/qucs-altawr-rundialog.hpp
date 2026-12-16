@@ -44,6 +44,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSettings;
@@ -121,6 +122,14 @@ class AltawrRunDialog : public QDialog {
   AltawrRunoptPreflight preflight;
   QString schematicPath;
   QString setupLoadWarning_;
+  // The .SP binding selector (multi-.SP extension, the AWR binding model):
+  // lists every analysis the schematic defines (document order); picking
+  // one prefills the grid fields with that analysis's sweep and the run
+  // binds it (E2eConfig::sp_analysis). Persisted as the OPTIONAL
+  // "sp_analysis" key (default = first); the preflight notice below marks
+  // the binding — never a silent choice.
+  QComboBox* analysisCombo;
+  QLabel* analysisNoticeLabel;
   QLineEdit* startEdit;
   QLineEdit* stopEdit;
   QLineEdit* pointsEdit;

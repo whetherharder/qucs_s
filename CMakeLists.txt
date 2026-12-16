@@ -569,7 +569,8 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt_dual.sch")
   if(NOT MSVC)
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_test.cpp"

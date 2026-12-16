@@ -785,6 +785,255 @@ void runAlgorithmList()
 // The edited dialog grid flows into the run: stop the grid at 500 MHz and
 // confirm the run still succeeds and reports a non-increasing cost (the
 // canonical JSON's embedded grid is overridden).
+
+// --- multi-.SP selection (the AWR binding model) ------------------------------
+//
+// The dual-.SP fixture (SP1 100..1000 MHz / 91, SP2 200..400 MHz / 21):
+// preflight keeps BOTH analyses (nothing fails at definition time), selects
+// one (stored setup preference when it matches, else the first) and states
+// the binding in the notice — never a silent choice. A run bound to SP2
+// evaluates (and plots) exactly on SP2's grid; the dialog combo binds the
+// request; the stored keys (optsetup / run settings / checkpoint) carry the
+// selection.
+void runMultiAnalysis(const QString& dualPath)
+{
+  const QString schText = readText(dualPath);
+
+  // Default binding: the first analysis, explicitly noticed.
+  {
+    AltawrRunoptPreflight preflight;
+    QString error;
+    check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt_dual.sch"),
+                                &preflight, &error),
+          "multi-.SP: pre-flight succeeds: " + error.toStdString());
+    if(failures != 0) return;
+    check(preflight.analyses.size() == 2,
+          "multi-.SP: pre-flight keeps both analyses");
+    if(preflight.analyses.size() == 2) {
+      check(preflight.analyses.at(0).name == QLatin1String("SP1") &&
+                preflight.analyses.at(0).gridStartHz == 100e6 &&
+                preflight.analyses.at(0).gridStopHz == 1e9 &&
+                preflight.analyses.at(0).gridPoints == 91,
+            "multi-.SP: SP1 carries its 100..1000 MHz / 91 grid");
+      check(preflight.analyses.at(1).name == QLatin1String("SP2") &&
+                preflight.analyses.at(1).gridStartHz == 200e6 &&
+                preflight.analyses.at(1).gridStopHz == 400e6 &&
+                preflight.analyses.at(1).gridPoints == 21,
+            "multi-.SP: SP2 carries its 200..400 MHz / 21 grid");
+    }
+    check(preflight.selectedAnalysis == QLatin1String("SP1"),
+          "multi-.SP: the default binding is the first analysis");
+    check(preflight.gridStartHz == 100e6 && preflight.gridStopHz == 1e9 &&
+              preflight.gridPoints == 91,
+          "multi-.SP: the preflight grid is the selected analysis's grid");
+    check(preflight.analysisNotice ==
+              QLatin1String("analysis 'SP1' selected of 2 (default: first)"),
+          "multi-.SP: the default notice names first of two: " +
+              preflight.analysisNotice.toStdString());
+
+    // The stored preference binds SP2 and the notice marks it.
+    AltawrRunoptPreflight preferred;
+    check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt_dual.sch"),
+                                &preferred, &error, QStringLiteral("SP2")),
+          "multi-.SP: the preferred pre-flight succeeds");
+    check(preferred.selectedAnalysis == QLatin1String("SP2"),
+          "multi-.SP: the stored preference binds SP2");
+    check(preferred.gridStartHz == 200e6 && preferred.gridStopHz == 400e6 &&
+              preferred.gridPoints == 21,
+          "multi-.SP: the preferred grid is SP2's");
+    check(preferred.analysisNotice ==
+              QLatin1String("analysis 'SP2' selected of 2 (stored selection)"),
+          "multi-.SP: the stored notice marks the selection: " +
+              preferred.analysisNotice.toStdString());
+
+    // A stale stored name falls back to the first, still noticed.
+    AltawrRunoptPreflight stale;
+    check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt_dual.sch"),
+                                &stale, &error, QStringLiteral("GONE")),
+          "multi-.SP: the stale pre-flight succeeds");
+    check(stale.selectedAnalysis == QLatin1String("SP1"),
+          "multi-.SP: a stale stored name falls back to the first");
+    check(stale.analysisNotice ==
+              QLatin1String("analysis 'SP1' selected of 2 (stored selection "
+                            "'GONE' no longer exists; default first)"),
+          "multi-.SP: the stale notice names the fallback: " +
+              stale.analysisNotice.toStdString());
+  }
+
+  // A run bound to SP2 evaluates and plots exactly on SP2's grid.
+  {
+    AltawrRunoptPreflight preflight;
+    QString error;
+    check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt_dual.sch"),
+                                &preflight, &error, QStringLiteral("SP2")),
+          "multi-.SP run: pre-flight succeeds");
+    AltawrRunoptRequest request;
+    request.schematicPath = dualPath;
+    request.schematicText = schText;
+    request.gridStartHz = preflight.gridStartHz;
+    request.gridStopHz = preflight.gridStopHz;
+    request.gridPoints = preflight.gridPoints;
+    request.spAnalysis = preflight.selectedAnalysis;
+    request.goals.append(defaultGoal());
+    request.algorithm = AltawrRunoptAlgorithm::Grid;
+    AltawrRunoptReport report;
+    check(altawrRunOptimization(request, &report, &error),
+          "multi-.SP run: the SP2-bound run succeeds: " +
+              error.toStdString());
+    if(failures == 0) {
+      check(report.bestCost <= report.initialCost,
+            "multi-.SP run: the SP2-bound cost does not increase");
+      check(report.curvesAfter.points.size() == 21,
+            "multi-.SP run: the after curves carry SP2's 21 points");
+      check(!report.curvesAfter.points.isEmpty() &&
+                report.curvesAfter.points.first().frequencyHz == 200e6 &&
+                report.curvesAfter.points.last().frequencyHz == 400e6,
+            "multi-.SP run: the after curves span 200..400 MHz");
+    }
+  }
+
+  // The dialog combo binds the request and the persisted settings; a stored
+  // stale name falls back to the first entry.
+  {
+    AltawrRunoptPreflight preflight;
+    QString error;
+    check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt_dual.sch"),
+                                &preflight, &error),
+          "multi-.SP dialog: pre-flight succeeds");
+    AltawrRunDialog dialog(preflight);
+    QComboBox* const combo =
+        dialog.findChild<QComboBox*>(QStringLiteral("altawrAnalysisCombo"));
+    check(combo != nullptr, "multi-.SP dialog: the analysis combo exists");
+    if(combo != nullptr) {
+      check(combo->count() == 2, "multi-.SP dialog: the combo lists both");
+      check(combo->currentData().toString() == QLatin1String("SP1"),
+            "multi-.SP dialog: the default selection is SP1");
+      combo->setCurrentIndex(1);
+      check(combo->currentData().toString() == QLatin1String("SP2"),
+            "multi-.SP dialog: SP2 is selectable");
+      QLabel* const notice = dialog.findChild<QLabel*>(
+          QStringLiteral("altawrAnalysisNotice"));
+      check(notice != nullptr &&
+                notice->text() == QLatin1String("analysis 'SP2' selected of 2"),
+            "multi-.SP dialog: the notice follows the selection");
+      AltawrRunoptRequest request;
+      request.schematicPath = dualPath;
+      request.schematicText = schText;
+      dialog.fillRequest(&request);
+      check(request.spAnalysis == QLatin1String("SP2"),
+            "multi-.SP dialog: the request carries the SP2 binding");
+      const AltawrRunSettings collected = dialog.collectSettings();
+      check(collected.spAnalysis == QLatin1String("SP2"),
+            "multi-.SP dialog: the collected settings carry the binding");
+
+      // A stored state with the binding applies back; a stale stored name
+      // falls back to the first entry.
+      AltawrRunSettings stored = collected;
+      dialog.applySettings(stored);
+      check(combo->currentData().toString() == QLatin1String("SP2"),
+            "multi-.SP dialog: the stored binding applies");
+      stored.spAnalysis = QStringLiteral("GONE");
+      dialog.applySettings(stored);
+      check(combo->currentData().toString() == QLatin1String("SP1"),
+            "multi-.SP dialog: a stale stored binding falls back to first");
+    }
+  }
+
+  // The optsetup file carries the binding as an OPTIONAL key: serialized
+  // only when non-default, round-tripped when set.
+  {
+    AltawrRunSettings withSp;
+    withSp.gridStartHz = 100e6;
+    withSp.gridStopHz = 1e9;
+    withSp.gridPoints = 91;
+    withSp.goals.append(defaultGoal());
+    withSp.spAnalysis = QStringLiteral("SP2");
+    std::string text;
+    check(altawrSerializeOptSetup(withSp, &text, nullptr),
+          "multi-.SP optsetup: the SP2 setup serializes");
+    check(text.find("\"sp_analysis\": \"SP2\"") != std::string::npos,
+          "multi-.SP optsetup: the serialized file carries sp_analysis");
+    AltawrRunSettings parsed;
+    check(altawrParseOptSetup(text, &parsed, nullptr),
+          "multi-.SP optsetup: the SP2 setup parses");
+    check(parsed.spAnalysis == QLatin1String("SP2"),
+          "multi-.SP optsetup: the binding round-trips");
+
+    AltawrRunSettings defaultSp = withSp;
+    defaultSp.spAnalysis.clear();
+    check(altawrSerializeOptSetup(defaultSp, &text, nullptr),
+          "multi-.SP optsetup: the default setup serializes");
+    check(text.find("sp_analysis") == std::string::npos,
+          "multi-.SP optsetup: a default binding writes no member (the "
+          "pre-extension bytes)");
+    check(altawrParseOptSetup(text, &parsed, nullptr) &&
+              parsed.spAnalysis.isEmpty(),
+          "multi-.SP optsetup: an absent member binds the default first");
+
+    // Store/load through the file next to a schematic.
+    QTemporaryDir directory;
+    check(directory.isValid(), "multi-.SP optsetup: the temp dir is valid");
+    const QString schPath = directory.filePath(QStringLiteral("dual.sch"));
+    check(altawrStoreOptSetup(schPath, withSp, nullptr),
+          "multi-.SP optsetup: the store succeeds");
+    AltawrRunSettings loaded;
+    check(altawrLoadOptSetup(schPath, &loaded, nullptr),
+          "multi-.SP optsetup: the load succeeds");
+    check(loaded.spAnalysis == QLatin1String("SP2"),
+          "multi-.SP optsetup: the file binding loads");
+  }
+
+  // The checkpoint carries the binding; the Continue request seeds it.
+  {
+    AltawrRunoptPreflight preflight;
+    QString error;
+    check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt_dual.sch"),
+                                &preflight, &error, QStringLiteral("SP2")),
+          "multi-.SP checkpoint: pre-flight succeeds");
+    QTemporaryDir directory;
+    check(directory.isValid(),
+          "multi-.SP checkpoint: the temp dir is valid");
+    const QString schPath = directory.filePath(
+        QFileInfo(dualPath).fileName());
+    check(QFile::copy(dualPath, schPath),
+          "multi-.SP checkpoint: the fixture copies");
+    AltawrRunoptRequest request;
+    request.schematicPath = schPath;
+    request.schematicText = schText;
+    request.gridStartHz = preflight.gridStartHz;
+    request.gridStopHz = preflight.gridStopHz;
+    request.gridPoints = preflight.gridPoints;
+    request.spAnalysis = preflight.selectedAnalysis;
+    request.goals.append(defaultGoal());
+    request.algorithm = AltawrRunoptAlgorithm::Grid;
+    request.maxEvals = 1; // stop immediately: budget_exhausted
+    AltawrRunoptReport report;
+    check(altawrRunOptimization(request, &report, &error),
+          "multi-.SP checkpoint: the one-evaluation run succeeds");
+    check(altawrWriteRunCheckpoint(schPath, request, preflight, report, 0,
+                                   &error),
+          "multi-.SP checkpoint: the checkpoint writes: " +
+              error.toStdString());
+    altawr::tools::OptCheckpoint checkpoint;
+    check(altawrLoadRunCheckpoint(schPath, &checkpoint, &error),
+          "multi-.SP checkpoint: the checkpoint loads");
+    check(checkpoint.sp_analysis == "SP2",
+          "multi-.SP checkpoint: the binding is recorded");
+    check(readText(altawrCheckpointPath(schPath))
+              .contains("\"sp_analysis\": \"SP2\""),
+          "multi-.SP checkpoint: the file carries the member");
+
+    AltawrRunoptRequest resumed;
+    resumed.schematicPath = schPath;
+    resumed.schematicText = schText;
+    check(altawrRequestFromCheckpoint(checkpoint, 200, &resumed, &error),
+          "multi-.SP checkpoint: the Continue request rebuilds");
+    check(resumed.spAnalysis == QLatin1String("SP2"),
+          "multi-.SP checkpoint: the Continue request binds SP2");
+  }
+  std::printf("  multi-.SP selection covered\n");
+}
+
 void runEditedGrid(const QString& schPath)
 {
   const QString schText = readText(schPath);
@@ -4557,13 +4806,18 @@ int main(int argc, char* argv[])
   if(argc < 5) {
     std::fprintf(stderr, "usage: altawr_runopt_test <lpf_runopt.sch> "
                          "<lpf_opt.sch> <lpf_opt_bad.sch> "
-                         "<lpf_lumped_ideal.sch>\n");
+                         "<lpf_lumped_ideal.sch> [lpf_runopt_dual.sch]\n");
     return 2;
   }
   const QString runoptPath = QString::fromLocal8Bit(argv[1]);
   const QString optPath = QString::fromLocal8Bit(argv[2]);
   const QString badPath = QString::fromLocal8Bit(argv[3]);
   const QString unmarkedPath = QString::fromLocal8Bit(argv[4]);
+  const QString dualPath = argc > 5 ? QString::fromLocal8Bit(argv[5])
+                                    : QString();
+  if(!dualPath.isEmpty()) {
+    runMultiAnalysis(dualPath);
+  }
 
   runAlgorithmList();
   {

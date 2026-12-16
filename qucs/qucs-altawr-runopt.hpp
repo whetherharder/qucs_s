@@ -52,31 +52,59 @@ struct AltawrRunoptVariable {
   double maximumSi = 0.0;
 };
 
-// The pre-flight result: the .SP analysis grid of the current schematic plus
-// every Opt-marked parameter (in schematic order).
+// One .SP analysis of the current schematic (the multi-.SP extension,
+// mirroring the AWR project tree: several .SP definitions may exist side by
+// side; each becomes a separately selectable analysis). The grid fields are
+// the analysis's own sweep (the preflight grid of the SELECTED analysis is
+// what AltawrRunoptPreflight::grid* carries).
+struct AltawrRunoptAnalysis {
+  QString name; // the .SP component name, e.g. "SP1"
+  double gridStartHz = 0.0;
+  double gridStopHz = 0.0;
+  quint64 gridPoints = 0;
+};
+
+// The pre-flight result: the SELECTED .SP analysis grid of the current
+// schematic plus every Opt-marked parameter (in schematic order). The
+// multi-.SP extension adds the full analysis list, the selection and the
+// explicit notice («analysis 'X' selected of N» — never a silent choice).
 struct AltawrRunoptPreflight {
   QString schematicName;   // as spelled in errors
   double gridStartHz = 0.0;
   double gridStopHz = 0.0;
   quint64 gridPoints = 0;
+  // Multi-.SP extension: every .SP analysis of the schematic in document
+  // order; selectedAnalysis is the name the run binds (the stored setup
+  // preference when it matches one of the analyses, else the first); the
+  // grid fields above are the selected analysis's grid. analysisNotice is
+  // the human-readable binding statement for the dialog/preflight output.
+  QList<AltawrRunoptAnalysis> analyses;
+  QString selectedAnalysis;
+  QString analysisNotice;
   QList<AltawrRunoptVariable> variables;
 };
 
-// Pre-flight of the Run AltAWR optimization: detects the .SP analysis grid
-// and enumerates the Opt-marked parameters of the current schematic text.
+// Pre-flight of the Run AltAWR optimization: detects the .SP analyses and
+// enumerates the Opt-marked parameters of the current schematic text.
+// preferredAnalysis is the stored setup's .SP selection (empty = the
+// default first analysis; a name that matches none of the schematic's
+// analyses falls back to the first — the notice names the fallback).
 // Fails fast (returns false with *error naming the schematic and, where
 // applicable, the component) when
-//   - the schematic has no Components section, no or several .SP analyses,
-//     a non-linear sweep, noise or characteristic-values output enabled,
-//     or a degenerate grid (unparsable start/stop/points, start <= 0,
+//   - the schematic has no Components section, no .SP analyses, a
+//     non-linear sweep, noise or characteristic-values output enabled on
+//     ANY of them (the bridge export certifies every record), or a
+//     degenerate grid (unparsable start/stop/points, start <= 0,
 //     stop < start, fewer than two points);
 //   - no component carries an Opt marking;
 //   - a marking is malformed, unbounded, unsupported for its component, or
 //     the current value lies outside the marking's bounds.
 // The exported .SP properties must follow the certified profile (a
 // fork-saved .SP record: Type/Start/Stop/Points in property positions 0..3).
-bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
-                           AltawrRunoptPreflight* out, QString* error);
+bool altawrPreflightRunopt(
+    const QString& schText, const QString& schematicName,
+    AltawrRunoptPreflight* out, QString* error,
+    const QString& preferredAnalysis = QString());
 
 // The goal rule of a goal row (AWR goal relations).
 enum class AltawrRunoptRule {
@@ -201,6 +229,14 @@ struct AltawrRunoptRequest {
   double gridStartHz = 0.0;
   double gridStopHz = 0.0;
   quint64 gridPoints = 0;
+  // The .SP analysis the run binds (multi-.SP extension, the AWR binding
+  // model): the exact .SP component name ("" = the default first analysis).
+  // Forwarded onto the e2e core's E2eConfig::sp_analysis verbatim; the core
+  // rebinds the run grid to the selected analysis's grid and the summary
+  // reports the binding. A stored name that no longer matches the schematic
+  // fails the run with the core's named error — the dialog only offers
+  // existing names, so this guards non-dialog callers.
+  QString spAnalysis;
   // The goal rows of the run, in table order. An empty list fails fast
   // (the dialog always fills at least one row; the historical single
   // |S(1,1)| equal / target 0 default is its first row).
