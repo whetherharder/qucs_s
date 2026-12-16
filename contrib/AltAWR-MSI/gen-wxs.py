@@ -301,7 +301,11 @@ def emit_msi(args, dirs, comps, kids, icon_source):
     # wizard's license page shows Lorem Ipsum. misc/gpl.rtf is part of the
     # upstream misc payload (contrib/InnoSetup/misc).
     if icon_source:
-        a('    <ui:WixUILicenseRtf LicenseFile="misc/gpl.rtf"/>')
+        # WiX v4: the license RTF is a WixVariable consumed by the UI
+        # extension (the v4 ui: namespace has no WixUILicenseRtf element
+        # - WIX0005); the value resolves against the wix build CWD,
+        # which is the bundle root where misc\ lives.
+        a('    <WixVariable Id="WixUILicenseRtf" Value="misc/gpl.rtf"/>')
     a('    <Property Id="ARPINSTALLLOCATION" Value="INSTALLFOLDER"/>')
     a('    <StandardDirectory Id="ProgramFiles64Folder">')
     a('      <Directory Id="INSTALLFOLDER" Name=%s>' %
