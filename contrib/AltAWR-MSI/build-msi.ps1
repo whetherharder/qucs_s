@@ -12,6 +12,16 @@
 # statically linked altawr-worker.exe (import-table asserted
 # system-DLL-only) -> gen-wxs.py -> wix build (MSI, both roles).
 #
+# Both compiles go through ccache (setup-toolchain.ps1 installs it;
+# CCACHE_DIR=C:\Work\AltAwr\.ccache is persistent VM disk), so a rebuild
+# after source churn is the cached-incremental case, not a full cold build.
+# The suite is configured with -DALTAWR_WITH_SOLVER_KLU=ON against the
+# vendored SuiteSparse prefix (C:\tools\suitesparse, built by
+# setup-toolchain.ps1 from the fork's third-party\suitesparse tree): the
+# runtime default solver chain then resolves klu on Windows automatically
+# (sparse-default REV 2 — no other change needed), and the configure output
+# is gated on klu actually being compiled in.
+#
 # Usage (PowerShell; run AFTER setup-toolchain.ps1 in the same shell or a
 # fresh one — the machine PATH has everything):
 #   powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\build-msi.ps1 *> msi-evidence\build-msi.log
@@ -47,6 +57,19 @@ $StripExe = Join-Path (Split-Path $gccExe) "strip.exe"
 $ObjdumpExe = Join-Path (Split-Path $gccExe) "objdump.exe"
 $SevenZr = "C:\tools\7zr.exe"
 if (-not (Test-Path $SevenZr)) { Die "7zr.exe missing at C:\tools (run setup-toolchain.ps1)" }
+$CcacheExe = Get-Tool "ccache.exe"
+# persistent cache dir (setup-toolchain.ps1 persists it as machine env; the
+# fallback here keeps a standalone build-msi.ps1 run working too)
+if (-not $env:CCACHE_DIR) { $env:CCACHE_DIR = "C:\Work\AltAwr\.ccache" }
+$LauncherArgs = @("-DCMAKE_C_COMPILER_LAUNCHER=$CcacheExe",
+                  "-DCMAKE_CXX_COMPILER_LAUNCHER=$CcacheExe")
+# the vendored SuiteSparse KLU prefix (setup-toolchain.ps1 step 6); prepended
+# to the Qt prefix the machine env already carries so find_path/find_library
+# resolve klu.h/libklu.a (+ btf/amd/colamd/suitesparseconfig) in both
+# configures below
+$SSPrefix = "C:\tools\suitesparse"
+if (-not (Test-Path "$SSPrefix\lib\libklu.a")) { Die "SuiteSparse KLU prefix missing at $SSPrefix (run setup-toolchain.ps1)" }
+$env:CMAKE_PREFIX_PATH = "$SSPrefix;$env:CMAKE_PREFIX_PATH"
 
 $VerFile = (Get-Content "$Src\VERSION" -Raw).Trim()
 $MajorMinor = ($VerFile -split "\.")[0..1] -join "."
@@ -69,7 +92,10 @@ $suiteArgs = @("-S", $Src, "-B", "$Work\build", "-G", "Ninja",
                "-DCMAKE_BUILD_TYPE=Release",
                "-DCMAKE_INSTALL_PREFIX=$Bundle",
                "-DCI_VERSION=$CiVersion",
-               "-DALTAWR_CORE_DIR=$AltawrCore")
+               "-DALTAWR_CORE_DIR=$AltawrCore",
+               # sparse-default REV 2 on Windows: klu in, the runtime default
+               # chain resolves it automatically (klu > openblas > eigen > own)
+               "-DALTAWR_WITH_SOLVER_KLU=ON") + $LauncherArgs
 if (Test-Path "$zlibBundle\include\zlib.h") {
     Say "zlib hints from offline bundle: $zlibBundle"
     $suiteArgs += @("-DZLIB_INCLUDE_DIR=$zlibBundle\include",
@@ -87,6 +113,15 @@ $cfg | Select-Object -Last 5
 if (-not ($cfg | Select-String -SimpleMatch "AltAWR canonical JSON bridge: enabled")) {
     Die "AltAWR bridge NOT enabled in configure output (ALTAWR_CORE_DIR mismatch?)"
 }
+# gate: the klu solver backend must be compiled in (ALTAWR_WITH_SOLVER_KLU=ON
+# is fail-fast, but assert the reported runtime default chain too — the MSI
+# that claims «все изменения» must not silently fall back to own-only).
+$SolverLine = $cfg | Select-String "AltAWR bridge solver backends"
+if (-not $SolverLine -or
+    -not ($SolverLine.Line -match "AltAWR bridge solver backends: own \(always\) \+ [^,]+,[^,]+,(TRUE|True|ON|On|1)\b")) {
+    Die "klu solver backend NOT compiled in ($($SolverLine.Line)) — check the vendored SuiteSparse prefix at $SSPrefix"
+}
+Say "solver backends: $($SolverLine.Line)"
 
 Say "cmake build"
 & $CmakeExe --build "$Work\build" --parallel
@@ -175,7 +210,11 @@ $workerArgs = @("-S", $AltawrCore, "-B", "$Work\build-worker",
                 # and the worker imported libstdc++-6.dll); pass it as the
                 # -D argument like the bash version did — a single array
                 # element survives PowerShell native-arg quoting intact.
-                "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++")
+                "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++",
+                # same solver set as the master GUI: klu statically linked
+                # (libklu.a et al. from the vendored prefix) — both roles of
+                # one MSI present the identical solver backends
+                "-DALTAWR_WITH_SOLVER_KLU=ON") + $LauncherArgs
 $zlibBundle = "C:\Work\AltAwr\offline-bundle\zlib-mingw"
 if (Test-Path "$zlibBundle\include\zlib.h") {
     Say "zlib hints from offline bundle: $zlibBundle"
@@ -183,10 +222,18 @@ if (Test-Path "$zlibBundle\include\zlib.h") {
                      "-DZLIB_LIBRARY=$zlibBundle\lib\libz.a")
 }
 $ErrorActionPreference = 'Continue'
-& $CmakeExe @workerArgs 2>&1 | ForEach-Object { "$_" } | Select-Object -Last 3
+$workerCfg = & $CmakeExe @workerArgs 2>&1 | ForEach-Object { "$_" }
 $workerCfgExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
+$workerCfg | Select-Object -Last 3
 if ($workerCfgExit -ne 0) { Die "worker configure failed (exit $workerCfgExit)" }
+# gate: the worker (slave role) must carry the same solver set as the GUI
+$WorkerSolverLine = $workerCfg | Select-String "AltAWR solver backends"
+if (-not $WorkerSolverLine -or
+    -not ($WorkerSolverLine.Line -match "AltAWR solver backends: own \(always\) \+ [^,]+,[^,]+,(TRUE|True|ON|On|1)\b.*runtime default: (klu|own|eigen|openblas)")) {
+    Die "klu solver backend NOT compiled into the worker ($($WorkerSolverLine.Line))"
+}
+Say "worker solver backends: $($WorkerSolverLine.Line)"
 & $CmakeExe --build "$Work\build-worker" --target altawr_worker --parallel
 if ($LASTEXITCODE -ne 0) { Die "worker build exit $LASTEXITCODE" }
 $workerExe = Get-ChildItem "$Work\build-worker" -Recurse -Filter "altawr-worker.exe" |
@@ -203,6 +250,10 @@ $imports = (& $ObjdumpExe -p "$Bundle\bin\altawr-worker.exe") |
 Say "worker import table: $($imports -join ', ')"
 $bad = $imports | Where-Object { $allowed -notcontains $_ }
 if ($bad) { Die "worker imports non-system DLLs: $($bad -join ', ')" }
+
+# ---- 6b. ccache stats (evidence for the fast-rebuild property)
+Say "ccache stats (dir: $env:CCACHE_DIR)"
+& $CcacheExe --show-stats | Select-Object -First 15
 
 # ---- 7. generate the WiX v4 source and build the MSI
 Say "gen-wxs + wix build"
