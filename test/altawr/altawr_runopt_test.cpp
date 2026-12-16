@@ -1315,8 +1315,10 @@ void runAlgorithmSwitchChain()
 
   QTemporaryDir dir;
   check(dir.isValid(), "temporary directory for the switch-chain checkpoint");
-  const QString checkpointPath = dir.filePath(
-      QStringLiteral("switch.sch.altawr.optstate.json"));
+  // The schematic path whose checkpoint suffix altawrLoadRunCheckpoint
+  // appends (the loader owns the <sch>.altawr.optstate.json spelling).
+  const QString schPath = dir.filePath(QStringLiteral("switch.sch"));
+  const QString checkpointPath = altawrCheckpointPath(schPath);
   QString errorText;
   try {
     altawr::tools::storeOptCheckpoint(
@@ -1327,7 +1329,7 @@ void runAlgorithmSwitchChain()
   }
 
   altawr::tools::OptCheckpoint loaded;
-  check(altawrLoadRunCheckpoint(checkpointPath, &loaded, &errorText),
+  check(altawrLoadRunCheckpoint(schPath, &loaded, &errorText),
         "the switch-chain checkpoint loads: " + errorText.toStdString());
   AltawrRunoptRequest request;
   check(altawrRequestFromCheckpoint(loaded, 200, &request, &errorText),
@@ -1348,7 +1350,8 @@ void runAlgorithmSwitchChain()
   check(altawrValidateParallelConfig(request, &errorText),
         "the switched request passes the validation: " +
             errorText.toStdString());
-  check(request.resumeAlgoChain.at(0) == QStringLiteral("pagmo_mbh") &&
+  check(request.resumeAlgoChain.size() == 1 &&
+            request.resumeAlgoChain.at(0) == QStringLiteral("pagmo_mbh") &&
             request.algorithm == QStringLiteral("nlopt_ln_sbplx"),
         "the switch keeps the chain provenance");
 #endif
@@ -1361,7 +1364,7 @@ void runAlgorithmSwitchChain()
   } catch (const std::exception& e) {
     check(false, std::string("the chained checkpoint stores: ") + e.what());
   }
-  check(altawrLoadRunCheckpoint(checkpointPath, &loaded, &errorText),
+  check(altawrLoadRunCheckpoint(schPath, &loaded, &errorText),
         "the chained checkpoint loads: " + errorText.toStdString());
   AltawrRunoptRequest chained;
   check(altawrRequestFromCheckpoint(loaded, 200, &chained, &errorText),
@@ -2860,6 +2863,13 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   check(refreshed.evaluations_consumed ==
             stopped.evaluations + continued.evaluations + 1,
         "the refreshed checkpoint accumulates all three runs");
+  // The resume provenance chain rides the refreshed checkpoint too: the
+  // continued request extended the recorded algorithm, so the GUI-written
+  // checkpoint records the same execution order (the composability chain
+  // survives Stop -> Continue -> Stop).
+  check(refreshed.algo_chain.size() == 1 &&
+            refreshed.algo_chain.at(0) == "grid",
+        "the refreshed checkpoint carries the resume chain");
   QFile::remove(checkpointPath); // the completion branch of a finished run
   check(!altawrHasValidCheckpoint(workPath),
         "the completed run cleared the checkpoint");

@@ -1467,6 +1467,16 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
   // rebinds the SAME analysis (empty = the default first binding; the
   // member is then not serialized, keeping legacy checkpoint bytes).
   checkpoint.sp_analysis = request.spAnalysis.toStdString();
+  // The resume provenance chain (algorithm-composable Continue, additive):
+  // a resumed request carries the chain it extends (the parsed algo_chain,
+  // else the single recorded algorithm); forwarding it keeps the
+  // GUI-written checkpoint chain-accurate, so Stop -> Continue -> Stop ->
+  // Continue accumulates the whole execution order exactly like the core's
+  // own optstate_out writer. A fresh run's empty chain serializes nothing
+  // (the member is omitted, keeping legacy checkpoint bytes).
+  for (const QString& step : request.resumeAlgoChain) {
+    checkpoint.algo_chain.push_back(step.toStdString());
+  }
   try {
     altawr::tools::storeOptCheckpoint(
         std::filesystem::path(altawrCheckpointPath(schematicPath).toStdString()),
