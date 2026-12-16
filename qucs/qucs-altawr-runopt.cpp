@@ -512,14 +512,73 @@ bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
                    .arg(what);
       return false;
     }
+    // The sloped stop target must be finite even on a flat goal (the core
+    // validates the member unconditionally; the fork keeps the same rule so
+    // a persisted row can never carry a latent garbage stop value).
+    if(!qIsFinite(goal.targetStop)) {
+      *error = QStringLiteral("%1: the target stop must be a finite number")
+                   .arg(what);
+      return false;
+    }
     if(!qIsFinite(goal.weight) || goal.weight <= 0.0) {
       *error = QStringLiteral(
                    "%1: the weight must be a positive finite number")
                    .arg(what);
       return false;
     }
+    // The explicit per-goal window (W-G-2): the fail-fasts mirror the core's
+    // objective validation wording ("goal N: frequency range ...").
+    if(goal.hasFrequencyRange) {
+      if(!qIsFinite(goal.rangeStartHz)) {
+        *error = QStringLiteral(
+                     "%1: the frequency range start must be finite")
+                     .arg(what);
+        return false;
+      }
+      if(!qIsFinite(goal.rangeStopHz)) {
+        *error = QStringLiteral(
+                     "%1: the frequency range stop must be finite")
+                     .arg(what);
+        return false;
+      }
+      if(goal.rangeStopHz < goal.rangeStartHz) {
+        *error = QStringLiteral(
+                     "%1: the frequency range requires finite start <= stop "
+                     "(got %2..%3 Hz)")
+                     .arg(what)
+                     .arg(QString::number(goal.rangeStartHz, 'g', 17))
+                     .arg(QString::number(goal.rangeStopHz, 'g', 17));
+        return false;
+      }
+    }
   }
   return true;
+}
+
+// The goal window that covers at least one run-grid point (the core measures
+// no interpolation and fails the run with "goal N: frequency range contains
+// no result points" otherwise; the fork fails fast with the same message
+// before any file is created). Returns false with *error naming the goal.
+bool altawrGoalWindowSelectsGridPoints(const AltawrRunoptGoal& goal,
+                                       int goalIndex, double gridStartHz,
+                                       double gridStopHz, QString* error)
+{
+  const double windowStart =
+      goal.hasFrequencyRange ? goal.rangeStartHz : gridStartHz;
+  const double windowStop =
+      goal.hasFrequencyRange ? goal.rangeStopHz : gridStopHz;
+  if(windowStart <= gridStopHz && windowStop >= gridStartHz) {
+    return true;
+  }
+  *error = QStringLiteral(
+               "goal %1: frequency range contains no result points (the "
+               "window %2..%3 Hz selects none of the run grid %4..%5 Hz)")
+               .arg(goalIndex + 1)
+               .arg(QString::number(windowStart, 'g', 17))
+               .arg(QString::number(windowStop, 'g', 17))
+               .arg(QString::number(gridStartHz, 'g', 17))
+               .arg(QString::number(gridStopHz, 'g', 17));
+  return false;
 }
 
 // The e2e core measurement kind of a goal row: the dB checkbox turns the
@@ -777,6 +836,17 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   if(!altawrValidateRunoptGoals(request.goals, error)) {
     return false;
   }
+  // Clean gate before any file is created (W-G-2): every goal window — the
+  // explicit per-goal range or the run grid itself — must select at least
+  // one run-grid point (the core's evaluation-time fail-fast, mirrored here
+  // before any file is created).
+  for(int index = 0; index < request.goals.size(); ++index) {
+    if(!altawrGoalWindowSelectsGridPoints(request.goals.at(index), index,
+                                          request.gridStartHz,
+                                          request.gridStopHz, error)) {
+      return false;
+    }
+  }
   // Clean gate before any file is created: the parallel-execution and
   // monitoring configuration must satisfy the core's named rules.
   if(!altawrValidateParallelConfig(request, error)) {
@@ -816,8 +886,13 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   config.patched_canonical_out =
       std::filesystem::path(jsonPatched.toStdString());
   // The goal rows become the e2e goals collection (one E2eGoalConfig per
-  // row, in table order); every goal window covers the whole (possibly
-  // edited) run grid, so the objective always contains grid points.
+  // row, in table order). The per-goal members (W-G-2) lift 1:1 onto the
+  // core fields of the same names: the goal window (the explicit per-goal
+  // range when set — validated above to select at least one grid point —
+  // else the whole run grid), the AWR exponent L (2 = the squared default,
+  // L <= 0 = minimax), the sloped 2-point target ramp and the normalized
+  // difference. The defaults reproduce the historical whole-grid flat
+  // squared objective byte-identically.
   for (const AltawrRunoptGoal& goal : request.goals) {
     altawr::tools::E2eGoalConfig coreGoal;
     coreGoal.kind = altawrRunoptGoalCoreKind(goal);
@@ -837,8 +912,14 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
     }
     coreGoal.target = goal.target;
     coreGoal.weight = goal.weight;
-    coreGoal.range_start_hz = request.gridStartHz;
-    coreGoal.range_stop_hz = request.gridStopHz;
+    coreGoal.range_start_hz =
+        goal.hasFrequencyRange ? goal.rangeStartHz : request.gridStartHz;
+    coreGoal.range_stop_hz =
+        goal.hasFrequencyRange ? goal.rangeStopHz : request.gridStopHz;
+    coreGoal.norm = goal.norm;
+    coreGoal.sloped_target = goal.slopedTarget;
+    coreGoal.target_stop = goal.targetStop;
+    coreGoal.normalized_difference = goal.normalizedDifference;
     config.goals.push_back(coreGoal);
   }
   switch (request.algorithm) {
@@ -1053,7 +1134,7 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   report->evaluations = static_cast<quint64>(summary.evaluations);
   // The goal definitions of the run, in goal order (the G1 goal-visualization
   // slice): the plot windows draw each goal's target line from these, over
-  // the run grid every goal window covers.
+  // the goal's own window (explicit range or the run grid).
   report->goals = request.goals;
   report->gridStartHz = request.gridStartHz;
   report->gridStopHz = request.gridStopHz;
@@ -1082,7 +1163,11 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
 namespace {
 
 // The checkpoint goal row of an AltAWR goal: the certified AWR spelling of
-// the row's measurement kind (+ ports), rule, target, weight and window.
+// the row's measurement kind (+ ports), rule, target, weight, window,
+// exponent, slope and normalized-difference flag. The recorded window is the
+// goal's own window (the explicit per-goal range when set, else the run grid
+// the caller passes) and the exponent/slope members ride the core's additive
+// checkpoint encoding, so a continued run reproduces the exact objective.
 altawr::tools::OptCheckpointGoal checkpointGoal(
     const AltawrRunoptGoal& goal, double rangeStartHz, double rangeStopHz)
 {
@@ -1104,8 +1189,14 @@ altawr::tools::OptCheckpointGoal checkpointGoal(
   }
   coreGoal.target = goal.target;
   coreGoal.weight = goal.weight;
-  coreGoal.range_start_hz = rangeStartHz;
-  coreGoal.range_stop_hz = rangeStopHz;
+  coreGoal.range_start_hz =
+      goal.hasFrequencyRange ? goal.rangeStartHz : rangeStartHz;
+  coreGoal.range_stop_hz =
+      goal.hasFrequencyRange ? goal.rangeStopHz : rangeStopHz;
+  coreGoal.norm = goal.norm;
+  coreGoal.sloped_target = goal.slopedTarget;
+  coreGoal.target_stop = goal.targetStop;
+  coreGoal.normalized_difference = goal.normalizedDifference;
   return altawr::tools::checkpointGoalFromConfig(coreGoal);
 }
 
@@ -1324,6 +1415,18 @@ bool altawrRequestFromCheckpoint(
     goal.columnPort = coreGoal.column_port;
     goal.target = coreGoal.target;
     goal.weight = coreGoal.weight;
+    // The checkpoint records every goal's window verbatim (W-G-2): restore
+    // it explicitly so the continuation reproduces the identical goal
+    // windows even when the user edits the run grid in the dialog.
+    goal.hasFrequencyRange = true;
+    goal.rangeStartHz = coreGoal.range_start_hz;
+    goal.rangeStopHz = coreGoal.range_stop_hz;
+    // The exponent/slope members ride the core's additive checkpoint
+    // encoding: a continued run keeps its minimax/sloped/normalized goals.
+    goal.norm = coreGoal.norm;
+    goal.slopedTarget = coreGoal.sloped_target;
+    goal.targetStop = coreGoal.target_stop;
+    goal.normalizedDifference = coreGoal.normalized_difference;
     request.goals.append(goal);
   }
   if (!altawrValidateRunoptGoals(request.goals, error)) {

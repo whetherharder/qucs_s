@@ -48,15 +48,24 @@
 
 namespace {
 
-// The column order of the Goal table.
+// The column order of the Goal table (the W-G-2 per-goal members appended
+// after the historical columns; the target stop + sloped checkbox follow the
+// target the ramp starts from, the window/exponent/normalized-difference
+// columns close the row).
 enum GoalColumn {
   GoalKindColumn = 0,
   GoalRowPortColumn,
   GoalColumnPortColumn,
   GoalRuleColumn,
   GoalTargetColumn,
+  GoalTargetStopColumn,
+  GoalSlopedColumn,
   GoalWeightColumn,
   GoalDbColumn,
+  GoalFStartColumn,
+  GoalFStopColumn,
+  GoalNormColumn,
+  GoalNormDiffColumn,
 };
 
 // The column order of the Remote workers endpoint table.
@@ -136,16 +145,19 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
 
   // Goals: one editable row per objective goal (add/remove rows; per row the
   // certified measurement kind, the one-based S(i,j) ports where applicable,
-  // the rule, the flat target, the weight and the dB checkbox of the
-  // magnitude kinds). Every goal window covers the whole run grid.
+  // the rule, the target (+ the sloped 2-point ramp: stop value and
+  // checkbox), the weight, the dB checkbox of the magnitude kinds, and the
+  // W-G-2 per-goal members: the frequency window (empty bounds = the whole
+  // run grid), the AWR exponent L and the normalized-difference checkbox).
   QGroupBox* goalGroup = new QGroupBox(tr("Goals"), this);
   QVBoxLayout* goalLayout = new QVBoxLayout(goalGroup);
   goalsTable = new QTableWidget(goalGroup);
   goalsTable->setObjectName(QStringLiteral("altawrGoalsTable"));
-  goalsTable->setColumnCount(7);
+  goalsTable->setColumnCount(13);
   goalsTable->setHorizontalHeaderLabels(QStringList{
       tr("Measurement"), tr("Port i"), tr("Port j"), tr("Rule"),
-      tr("Target"), tr("Weight"), tr("dB")});
+      tr("Target"), tr("Target stop"), tr("Sloped"), tr("Weight"), tr("dB"),
+      tr("F start"), tr("F stop"), tr("Norm"), tr("Norm. diff")});
   goalsTable->horizontalHeader()->setStretchLastSection(false);
   goalsTable->verticalHeader()->setVisible(false);
   goalsTable->setMinimumHeight(120);
@@ -591,15 +603,11 @@ void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
     goalsTable->removeRow(0);
   }
   for(const AltawrRunoptGoal& goal : goals) {
-    addGoalRow(goal.kind, goal.db, goal.rowPort, goal.columnPort, goal.rule,
-               goal.target, goal.weight);
+    addGoalRow(goal);
   }
 }
 
-void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
-                                 quint32 rowPort, quint32 columnPort,
-                                 AltawrRunoptRule rule, double target,
-                                 double weight)
+void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
 {
   const int row = goalsTable->rowCount();
   goalsTable->insertRow(row);
@@ -608,7 +616,7 @@ void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
   for (const GoalKindEntry& entry : GoalKinds) {
     kindCombo->addItem(QLatin1String(entry.label),
                        static_cast<int>(entry.kind));
-    if (entry.kind == kind) {
+    if (entry.kind == goal.kind) {
       kindCombo->setCurrentIndex(kindCombo->count() - 1);
     }
   }
@@ -616,12 +624,12 @@ void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
 
   auto* rowPortEdit = new QSpinBox(goalsTable);
   rowPortEdit->setRange(1, 999);
-  rowPortEdit->setValue(static_cast<int>(rowPort));
+  rowPortEdit->setValue(static_cast<int>(goal.rowPort));
   goalsTable->setCellWidget(row, GoalRowPortColumn, rowPortEdit);
 
   auto* columnPortEdit = new QSpinBox(goalsTable);
   columnPortEdit->setRange(1, 999);
-  columnPortEdit->setValue(static_cast<int>(columnPort));
+  columnPortEdit->setValue(static_cast<int>(goal.columnPort));
   goalsTable->setCellWidget(row, GoalColumnPortColumn, columnPortEdit);
 
   auto* ruleCombo = new QComboBox(goalsTable);
@@ -631,28 +639,89 @@ void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
   ruleCombo->addItem(tr("greater than"),
                      static_cast<int>(AltawrRunoptRule::GreaterThan));
   const int ruleIndex =
-      ruleCombo->findData(static_cast<int>(rule));
+      ruleCombo->findData(static_cast<int>(goal.rule));
   if (ruleIndex >= 0) {
     ruleCombo->setCurrentIndex(ruleIndex);
   }
   goalsTable->setCellWidget(row, GoalRuleColumn, ruleCombo);
 
   auto* targetEdit = new QLineEdit(goalsTable);
-  targetEdit->setText(QString::number(target, 'g', 10));
+  targetEdit->setText(QString::number(goal.target, 'g', 10));
   goalsTable->setCellWidget(row, GoalTargetColumn, targetEdit);
 
+  // The sloped 2-point ramp (W-G-2): the stop value and the checkbox. The
+  // stop value stays at its default while the checkbox is off.
+  auto* targetStopEdit = new QLineEdit(goalsTable);
+  targetStopEdit->setText(QString::number(goal.targetStop, 'g', 10));
+  targetStopEdit->setEnabled(goal.slopedTarget);
+  goalsTable->setCellWidget(row, GoalTargetStopColumn, targetStopEdit);
+
+  auto* slopedCheck = new QCheckBox(goalsTable);
+  slopedCheck->setChecked(goal.slopedTarget);
+  slopedCheck->setToolTip(tr(
+      "Sloped goal: the target interpolates linearly from Target (at the "
+      "F start bound) to Target stop (at the F stop bound), the AWR "
+      "2-point ramp. Off = the flat target."));
+  goalsTable->setCellWidget(row, GoalSlopedColumn, slopedCheck);
+
   auto* weightEdit = new QLineEdit(goalsTable);
-  weightEdit->setText(QString::number(weight, 'g', 10));
+  weightEdit->setText(QString::number(goal.weight, 'g', 10));
   goalsTable->setCellWidget(row, GoalWeightColumn, weightEdit);
 
   auto* dbCheck = new QCheckBox(goalsTable);
-  dbCheck->setChecked(db);
+  dbCheck->setChecked(goal.db);
   goalsTable->setCellWidget(row, GoalDbColumn, dbCheck);
+
+  // The per-goal frequency window (W-G-2): empty bounds inherit the run
+  // grid (the historical whole-grid window).
+  auto* fStartEdit = new QLineEdit(goalsTable);
+  if (goal.hasFrequencyRange) {
+    fStartEdit->setText(altawrFormatCanonicalSiValue(goal.rangeStartHz,
+                                                     QStringLiteral("Hz")));
+  } else {
+    fStartEdit->setPlaceholderText(tr("grid"));
+  }
+  fStartEdit->setToolTip(tr(
+      "The goal's own frequency window start; empty = the run grid's Start. "
+      "The window must select at least one run-grid point."));
+  goalsTable->setCellWidget(row, GoalFStartColumn, fStartEdit);
+
+  auto* fStopEdit = new QLineEdit(goalsTable);
+  if (goal.hasFrequencyRange) {
+    fStopEdit->setText(altawrFormatCanonicalSiValue(goal.rangeStopHz,
+                                                    QStringLiteral("Hz")));
+  } else {
+    fStopEdit->setPlaceholderText(tr("grid"));
+  }
+  fStopEdit->setToolTip(tr(
+      "The goal's own frequency window stop; empty = the run grid's Stop. "
+      "The window must select at least one run-grid point."));
+  goalsTable->setCellWidget(row, GoalFStopColumn, fStopEdit);
+
+  // The AWR goal exponent L (W-G-2): 2 squares the errors, 1 keeps them,
+  // any L <= 0 selects the minimax maximum (the core's golden-verified
+  // aggregation rules).
+  auto* normEdit = new QLineEdit(goalsTable);
+  normEdit->setText(QString::number(goal.norm));
+  normEdit->setToolTip(tr(
+      "The AWR goal exponent L: 2 squares the errors (the default), 1 keeps "
+      "them linear, 0 or a negative value selects the minimax maximum."));
+  goalsTable->setCellWidget(row, GoalNormColumn, normEdit);
+
+  // The normalized-difference checkbox (W-G-2, AWR "normalized data"): the
+  // error becomes 50*|(M-T)/T| (with the +1 shift at a zero target).
+  auto* normDiffCheck = new QCheckBox(goalsTable);
+  normDiffCheck->setChecked(goal.normalizedDifference);
+  normDiffCheck->setToolTip(tr(
+      "Normalized data (AWR): the goal error becomes the normalized "
+      "difference 50*|(M-T)/T| instead of the plain M-T error."));
+  goalsTable->setCellWidget(row, GoalNormDiffColumn, normDiffCheck);
 
   // Enablement follows the kind: the dB checkbox exists only for the
   // magnitude families, and the VSWR family reads |S_row,row| so its column
-  // port is dead.
-  const auto updateEnablement = [kindCombo, columnPortEdit, dbCheck]() {
+  // port is dead. The ramp's stop value follows the sloped checkbox.
+  const auto updateEnablement = [kindCombo, columnPortEdit, dbCheck,
+                                 slopedCheck, targetStopEdit]() {
     const auto selected =
         static_cast<AltawrRunoptGoalKind>(kindCombo->currentData().toInt());
     const bool magnitude = selected != AltawrRunoptGoalKind::Angle;
@@ -661,9 +730,12 @@ void AltawrRunDialog::addGoalRow(AltawrRunoptGoalKind kind, bool db,
       dbCheck->setChecked(false);
     }
     columnPortEdit->setEnabled(selected != AltawrRunoptGoalKind::Vswr);
+    targetStopEdit->setEnabled(slopedCheck->isChecked());
   };
   connect(kindCombo, &QComboBox::currentIndexChanged, kindCombo,
           updateEnablement);
+  connect(slopedCheck, &QCheckBox::toggled, targetStopEdit,
+          &QWidget::setEnabled);
   updateEnablement();
   goalsTable->resizeColumnsToContents();
 }
@@ -710,14 +782,28 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
         qobject_cast<const QComboBox*>(goalsTable->cellWidget(row, GoalRuleColumn));
     const auto* targetEdit =
         qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalTargetColumn));
+    const auto* targetStopEdit =
+        qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalTargetStopColumn));
+    const auto* slopedCheck =
+        qobject_cast<const QCheckBox*>(goalsTable->cellWidget(row, GoalSlopedColumn));
     const auto* weightEdit =
         qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalWeightColumn));
     const auto* dbCheck =
         qobject_cast<const QCheckBox*>(goalsTable->cellWidget(row, GoalDbColumn));
+    const auto* fStartEdit =
+        qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalFStartColumn));
+    const auto* fStopEdit =
+        qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalFStopColumn));
+    const auto* normEdit =
+        qobject_cast<const QLineEdit*>(goalsTable->cellWidget(row, GoalNormColumn));
+    const auto* normDiffCheck =
+        qobject_cast<const QCheckBox*>(goalsTable->cellWidget(row, GoalNormDiffColumn));
     // The rows are built exclusively by addGoalRow; a missing editor is a
     // programming error, not a user input problem.
     if (!kindCombo || !rowPortEdit || !columnPortEdit || !ruleCombo ||
-        !targetEdit || !weightEdit || !dbCheck) {
+        !targetEdit || !targetStopEdit || !slopedCheck || !weightEdit ||
+        !dbCheck || !fStartEdit || !fStopEdit || !normEdit ||
+        !normDiffCheck) {
       *error = tr("%1 the row is incomplete.").arg(what);
       return false;
     }
@@ -735,6 +821,16 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
                    .arg(what, targetEdit->text());
       return false;
     }
+    // The ramp stop target (W-G-2): parsed always (the core validates the
+    // member unconditionally), consumed only when the sloped checkbox is on.
+    bool targetStopOk = false;
+    goal.targetStop = targetStopEdit->text().toDouble(&targetStopOk);
+    if (!targetStopOk || !qIsFinite(goal.targetStop)) {
+      *error = tr("%1 the target stop \"%2\" must be a finite number.")
+                   .arg(what, targetStopEdit->text());
+      return false;
+    }
+    goal.slopedTarget = slopedCheck->isChecked();
     bool weightOk = false;
     goal.weight = weightEdit->text().toDouble(&weightOk);
     if (!weightOk || goal.weight <= 0.0 || !qIsFinite(goal.weight)) {
@@ -742,9 +838,49 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
                    .arg(what, weightEdit->text());
       return false;
     }
+    // The per-goal frequency window (W-G-2): both bounds empty = the run
+    // grid; exactly one empty or an unparsable spelling fails fast.
+    const QString fStartText = fStartEdit->text().trimmed();
+    const QString fStopText = fStopEdit->text().trimmed();
+    if (fStartText.isEmpty() && fStopText.isEmpty()) {
+      goal.hasFrequencyRange = false;
+    } else {
+      if (fStartText.isEmpty() || fStopText.isEmpty()) {
+        *error = tr("%1 the goal window needs both F start and F stop, or "
+                    "both empty (the run grid).")
+                     .arg(what);
+        return false;
+      }
+      bool startOk = false;
+      goal.rangeStartHz = altawrParseQucsQuantity(fStartText, &startOk);
+      if (!startOk || !qIsFinite(goal.rangeStartHz)) {
+        *error = tr("%1 the F start \"%2\" must be a frequency.")
+                     .arg(what, fStartText);
+        return false;
+      }
+      bool stopOk = false;
+      goal.rangeStopHz = altawrParseQucsQuantity(fStopText, &stopOk);
+      if (!stopOk || !qIsFinite(goal.rangeStopHz)) {
+        *error = tr("%1 the F stop \"%2\" must be a frequency.")
+                     .arg(what, fStopText);
+        return false;
+      }
+      goal.hasFrequencyRange = true;
+    }
+    // The AWR exponent L (W-G-2): a plain integer; L <= 0 is the minimax.
+    bool normOk = false;
+    goal.norm = normEdit->text().trimmed().toInt(&normOk);
+    if (!normOk) {
+      *error = tr("%1 the norm \"%2\" must be an integer (2 squares the "
+                  "errors; 0 or a negative value selects the minimax).")
+                   .arg(what, normEdit->text());
+      return false;
+    }
+    goal.normalizedDifference = normDiffCheck->isChecked();
     goals->append(goal);
   }
-  // Shared per-row validation (ports, finiteness): fail-fast per row.
+  // Shared per-row validation (ports, finiteness, the window ordering):
+  // fail-fast per row, the messages mirror the core's objective validation.
   return altawrValidateRunoptGoals(*goals, error);
 }
 

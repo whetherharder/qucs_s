@@ -98,12 +98,18 @@ enum class AltawrRunoptGoalKind {
 // One goal of the run (the multi-goal extension of the Goal section). Ports
 // are one-based S(i,j) matrix indices; the VSWR family reads |S_row,row| and
 // ignores columnPort exactly like AWR ignores the second VSWR argument.
-// The sloped-target members are the GUI-slice G1 visualization capability
-// (the target line interpolates target -> targetStop over the goal window
-// on the plot panels): the Run dialog cannot create sloped goals yet and
-// the e2e core's goal config carries flat targets only, so a sloped goal
-// in a request would run as its flat start target — the members default to
-// the flat case and every certified request shape is unchanged.
+//
+// The per-goal window/exponent/slope members (the W-G-2 goal-ranges slice,
+// additive): the goal window defaults to the whole run grid (the historical
+// behavior; hasFrequencyRange false keeps every certified request shape
+// unchanged), the exponent defaults to the squared L = 2, and the slope and
+// normalized-difference flags default to off. When set they lift 1:1 onto
+// the e2e core's E2eGoalConfig fields of the same names (range_start_hz/
+// range_stop_hz/norm/sloped_target/target_stop/normalized_difference), whose
+// optimizer semantics are golden-verified: the target interpolates linearly
+// from target to targetStop over the goal window (AWR AddGoal yStart/yStop,
+// targetStop == target degenerates to the flat case), and L <= 0 selects the
+// minimax aggregation instead of the squared mean.
 struct AltawrRunoptGoal {
   AltawrRunoptGoalKind kind = AltawrRunoptGoalKind::SMagnitude;
   bool db = false;
@@ -112,16 +118,35 @@ struct AltawrRunoptGoal {
   AltawrRunoptRule rule = AltawrRunoptRule::Equal;
   double target = 0.0;
   double weight = 1.0;
-  bool slopedTarget = false; // target interpolates to targetStop (G1 visual)
+  bool slopedTarget = false; // target interpolates to targetStop over the window
   double targetStop = 0.0;   // target at the goal window stop (sloped only)
+  bool normalizedDifference = false; // e = 50*|(M-T)/T| (MWO Normalized Diff)
+  bool hasFrequencyRange = false;    // false = the whole run grid
+  double rangeStartHz = 0.0;         // goal window start (hasFrequencyRange)
+  double rangeStopHz = 0.0;          // goal window stop (hasFrequencyRange)
+  int norm = 2;                      // AWR exponent L; L <= 0 = minimax
 };
 
 // Validates the goal rows before any run: fail-fast per row (the error names
 // the one-based row number) when the ports are zero, the target is not a
-// finite number, the weight is not a positive finite number, or (defense in
-// depth) the list is empty. Pure; shared by the dialog and the orchestration.
+// finite number, the weight is not a positive finite number, the explicit
+// goal window (when present) is not a finite start <= stop pair, the sloped
+// stop target is not finite, or (defense in depth) the list is empty. The
+// messages mirror the core's own objective validation wording. Pure; shared
+// by the dialog and the orchestration.
 bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
                                QString* error);
+
+// The W-G-2 goal-window gate: a goal window — the explicit per-goal range
+// or the run grid itself — must select at least one run-grid point (the
+// core measures no interpolation and fails the evaluation with "goal N:
+// frequency range contains no result points"; this gate mirrors the message
+// before any work happens). Returns false with *error naming the one-based
+// goal. Pure; shared by the orchestration's run gate and the setup-file
+// parse.
+bool altawrGoalWindowSelectsGridPoints(const AltawrRunoptGoal& goal,
+                                       int goalIndex, double gridStartHz,
+                                       double gridStopHz, QString* error);
 
 // The e2e core measurement kind of a goal row: the dB checkbox turns the
 // magnitude families into their DB kinds; the angle family has no dB form.
@@ -172,7 +197,7 @@ struct AltawrRunoptRequest {
   QString schematicText;  // the same file's text (the import-back reference)
   // Frequency grid of the run: the evaluation grid of the exported canonical
   // JSON is overridden with these values when they differ from the exported
-  // .SP grid. Every goal window covers the whole grid.
+  // .SP grid. A goal whose window is not explicit covers the whole grid.
   double gridStartHz = 0.0;
   double gridStopHz = 0.0;
   quint64 gridPoints = 0;
@@ -284,11 +309,11 @@ struct AltawrRunoptReport {
   QList<AltawrRunoptGoalCost> goalCosts;      // per-goal costs, in goal order
   // The goal definitions of the run, in goal order (the G1 goal-visualization
   // slice): the results view and the live window's final panel draw each
-  // goal's target line from these, over the run grid below (every goal
-  // window covers the whole run grid). Filled by the orchestration from the
-  // request; empty only for reports built outside a run (tests).
+  // goal's target line over the goal's own window (the explicit per-goal
+  // range when set, else the run grid below). Filled by the orchestration
+  // from the request; empty only for reports built outside a run (tests).
   QList<AltawrRunoptGoal> goals;
-  double gridStartHz = 0.0; // the run grid the goals' windows cover
+  double gridStartHz = 0.0; // the run grid the implicit goal windows cover
   double gridStopHz = 0.0;
   QList<AltawrRunoptChange> changes;          // old -> new, with units
   QList<AltawrUnmatchedElement> unmatched;    // elements that could not apply

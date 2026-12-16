@@ -232,13 +232,15 @@ AltawrGoalTargetLine altawrGoalTargetLine(const AltawrRunoptGoal& goal,
                                           double gridStopHz)
 {
   AltawrGoalTargetLine line;
-  line.x1 = gridStartHz;
-  line.x2 = gridStopHz;
+  // The goal's own window (W-G-2): the explicit per-goal range when set,
+  // else the run grid (the historical whole-grid window).
+  line.x1 = goal.hasFrequencyRange ? goal.rangeStartHz : gridStartHz;
+  line.x2 = goal.hasFrequencyRange ? goal.rangeStopHz : gridStopHz;
   line.y1 = altawrGoalTargetDatasetValue(goal, goal.target);
-  // A sloped goal interpolates target -> target_stop over the goal window;
-  // every goal window covers the whole run grid, so the stop endpoint sits
-  // at the run grid's stop. A degenerate slope (target_stop == target) is
-  // horizontal, exactly like the objective layer's degenerate-slope rule.
+  // A sloped goal interpolates target -> target_stop over the goal window,
+  // so the stop endpoint sits at the window's stop bound (the run grid's
+  // stop for a whole-grid goal). A degenerate slope (target_stop == target)
+  // is horizontal, exactly like the objective layer's degenerate-slope rule.
   line.y2 = goal.slopedTarget
                 ? altawrGoalTargetDatasetValue(goal, goal.targetStop)
                 : line.y1;
