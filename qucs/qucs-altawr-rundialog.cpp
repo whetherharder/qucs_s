@@ -36,6 +36,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -85,6 +86,81 @@ const GoalKindEntry GoalKinds[] = {
     {AltawrRunoptGoalKind::Vswr, "VSWR(i)"},
     {AltawrRunoptGoalKind::Angle, "Ang(S(i,j))"},
 };
+
+// The object-name prefix of the registry-driven parameter rows: the row
+// editor of descriptor key K is findChild-able as "altawrParam_<K>".
+const char ParamObjectNamePrefix[] = "altawrParam_";
+
+QString paramObjectName(const QString& key)
+{
+  return QLatin1String(ParamObjectNamePrefix) + key;
+}
+
+// The current algorithm entry of the dialog's combo (null when the build
+// somehow carries no certified algorithm — cannot happen: Grid and Random
+// are always compiled in).
+const AltawrRunoptAlgorithmEntry* currentAlgorithmEntry(
+    const QList<AltawrRunoptAlgorithmEntry>& entries, const QComboBox* combo)
+{
+  const QString selected = combo->currentData().toString();
+  for (const AltawrRunoptAlgorithmEntry& entry : entries) {
+    if (entry.name == selected) {
+      return &entry;
+    }
+  }
+  return nullptr;
+}
+
+// The row spelling of one registry parameter key from the stored settings
+// ("" = the descriptor default applies / the empty default list).
+QString storedParamText(const AltawrRunSettings& settings, const QString& key)
+{
+  if (key == QLatin1String("multistart_k")) {
+    return QString::number(settings.multistartK);
+  }
+  if (key == QLatin1String("multistart_local_algorithm")) {
+    return settings.multistartLocalAlgorithm;
+  }
+  if (key == QLatin1String("multistart_seed")) {
+    return QString::number(settings.multistartSeed);
+  }
+  if (key == QLatin1String("arch_islands")) {
+    return QString::number(settings.archIslands);
+  }
+  if (key == QLatin1String("arch_gens_per_barrier")) {
+    return QString::number(settings.archGensPerBarrier);
+  }
+  if (key == QLatin1String("arch_local_algorithm")) {
+    return settings.archLocalAlgorithm;
+  }
+  if (key == QLatin1String("arch_pop_sizes")) {
+    QStringList sizes;
+    sizes.reserve(settings.archPopSizes.size());
+    for (const quint64 size : settings.archPopSizes) {
+      sizes.append(QString::number(size));
+    }
+    return sizes.join(QStringLiteral(", "));
+  }
+  if (key == QLatin1String("arch_seed")) {
+    return QString::number(settings.archSeed);
+  }
+  if (key == QLatin1String("pagmo_seed")) {
+    return QString::number(settings.pagmoSeed);
+  }
+  if (key == QLatin1String("mbh_inner_algorithm")) {
+    return settings.mbhInnerAlgorithm;
+  }
+  if (key == QLatin1String("mbh_inner_generations")) {
+    return QString::number(settings.mbhInnerGenerations);
+  }
+  if (key == QLatin1String("mbh_stop")) {
+    return QString::number(settings.mbhStop);
+  }
+  if (key == QLatin1String("mbh_perturb")) {
+    return QString::number(settings.mbhPerturb);
+  }
+  return QString();
+}
 
 } // namespace
 
@@ -217,22 +293,26 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   addGoalRow();
   mainLayout->addWidget(goalGroup);
 
-  // Algorithm: limited to what the altawr e2e core certifies in this build
-  // (the certified parallel algorithms included, each listed only when its
-  // library is compiled in), plus the evaluation budget of the run.
+  // Algorithm: the registry-driven combo (the W-J UI overhaul) — the
+  // certified algorithms of THIS build, rendered from the altawr core's
+  // algorithm registry (the same surface the CLI --algorithm uses). A new
+  // core-certified algorithm appears here automatically; nothing in the
+  // fork hardcodes the list. The evaluation budget of the run follows.
+  algorithmEntries = altawrRunoptAlgorithmEntries();
   QGroupBox* algorithmGroup = new QGroupBox(tr("Algorithm"), this);
   QFormLayout* algorithmForm = new QFormLayout(algorithmGroup);
   algorithmCombo = new QComboBox(algorithmGroup);
   algorithmCombo->setObjectName(QStringLiteral("altawrAlgorithmCombo"));
-  const QList<QPair<AltawrRunoptAlgorithm, QString>> algorithms =
-      altawrRunoptAlgorithms();
-  const AltawrRunoptAlgorithm defaultAlgorithm = altawrRunoptDefaultAlgorithm();
+  const QString defaultAlgorithmName = altawrRunoptDefaultAlgorithmName();
   int defaultIndex = 0;
-  for (int index = 0; index < algorithms.size(); ++index) {
-    algorithmCombo->addItem(algorithms.at(index).second,
-                            static_cast<int>(algorithms.at(index).first));
-    if (algorithms.at(index).first == defaultAlgorithm) {
-      defaultIndex = index;
+  for (int index = 0; index < algorithmEntries.size(); ++index) {
+    const AltawrRunoptAlgorithmEntry& entry = algorithmEntries.at(index);
+    if (!entry.available) {
+      continue; // the build does not compile the entry's library
+    }
+    algorithmCombo->addItem(entry.label, entry.name);
+    if (entry.name == defaultAlgorithmName) {
+      defaultIndex = algorithmCombo->count() - 1;
     }
   }
   algorithmCombo->setCurrentIndex(defaultIndex);
@@ -273,14 +353,30 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   maxEvalsEdit->setText(QString::number(200)); // the certified e2e default
   algorithmForm->addRow(tr("Budget (evaluations)"), maxEvalsEdit);
   connect(algorithmCombo, &QComboBox::currentIndexChanged, this,
-          [this]() { updateAlgorithmVisibility(); });
+          [this]() { rebuildAlgorithmParams(); });
   mainLayout->addWidget(algorithmGroup);
 
-  // Parallel execution (run-monitor configuration slice): the executor
-  // workers and the per-evaluation frequency threads (the P_total rule
-  // keeps freq_threads <= workers on the executor algorithms), and the
-  // algorithm-specific parameters of the parallel algorithms. Rows that do
-  // not apply to the current algorithm stay hidden.
+  // The registry-driven per-algorithm parameter panel (the W-J UI
+  // overhaul): every tunable of the selected certified algorithm, rendered
+  // from the core registry's descriptors (seed, population sizes, mbh
+  // inner gens/stop/perturb, multistart k, archipelago topology, ...) with
+  // the certified defaults, bounds and meanings — nothing fork-side
+  // hardcodes the rows. The panel rebuilds on every algorithm change; the
+  // parallelization level (workers / frequency threads) stays in the
+  // Parallel execution group below.
+  QGroupBox* algorithmParamsGroup =
+      new QGroupBox(tr("Algorithm parameters"), this);
+  algorithmParamsGroup->setObjectName(
+      QStringLiteral("altawrAlgorithmParamsGroup"));
+  algorithmParamsForm = new QFormLayout(algorithmParamsGroup);
+  mainLayout->addWidget(algorithmParamsGroup);
+
+  // Parallel execution (run-monitor configuration slice): the
+  // parallelization level of the run — the executor workers and the
+  // per-evaluation frequency threads (the P_total rule keeps
+  // freq_threads <= workers on the registry's executor algorithms) — plus
+  // the remote-worker dispatch. The algorithm-specific tunables moved to
+  // the registry-driven parameter panel above.
   QGroupBox* parallelGroup = new QGroupBox(tr("Parallel execution"), this);
   QFormLayout* parallelForm = new QFormLayout(parallelGroup);
   workersSpin = new QSpinBox(parallelGroup);
@@ -372,50 +468,6 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   remoteEndpointsTable->setItem(0, RemoteStatusColumn,
                                 new QTableWidgetItem());
   updateRemoteEnablement();
-  multistartKSpin = new QSpinBox(parallelGroup);
-  multistartKSpin->setObjectName(QStringLiteral("altawrMultistartKSpin"));
-  multistartKSpin->setRange(1, 999);
-  multistartKSpin->setValue(4);
-  parallelForm->addRow(tr("Multistart starts (k)"), multistartKSpin);
-  multistartLocalCombo = new QComboBox(parallelGroup);
-  multistartLocalCombo->setObjectName(
-      QStringLiteral("altawrMultistartLocalCombo"));
-  multistartLocalCombo->addItem(QStringLiteral("LN_SBPLX"));
-  multistartLocalCombo->addItem(QStringLiteral("LN_NELDERMEAD"));
-  multistartLocalCombo->addItem(QStringLiteral("LD_SLSQP"));
-  parallelForm->addRow(tr("Multistart local algorithm"), multistartLocalCombo);
-  multistartSeedEdit = new QLineEdit(parallelGroup);
-  multistartSeedEdit->setObjectName(QStringLiteral("altawrMultistartSeedEdit"));
-  multistartSeedEdit->setText(QStringLiteral("0"));
-  parallelForm->addRow(tr("Multistart seed"), multistartSeedEdit);
-  archIslandsSpin = new QSpinBox(parallelGroup);
-  archIslandsSpin->setObjectName(QStringLiteral("altawrArchIslandsSpin"));
-  archIslandsSpin->setRange(2, 999);
-  archIslandsSpin->setValue(4);
-  parallelForm->addRow(tr("Archipelago islands"), archIslandsSpin);
-  archGensSpin = new QSpinBox(parallelGroup);
-  archGensSpin->setObjectName(QStringLiteral("altawrArchGensSpin"));
-  archGensSpin->setRange(1, 999);
-  archGensSpin->setValue(5);
-  parallelForm->addRow(tr("Archipelago generations per barrier"), archGensSpin);
-  archLocalCombo = new QComboBox(parallelGroup);
-  archLocalCombo->setObjectName(QStringLiteral("altawrArchLocalCombo"));
-  archLocalCombo->addItem(QStringLiteral("de"));
-  archLocalCombo->addItem(QStringLiteral("pso_gen"));
-  parallelForm->addRow(tr("Archipelago local algorithm"), archLocalCombo);
-  archPopSizesEdit = new QLineEdit(parallelGroup);
-  archPopSizesEdit->setObjectName(QStringLiteral("altawrArchPopSizesEdit"));
-  archPopSizesEdit->setPlaceholderText(
-      tr("empty = 20 per island; or e.g. 12, 16, 12"));
-  parallelForm->addRow(tr("Archipelago population sizes"), archPopSizesEdit);
-  archSeedEdit = new QLineEdit(parallelGroup);
-  archSeedEdit->setObjectName(QStringLiteral("altawrArchSeedEdit"));
-  archSeedEdit->setText(QStringLiteral("0"));
-  parallelForm->addRow(tr("Archipelago seed"), archSeedEdit);
-  pagmoSeedEdit = new QLineEdit(parallelGroup);
-  pagmoSeedEdit->setObjectName(QStringLiteral("altawrPagmoSeedEdit"));
-  pagmoSeedEdit->setText(QStringLiteral("0"));
-  parallelForm->addRow(tr("pagmo seed (sga / sade / de1220)"), pagmoSeedEdit);
   mainLayout->addWidget(parallelGroup);
 
   // Live monitoring (run-monitor extension): OFF by default — no core
@@ -509,7 +561,9 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       applySettings(stored);
     }
   }
-  updateAlgorithmVisibility();
+  // The parameter panel of the default selection (applySettings already
+  // rebuilt it when it ran; idempotent otherwise).
+  rebuildAlgorithmParams();
 }
 
 AltawrRunSettings AltawrRunDialog::collectSettings() const
@@ -531,8 +585,7 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
                             ? analysisCombo->currentData().toString()
                             : QString();
   parseGoals(&settings.goals, &ignored);
-  settings.algorithm = static_cast<AltawrRunoptAlgorithm>(
-      algorithmCombo->currentData().toInt());
+  settings.algorithm = algorithmCombo->currentData().toString();
   bool maxEvalsOk = false;
   const qulonglong maxEvals =
       maxEvalsEdit->text().trimmed().toULongLong(&maxEvalsOk);
@@ -554,6 +607,10 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   settings.archPopSizes = parallelRequest.archPopSizes;
   settings.archSeed = parallelRequest.archSeed;
   settings.pagmoSeed = parallelRequest.pagmoSeed;
+  settings.mbhInnerAlgorithm = parallelRequest.mbhInnerAlgorithm;
+  settings.mbhInnerGenerations = parallelRequest.mbhInnerGenerations;
+  settings.mbhStop = parallelRequest.mbhStop;
+  settings.mbhPerturb = parallelRequest.mbhPerturb;
   AltawrMonitorSetup monitor;
   parseMonitor(&monitor, &ignored);
   settings.monitor = monitor;
@@ -579,10 +636,18 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
                                                  QStringLiteral("Hz")));
   pointsEdit->setText(QString::number(settings.gridPoints));
   rebuildGoalRows(settings.goals);
-  const int algorithmIndex =
-      algorithmCombo->findData(static_cast<int>(settings.algorithm));
-  if(algorithmIndex >= 0) {
-    algorithmCombo->setCurrentIndex(algorithmIndex);
+  // The algorithm selection (registry-driven): find the stored certified
+  // name in the combo. A stored name this build does not compile keeps the
+  // default entry — the request validation names the unavailability if the
+  // stored explicit name is ever picked up by a non-dialog path; the combo
+  // itself can only emit compiled-in names (the same precedent as the
+  // solver backend below).
+  {
+    QSignalBlocker blocker(algorithmCombo);
+    const int algorithmIndex = algorithmCombo->findData(settings.algorithm);
+    algorithmCombo->setCurrentIndex(algorithmIndex >= 0
+                                        ? algorithmIndex
+                                        : algorithmCombo->currentIndex());
   }
   maxEvalsEdit->setText(QString::number(settings.maxEvals));
   const int solverBackendIndex =
@@ -614,33 +679,24 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
                                     new QTableWidgetItem());
     }
   }
-  multistartKSpin->setValue(static_cast<int>(settings.multistartK));
-  const int multistartLocalIndex = multistartLocalCombo->findText(
-      settings.multistartLocalAlgorithm);
-  if(multistartLocalIndex >= 0) {
-    multistartLocalCombo->setCurrentIndex(multistartLocalIndex);
-  }
-  multistartSeedEdit->setText(QString::number(settings.multistartSeed));
-  archIslandsSpin->setValue(static_cast<int>(settings.archIslands));
-  archGensSpin->setValue(static_cast<int>(settings.archGensPerBarrier));
-  const int archLocalIndex =
-      archLocalCombo->findText(settings.archLocalAlgorithm);
-  if(archLocalIndex >= 0) {
-    archLocalCombo->setCurrentIndex(archLocalIndex);
-  }
-  QStringList popSizes;
-  popSizes.reserve(settings.archPopSizes.size());
-  for(const quint64 size : settings.archPopSizes) {
-    popSizes.append(QString::number(size));
-  }
-  archPopSizesEdit->setText(popSizes.join(QStringLiteral(", ")));
-  archSeedEdit->setText(QString::number(settings.archSeed));
-  pagmoSeedEdit->setText(QString::number(settings.pagmoSeed));
   monitorCheck->setChecked(settings.monitor.enabled);
   monitorEverySpin->setValue(settings.monitor.everyEvaluations);
   monitorBestCheck->setChecked(settings.monitor.plotBestCost);
   monitorScatterCheck->setChecked(settings.monitor.plotScatter);
   monitorSCheck->setChecked(settings.monitor.plotSCurves);
+  // The registry-driven parameter rows of the stored algorithm, rebuilt
+  // LAST (the combo selection was set above with blocked signals): each
+  // row fills from the stored settings (empty = the certified descriptor
+  // default), and the executor rule (no live S curves on the
+  // multistart/archipelago master commits) wins over a stored S-curve
+  // preference — the same order the pre-overhaul constructor applied.
+  rebuildAlgorithmParams();
+  if (const AltawrRunoptAlgorithmEntry* entry = currentAlgorithmEntry(
+          algorithmEntries, algorithmCombo)) {
+    for (const AltawrRunoptAlgorithmParam& param : entry->params) {
+      applyParamRow(param, storedParamText(settings, param.key));
+    }
+  }
 }
 
 void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
@@ -971,55 +1027,14 @@ bool AltawrRunDialog::parseParallel(AltawrRunoptRequest* request,
   }
   request->workers = static_cast<quint64>(workersSpin->value());
   request->freqThreads = static_cast<quint64>(freqThreadsSpin->value());
-  request->multistartK = static_cast<quint64>(multistartKSpin->value());
-  request->multistartLocalAlgorithm = multistartLocalCombo->currentText();
-  bool multistartSeedOk = false;
-  const qulonglong multistartSeed =
-      multistartSeedEdit->text().trimmed().toULongLong(&multistartSeedOk);
-  if (!multistartSeedOk) {
-    *error = tr("The multistart seed must be a non-negative integer.");
+  // The registry-driven per-algorithm parameter rows (fail-fast per row,
+  // the error names the row label; the gates mirror the core's rules).
+  if (!parseAlgorithmParams(request, error)) {
     return false;
   }
-  request->multistartSeed = multistartSeed;
-  request->archIslands = static_cast<quint64>(archIslandsSpin->value());
-  request->archGensPerBarrier = static_cast<quint64>(archGensSpin->value());
-  request->archLocalAlgorithm = archLocalCombo->currentText();
-  const QString popSizesText = archPopSizesEdit->text().trimmed();
-  if (!popSizesText.isEmpty()) {
-    const QStringList tokens = popSizesText.split(
-        QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
-    for (int index = 0; index < tokens.size(); ++index) {
-      bool sizeOk = false;
-      const qulonglong size = tokens.at(index).toULongLong(&sizeOk);
-      if (!sizeOk || size < 1) {
-        *error = tr("The archipelago population sizes must be a comma-"
-                    "separated list of positive integers (got \"%1\" at "
-                    "position %2).")
-                     .arg(tokens.at(index))
-                     .arg(index + 1);
-        return false;
-      }
-      request->archPopSizes.append(size);
-    }
-  }
-  bool archSeedOk = false;
-  const qulonglong archSeed =
-      archSeedEdit->text().trimmed().toULongLong(&archSeedOk);
-  if (!archSeedOk) {
-    *error = tr("The archipelago seed must be a non-negative integer.");
-    return false;
-  }
-  request->archSeed = archSeed;
-  bool pagmoSeedOk = false;
-  const qulonglong pagmoSeed =
-      pagmoSeedEdit->text().trimmed().toULongLong(&pagmoSeedOk);
-  if (!pagmoSeedOk) {
-    *error = tr("The pagmo seed must be a non-negative integer.");
-    return false;
-  }
-  request->pagmoSeed = pagmoSeed;
   // The named fail-fasts mirroring the core's rules (the P_total budget
-  // rule, the algorithm-specific parameters, the 32-bit pagmo seed range).
+  // rule, the algorithm-specific parameters, the 32-bit pagmo seed range,
+  // the mbh restart gates).
   return altawrValidateParallelConfig(*request, error);
 }
 
@@ -1034,35 +1049,269 @@ bool AltawrRunDialog::parseMonitor(AltawrMonitorSetup* setup,
   return altawrValidateMonitorSetup(*setup, error);
 }
 
-void AltawrRunDialog::updateAlgorithmVisibility()
+void AltawrRunDialog::rebuildAlgorithmParams()
 {
-  const auto selected = static_cast<AltawrRunoptAlgorithm>(
-      algorithmCombo->currentData().toInt());
-  const bool multistart = selected == AltawrRunoptAlgorithm::Multistart;
-  const bool archipelago = selected == AltawrRunoptAlgorithm::Archipelago;
-  const bool pagmoKernel = selected == AltawrRunoptAlgorithm::PagmoSga ||
-                           selected == AltawrRunoptAlgorithm::PagmoSade ||
-                           selected == AltawrRunoptAlgorithm::PagmoDe1220;
+  if (algorithmParamsForm == nullptr) {
+    return;
+  }
+  // Clear the previous algorithm's rows: takeRow transfers ownership of
+  // the row's label and field items; the widgets stay parented to the
+  // group, so they are deleted explicitly.
+  while (algorithmParamsForm->rowCount() > 0) {
+    QFormLayout::TakeRowResult row = algorithmParamsForm->takeRow(0);
+    for (QLayoutItem* item : {row.labelItem, row.fieldItem}) {
+      if (item == nullptr) {
+        continue;
+      }
+      if (QWidget* widget = item->widget()) {
+        widget->deleteLater();
+      }
+      delete item;
+    }
+  }
+  const AltawrRunoptAlgorithmEntry* entry = currentAlgorithmEntry(
+      algorithmEntries, algorithmCombo);
   // The live S-curve toggle needs the per-evaluation engine results of the
-  // monitoring feed, which the multistart/archipelago master commits do not
-  // carry (documented); disable it there.
-  monitorSCheck->setEnabled(!multistart && !archipelago);
+  // monitoring feed, which the executor algorithms' master commits
+  // (multistart/archipelago, the registry's executor flag) do not carry
+  // (documented); disable it there.
+  const bool executor = entry != nullptr && entry->executor;
+  monitorSCheck->setEnabled(!executor);
   if (!monitorSCheck->isEnabled()) {
     monitorSCheck->setChecked(false);
   }
-  // setRowVisible hides the field together with its form label.
-  if (auto* parallelForm = qobject_cast<QFormLayout*>(
-          workersSpin->parentWidget()->layout())) {
-    parallelForm->setRowVisible(multistartKSpin, multistart);
-    parallelForm->setRowVisible(multistartLocalCombo, multistart);
-    parallelForm->setRowVisible(multistartSeedEdit, multistart);
-    parallelForm->setRowVisible(archIslandsSpin, archipelago);
-    parallelForm->setRowVisible(archGensSpin, archipelago);
-    parallelForm->setRowVisible(archLocalCombo, archipelago);
-    parallelForm->setRowVisible(archPopSizesEdit, archipelago);
-    parallelForm->setRowVisible(archSeedEdit, archipelago);
-    parallelForm->setRowVisible(pagmoSeedEdit, pagmoKernel);
+  if (entry == nullptr || entry->params.isEmpty()) {
+    QLabel* empty = new QLabel(
+        tr("This algorithm has no tunables of its own (the budget and the "
+           "parallelization level below apply)."),
+        algorithmParamsForm->parentWidget());
+    empty->setObjectName(QStringLiteral("altawrParamsEmptyLabel"));
+    algorithmParamsForm->addRow(empty);
+    return;
   }
+  for (const AltawrRunoptAlgorithmParam& param : entry->params) {
+    QWidget* editor = nullptr;
+    switch (param.type) {
+    case AltawrRunoptAlgorithmParam::Type::Choice: {
+      auto* combo = new QComboBox(algorithmParamsForm->parentWidget());
+      combo->addItems(param.choices);
+      combo->setObjectName(paramObjectName(param.key));
+      combo->setToolTip(param.meaning);
+      editor = combo;
+      break;
+    }
+    case AltawrRunoptAlgorithmParam::Type::UintList: {
+      auto* edit = new QLineEdit(algorithmParamsForm->parentWidget());
+      edit->setObjectName(paramObjectName(param.key));
+      edit->setToolTip(param.meaning);
+      // empty = the documented default list
+      edit->setPlaceholderText(tr("empty = the documented default"));
+      editor = edit;
+      break;
+    }
+    case AltawrRunoptAlgorithmParam::Type::Uinteger: {
+      auto* edit = new QLineEdit(algorithmParamsForm->parentWidget());
+      edit->setObjectName(paramObjectName(param.key));
+      edit->setValidator(new QRegularExpressionValidator(
+          QRegularExpression(QStringLiteral("[0-9]{1,20}")), edit));
+      edit->setProperty("altawrParamDefault",
+                        QString::number(param.defaultValue));
+      edit->setToolTip(param.meaning);
+      editor = edit;
+      break;
+    }
+    case AltawrRunoptAlgorithmParam::Type::Real: {
+      auto* edit = new QLineEdit(algorithmParamsForm->parentWidget());
+      edit->setObjectName(paramObjectName(param.key));
+      edit->setValidator(new QRegularExpressionValidator(
+          QRegularExpression(QStringLiteral("[0-9]*\\.?[0-9]+")), edit));
+      edit->setToolTip(param.meaning);
+      editor = edit;
+      break;
+    }
+    }
+    // Fresh rows carry the certified descriptor default (scalar rows spell
+    // it, the list row stays empty = the default list, the choice row
+    // selects its first certified spelling).
+    applyParamRow(param, QString());
+    algorithmParamsForm->addRow(param.label, editor);
+  }
+}
+
+void AltawrRunDialog::applyParamRow(const AltawrRunoptAlgorithmParam& param,
+                                    const QString& text)
+{
+  const QString objectName = paramObjectName(param.key);
+  switch (param.type) {
+  case AltawrRunoptAlgorithmParam::Type::Choice: {
+    if (auto* combo = findChild<QComboBox*>(objectName)) {
+      const int index = combo->findText(text);
+      combo->setCurrentIndex(index >= 0 ? index : 0);
+    }
+    break;
+  }
+  case AltawrRunoptAlgorithmParam::Type::Uinteger: {
+    if (auto* edit = findChild<QLineEdit*>(objectName)) {
+      // Empty = the certified descriptor default (the stored-value rule).
+      edit->setText(text.isEmpty()
+                        ? edit->property("altawrParamDefault").toString()
+                        : text);
+    }
+    break;
+  }
+  case AltawrRunoptAlgorithmParam::Type::Real: {
+    if (auto* edit = findChild<QLineEdit*>(objectName)) {
+      edit->setText(text.isEmpty()
+                        ? QString::number(param.defaultValue)
+                        : text);
+    }
+    break;
+  }
+  case AltawrRunoptAlgorithmParam::Type::UintList: {
+    if (auto* edit = findChild<QLineEdit*>(objectName)) {
+      edit->setText(text); // empty = the documented default list
+    }
+    break;
+  }
+  }
+}
+
+QString AltawrRunDialog::paramRowText(const QString& key) const
+{
+  if (auto* edit = findChild<QLineEdit*>(paramObjectName(key))) {
+    return edit->text().trimmed();
+  }
+  if (auto* combo = findChild<QComboBox*>(paramObjectName(key))) {
+    return combo->currentText();
+  }
+  return QString();
+}
+
+bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
+                                           QString* error) const
+{
+  const AltawrRunoptAlgorithmEntry* entry = currentAlgorithmEntry(
+      algorithmEntries, algorithmCombo);
+  if (entry == nullptr) {
+    *error = tr("the algorithm selection is not a certified registry entry");
+    return false;
+  }
+  for (const AltawrRunoptAlgorithmParam& param : entry->params) {
+    const QString text = paramRowText(param.key);
+    switch (param.type) {
+    case AltawrRunoptAlgorithmParam::Type::Choice: {
+      // The combo can only emit the certified spellings.
+      if (param.key == QLatin1String("multistart_local_algorithm")) {
+        request->multistartLocalAlgorithm = text;
+      } else if (param.key == QLatin1String("arch_local_algorithm")) {
+        request->archLocalAlgorithm = text;
+      } else if (param.key == QLatin1String("mbh_inner_algorithm")) {
+        request->mbhInnerAlgorithm = text;
+      }
+      break;
+    }
+    case AltawrRunoptAlgorithmParam::Type::UintList: {
+      if (param.key == QLatin1String("arch_pop_sizes")) {
+        request->archPopSizes.clear();
+        if (!text.isEmpty()) {
+          const QStringList tokens = text.split(
+              QRegularExpression(QStringLiteral("[,\\s]+")),
+              Qt::SkipEmptyParts);
+          for (int index = 0; index < tokens.size(); ++index) {
+            bool sizeOk = false;
+            const qulonglong size = tokens.at(index).toULongLong(&sizeOk);
+            if (!sizeOk || size < 1) {
+              *error = tr("%1 must be a comma-separated list of positive "
+                          "integers (got \"%2\" at position %3).")
+                           .arg(param.label, tokens.at(index))
+                           .arg(index + 1);
+              return false;
+            }
+            request->archPopSizes.append(size);
+          }
+        }
+      }
+      break;
+    }
+    case AltawrRunoptAlgorithmParam::Type::Uinteger: {
+      const QString effective =
+          text.isEmpty() ? QString::number(param.defaultValue) : text;
+      bool ok = false;
+      const qulonglong value = effective.toULongLong(&ok);
+      if (!ok) {
+        *error = tr("%1 must be a non-negative integer (got \"%2\").")
+                     .arg(param.label, effective);
+        return false;
+      }
+      if (param.key == QLatin1String("multistart_k")) {
+        if (value < 1) {
+          *error = tr("%1 must be at least one.").arg(param.label);
+          return false;
+        }
+        request->multistartK = value;
+      } else if (param.key == QLatin1String("multistart_seed")) {
+        request->multistartSeed = value;
+      } else if (param.key == QLatin1String("arch_islands")) {
+        if (value < 2) {
+          *error = tr("%1 must be at least two.").arg(param.label);
+          return false;
+        }
+        request->archIslands = value;
+      } else if (param.key == QLatin1String("arch_gens_per_barrier")) {
+        if (value < 1) {
+          *error = tr("%1 must be at least one.").arg(param.label);
+          return false;
+        }
+        request->archGensPerBarrier = value;
+      } else if (param.key == QLatin1String("arch_seed")) {
+        request->archSeed = value;
+      } else if (param.key == QLatin1String("pagmo_seed")) {
+        if (value > quint64(0xffffffffULL)) {
+          *error = tr("%1 must fit the 32-bit pagmo seed range (max "
+                      "4294967295); got %2.")
+                       .arg(param.label)
+                       .arg(value);
+          return false;
+        }
+        request->pagmoSeed = value;
+      } else if (param.key == QLatin1String("mbh_inner_generations")) {
+        if (value < 1) {
+          *error = tr("%1 must be at least one.").arg(param.label);
+          return false;
+        }
+        request->mbhInnerGenerations = value;
+      } else if (param.key == QLatin1String("mbh_stop")) {
+        if (value < 1) {
+          *error = tr("%1 must be at least one.").arg(param.label);
+          return false;
+        }
+        request->mbhStop = value;
+      }
+      break;
+    }
+    case AltawrRunoptAlgorithmParam::Type::Real: {
+      const QString effective =
+          text.isEmpty() ? QString::number(param.defaultValue) : text;
+      bool ok = false;
+      const double value = effective.toDouble(&ok);
+      if (!ok || !qIsFinite(value)) {
+        *error = tr("%1 must be a finite number (got \"%2\").")
+                     .arg(param.label, effective);
+        return false;
+      }
+      if (param.key == QLatin1String("mbh_perturb")) {
+        // The core's adapter gate: the perturbation window is (0, 1].
+        if (value <= 0.0 || value > 1.0) {
+          *error = tr("%1 must be in (0, 1].").arg(param.label);
+          return false;
+        }
+        request->mbhPerturb = value;
+      }
+      break;
+    }
+    }
+  }
+  return true;
 }
 
 void AltawrRunDialog::slotRun()
@@ -1152,8 +1401,7 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
                             ? analysisCombo->currentData().toString()
                             : QString();
   request->goals = goals;
-  request->algorithm = static_cast<AltawrRunoptAlgorithm>(
-      algorithmCombo->currentData().toInt());
+  request->algorithm = algorithmCombo->currentData().toString();
   bool budgetOk = false;
   const qulonglong budget =
       maxEvalsEdit->text().trimmed().toULongLong(&budgetOk);

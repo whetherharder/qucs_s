@@ -41,9 +41,11 @@
 #include "qucs-altawr-runsettings.hpp"
 
 #include <QDialog>
+#include <QList>
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -109,9 +111,23 @@ class AltawrRunDialog : public QDialog {
   QStringList collectRemoteEndpoints(bool enabled, QString* error) const;
   // Removes every goal row and appends one editable row per settings.goals.
   void rebuildGoalRows(const QList<AltawrRunoptGoal>& goals);
-  // Shows only the algorithm-specific parameter rows of the current
-  // algorithmCombo selection (multistart/archipelago/pagmo-seed groups).
-  void updateAlgorithmVisibility();
+  // Rebuilds the registry-driven per-algorithm parameter panel for the
+  // current algorithmCombo selection: one labeled row per descriptor of
+  // the selected certified algorithm (the row editors carry
+  // "altawrParam_<key>" object names), pre-filled with the given stored
+  // values when present (defaults otherwise).
+  void rebuildAlgorithmParams();
+  // Parses the per-algorithm parameter rows of the current selection into
+  // the request's typed fields (fail-fast per row, the error names the row
+  // label; the gate rules mirror the core's validation). Pure; shared by
+  // the validation and the collection paths.
+  bool parseAlgorithmParams(AltawrRunoptRequest* request, QString* error) const;
+  // The typed value of one parameter row as stored/applied (empty = the
+  // descriptor default applies).
+  QString paramRowText(const QString& key) const;
+  // Fills one parameter row from its stored spelling (empty = the default).
+  void applyParamRow(const AltawrRunoptAlgorithmParam& param,
+                     const QString& text);
 
   // Appends one editable goal row from the given definition (the
   // historical |S(1,1)| equal / target 0 whole-grid squared default for a
@@ -138,6 +154,16 @@ class AltawrRunDialog : public QDialog {
   QPushButton* addGoalButton;
   QPushButton* removeGoalButton;
   QComboBox* algorithmCombo;
+  // The certified algorithm registry of this build (the W-J UI overhaul):
+  // the combo lists the available entries and the per-algorithm parameter
+  // panel below renders the selected entry's descriptor list — no
+  // fork-side hardcoded algorithm or parameter list exists anymore.
+  QList<AltawrRunoptAlgorithmEntry> algorithmEntries;
+  // The registry-driven per-algorithm parameter panel: the form is cleared
+  // and rebuilt from the selected entry's descriptors on every combo
+  // change (one row per tunable: seed, population sizes, mbh inner
+  // gens/stop/perturb, multistart k, archipelago topology, ...).
+  QFormLayout* algorithmParamsForm = nullptr;
   // The MNA solver backend of the run (sparse-default REV 2; one backend
   // per run): the compiled-in registry plus the "default" entry (the
   // runtime default chain klu > openblas > eigen > own — sparse first per
@@ -145,8 +171,9 @@ class AltawrRunDialog : public QDialog {
   // the run settings (QSettings + the project setup file).
   QComboBox* solverBackendCombo;
   // The budget and the parallel-execution section (run-monitor
-  // configuration slice). The algorithm-specific rows show/hide with the
-  // algorithmCombo selection.
+  // configuration slice; the parallelization level: executor workers and
+  // the per-evaluation frequency threads). The algorithm-specific tunables
+  // live in the registry-driven parameter panel above the group.
   QLineEdit* maxEvalsEdit;
   QSpinBox* workersSpin;
   QSpinBox* freqThreadsSpin;
@@ -160,15 +187,6 @@ class AltawrRunDialog : public QDialog {
   QPushButton* removeEndpointButton;
   QPushButton* probeEndpointsButton;
   bool remoteProbeRunning = false;
-  QSpinBox* multistartKSpin;
-  QComboBox* multistartLocalCombo;
-  QLineEdit* multistartSeedEdit;
-  QSpinBox* archIslandsSpin;
-  QSpinBox* archGensSpin;
-  QComboBox* archLocalCombo;
-  QLineEdit* archPopSizesEdit;
-  QLineEdit* archSeedEdit;
-  QLineEdit* pagmoSeedEdit;
   // The live-monitoring section (run-monitor extension; OFF by default).
   QCheckBox* monitorCheck;
   QSpinBox* monitorEverySpin;

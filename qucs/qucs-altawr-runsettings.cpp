@@ -21,6 +21,7 @@
 #include <QtGlobal>
 
 #include <cmath>
+#include <iterator>
 
 namespace {
 
@@ -129,7 +130,10 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
     goals.append(goalToMap(goal));
   }
   map.insert(QStringLiteral("goals"), goals);
-  map.insert(QStringLiteral("algorithm"), static_cast<int>(settings.algorithm));
+  // The algorithm identity (registry-driven, the W-J UI overhaul): stored
+  // as the canonical registry name string. Loads of pre-overhaul states
+  // still accept the legacy numeric spellings 0..9 (the old enum order).
+  map.insert(QStringLiteral("algorithm"), settings.algorithm);
   // The additive run-monitor configuration slice keys. Every store writes
   // them; loads of pre-slice states fall back to the certified defaults
   // (the keys are optional on load).
@@ -161,6 +165,16 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
              static_cast<qulonglong>(settings.archSeed));
   map.insert(QStringLiteral("pagmoSeed"),
              static_cast<qulonglong>(settings.pagmoSeed));
+  // The §5.1 MBH-restart surface (registry-driven, additive): every store
+  // writes the map; loads of pre-overhaul states fall back to the certified
+  // defaults (the key is optional on load).
+  QVariantMap mbh;
+  mbh.insert(QStringLiteral("innerAlgorithm"), settings.mbhInnerAlgorithm);
+  mbh.insert(QStringLiteral("innerGenerations"),
+             static_cast<qulonglong>(settings.mbhInnerGenerations));
+  mbh.insert(QStringLiteral("stop"), static_cast<qulonglong>(settings.mbhStop));
+  mbh.insert(QStringLiteral("perturb"), settings.mbhPerturb);
+  map.insert(QStringLiteral("mbh"), mbh);
   map.insert(QStringLiteral("solverBackend"), settings.solverBackend);
   // The .SP binding (multi-.SP extension, optional on load like every
   // additive key): the exact .SP component name, "" = the default first
@@ -191,6 +205,22 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
 }
 
 namespace {
+
+// The legacy numeric algorithm spellings of the pre-overhaul stored states
+// (the removed AltawrRunoptAlgorithm enum order, values 0..9): mapped onto
+// their canonical registry names, so an old QSettings state loads unchanged.
+const char* LegacyAlgorithmNames[] = {
+    "grid",              // 0 (Grid)
+    "random",            // 1 (Random)
+    "nlopt_ln_sbplx",    // 2 (Nlopt)
+    "multistart",        // 3 (Multistart)
+    "archipelago",       // 4 (Archipelago)
+    "nlopt_GN_MLSL_LDS", // 5 (NloptGnMlslLds)
+    "nlopt_LD_CCSAQ",    // 6 (NloptLdCcsaq)
+    "pagmo_sga",         // 7 (PagmoSga)
+    "pagmo_sade",        // 8 (PagmoSade)
+    "pagmo_de1220",      // 9 (PagmoDe1220)
+};
 
 // Positive-count sanity of an optional stored scalar; the certified default
 // applies when the key is absent (pre-slice states).
@@ -253,10 +283,34 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
         "the stored grid is degenerate; at least two points are required");
     return false;
   }
-  const int algorithm = map.value(QStringLiteral("algorithm")).toInt();
-  if(algorithm < 0 ||
-     algorithm > static_cast<int>(AltawrRunoptAlgorithm::PagmoDe1220)) {
-    *error = QStringLiteral("the stored algorithm %1 is unknown").arg(algorithm);
+  // The algorithm identity (registry-driven): the stored value is the
+  // canonical registry name string; a pre-overhaul numeric spelling
+  // (0..9, the old enum order) still loads, mapped onto its name. A value
+  // that is neither fails the named load (the whole stored state is then
+  // rejected and the dialog falls back to the .SP/Opt defaults — the same
+  // contract as every other invalid stored field).
+  const QVariant storedAlgorithm = map.value(QStringLiteral("algorithm"));
+  QString algorithmName;
+  if(!storedAlgorithm.isValid() || storedAlgorithm.isNull()) {
+    algorithmName = QStringLiteral("grid");
+  } else {
+    algorithmName = storedAlgorithm.toString();
+    if(!altawrIsCertifiedAlgorithmName(algorithmName)) {
+      // The legacy numeric spellings of the pre-overhaul stored states
+      // (the removed AltawrRunoptAlgorithm enum order, values 0..9):
+      // a plain number maps onto its canonical registry name.
+      bool legacyOk = false;
+      const int legacy = storedAlgorithm.toInt(&legacyOk);
+      if(legacyOk && legacy >= 0 &&
+         legacy < static_cast<int>(std::size(LegacyAlgorithmNames))) {
+        algorithmName = QLatin1String(LegacyAlgorithmNames[legacy]);
+      }
+    }
+  }
+  if(!altawrIsCertifiedAlgorithmName(algorithmName)) {
+    *error = QStringLiteral("the stored algorithm '%1' is not a certified "
+                            "registry name")
+                 .arg(algorithmName);
     return false;
   }
   const QVariantList storedGoals = map.value(QStringLiteral("goals")).toList();
@@ -268,7 +322,7 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
   settings.gridStartHz = startHz;
   settings.gridStopHz = stopHz;
   settings.gridPoints = points;
-  settings.algorithm = static_cast<AltawrRunoptAlgorithm>(algorithm);
+  settings.algorithm = algorithmName;
   settings.goals.reserve(storedGoals.size());
   for(const QVariant& entry : storedGoals) {
     AltawrRunoptGoal goal;
@@ -352,6 +406,47 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
     *error = QStringLiteral(
         "the stored pagmo seed must fit the 32-bit pagmo seed range");
     return false;
+  }
+  // The §5.1 MBH-restart surface (registry-driven, additive): every member
+  // optional, absent = the certified default (pre-overhaul states load
+  // unchanged). The gate values mirror the core's adapter fail-fasts; the
+  // spelling set mirrors the mbh inner-algorithm gate.
+  const QVariantMap storedMbh = map.value(QStringLiteral("mbh")).toMap();
+  if(!storedMbh.isEmpty()) {
+    if(!optionalStringChoice(storedMbh, "innerAlgorithm",
+                             {QStringLiteral("de"), QStringLiteral("pso_gen"),
+                              QStringLiteral("sga"), QStringLiteral("sade"),
+                              QStringLiteral("de1220")},
+                             QStringLiteral("de"),
+                             &settings.mbhInnerAlgorithm, error)) {
+      return false;
+    }
+    bool gensOk = false;
+    const qulonglong innerGenerations =
+        storedMbh.value(QStringLiteral("innerGenerations"), 1)
+            .toULongLong(&gensOk);
+    if(!gensOk || innerGenerations < 1) {
+      *error = QStringLiteral(
+          "the stored mbh inner generations must be at least one");
+      return false;
+    }
+    settings.mbhInnerGenerations = innerGenerations;
+    bool stopOk = false;
+    const qulonglong stop =
+        storedMbh.value(QStringLiteral("stop"), 5).toULongLong(&stopOk);
+    if(!stopOk || stop < 1) {
+      *error = QStringLiteral("the stored mbh stop must be at least one");
+      return false;
+    }
+    settings.mbhStop = stop;
+    bool perturbOk = false;
+    const double perturb =
+        storedMbh.value(QStringLiteral("perturb"), 0.01).toDouble(&perturbOk);
+    if(!perturbOk || !qIsFinite(perturb) || perturb <= 0.0 || perturb > 1.0) {
+      *error = QStringLiteral("the stored mbh perturb must be in (0, 1]");
+      return false;
+    }
+    settings.mbhPerturb = perturb;
   }
   // The .SP binding (multi-.SP extension, optional stored key): absent
   // keeps the default first analysis. The name is matched against the

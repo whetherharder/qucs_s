@@ -530,49 +530,85 @@ bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
   return collectOptVariables(schText, schematicName, &out->variables, error);
 }
 
-QList<QPair<AltawrRunoptAlgorithm, QString>> altawrRunoptAlgorithms()
+// The certified algorithm registry of this build (the W-J UI overhaul):
+// the fork renders the core's e2eAlgorithmRegistry() verbatim — the same
+// surface the CLI --algorithm choices come from — so a new core-certified
+// algorithm appears in the GUI automatically and no fork-side list can go
+// stale. The descriptors carry the certified defaults/bounds/choice sets;
+// the core's fail-fasts stay the validation authority (mirrored here).
+QList<AltawrRunoptAlgorithmEntry> altawrRunoptAlgorithmEntries()
 {
-  QList<QPair<AltawrRunoptAlgorithm, QString>> algorithms;
-#if defined(ALTAWR_WITH_NLOPT)
-  algorithms.append({AltawrRunoptAlgorithm::Nlopt,
-                     QStringLiteral("NLopt LN_SBPLX")});
-#endif
-  algorithms.append({AltawrRunoptAlgorithm::Grid, QStringLiteral("Grid")});
-  algorithms.append({AltawrRunoptAlgorithm::Random, QStringLiteral("Random")});
-  // The certified parallel algorithms (run-monitor configuration slice,
-  // additive): each entry appears only in builds with its library.
-#if defined(ALTAWR_WITH_NLOPT)
-  algorithms.append({AltawrRunoptAlgorithm::Multistart,
-                     QStringLiteral("Multistart (parallel NLopt)")});
-#endif
-#if defined(ALTAWR_WITH_PAGMO)
-  algorithms.append({AltawrRunoptAlgorithm::Archipelago,
-                     QStringLiteral("Archipelago (parallel pagmo)")});
-#endif
-#if defined(ALTAWR_WITH_NLOPT)
-  algorithms.append({AltawrRunoptAlgorithm::NloptGnMlslLds,
-                     QStringLiteral("NLopt GN_MLSL_LDS")});
-  algorithms.append({AltawrRunoptAlgorithm::NloptLdCcsaq,
-                     QStringLiteral("NLopt LD_CCSAQ")});
-#endif
-#if defined(ALTAWR_WITH_PAGMO)
-  algorithms.append({AltawrRunoptAlgorithm::PagmoSga,
-                     QStringLiteral("pagmo sga")});
-  algorithms.append({AltawrRunoptAlgorithm::PagmoSade,
-                     QStringLiteral("pagmo sade")});
-  algorithms.append({AltawrRunoptAlgorithm::PagmoDe1220,
-                     QStringLiteral("pagmo de1220")});
-#endif
-  return algorithms;
+  QList<AltawrRunoptAlgorithmEntry> entries;
+  for (const altawr::tools::E2eAlgorithmEntry& core :
+       altawr::tools::e2eAlgorithmRegistry()) {
+    AltawrRunoptAlgorithmEntry entry;
+    entry.name = QLatin1String(core.name);
+    entry.label = QLatin1String(core.label);
+    entry.library = QLatin1String(core.library);
+    entry.available = core.available;
+    entry.executor = core.executor;
+    entry.recommendedDefault = core.recommended_default;
+    for (std::size_t index = 0; index < core.param_count; ++index) {
+      const altawr::tools::E2eAlgorithmParam& coreParam =
+          core.params[index];
+      AltawrRunoptAlgorithmParam param;
+      param.key = QLatin1String(coreParam.key);
+      param.label = QLatin1String(coreParam.label);
+      switch (coreParam.type) {
+      case altawr::tools::E2eAlgorithmParam::Type::uinteger:
+        param.type = AltawrRunoptAlgorithmParam::Type::Uinteger;
+        break;
+      case altawr::tools::E2eAlgorithmParam::Type::real:
+        param.type = AltawrRunoptAlgorithmParam::Type::Real;
+        break;
+      case altawr::tools::E2eAlgorithmParam::Type::choice:
+        param.type = AltawrRunoptAlgorithmParam::Type::Choice;
+        break;
+      case altawr::tools::E2eAlgorithmParam::Type::uint_list:
+        param.type = AltawrRunoptAlgorithmParam::Type::UintList;
+        break;
+      }
+      param.defaultValue = coreParam.default_value;
+      param.minimum = coreParam.minimum;
+      param.maximum = coreParam.maximum;
+      const QString choices = QLatin1String(coreParam.choices);
+      if (!choices.isEmpty()) {
+        param.choices = choices.split(QLatin1Char('|'));
+      }
+      param.meaning = QLatin1String(coreParam.meaning);
+      entry.params.append(param);
+    }
+    entries.append(entry);
+  }
+  return entries;
 }
 
-AltawrRunoptAlgorithm altawrRunoptDefaultAlgorithm()
+QString altawrRunoptDefaultAlgorithmName()
 {
-#if defined(ALTAWR_WITH_NLOPT)
-  return AltawrRunoptAlgorithm::Nlopt;
-#else
-  return AltawrRunoptAlgorithm::Grid;
-#endif
+  for (const AltawrRunoptAlgorithmEntry& entry :
+       altawrRunoptAlgorithmEntries()) {
+    if (entry.recommendedDefault && entry.available) {
+      return entry.name;
+    }
+  }
+  for (const AltawrRunoptAlgorithmEntry& entry :
+       altawrRunoptAlgorithmEntries()) {
+    if (entry.available) {
+      return entry.name; // the certified fallback: the first available
+    }
+  }
+  return QStringLiteral("grid");
+}
+
+bool altawrIsCertifiedAlgorithmName(const QString& name)
+{
+  for (const AltawrRunoptAlgorithmEntry& entry :
+       altawrRunoptAlgorithmEntries()) {
+    if (entry.name == name) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool altawrValidateRunoptGoals(const QList<AltawrRunoptGoal>& goals,
@@ -763,6 +799,42 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
     *error = QStringLiteral("the worker count must be at least one");
     return false;
   }
+  // The algorithm identity (registry-driven, the W-J UI overhaul): the
+  // request must name a certified registry algorithm compiled into this
+  // build. The named fail-fasts mirror the core's own run-time gates
+  // ("requires an NLopt-enabled build" / "requires a pagmo-enabled build")
+  // and fire before any file is created.
+  const AltawrRunoptAlgorithmEntry* entry = nullptr;
+  for (const AltawrRunoptAlgorithmEntry& candidate :
+       altawrRunoptAlgorithmEntries()) {
+    if (candidate.name == request.algorithm) {
+      entry = &candidate;
+      break;
+    }
+  }
+  if (entry == nullptr) {
+    QStringList certified;
+    for (const AltawrRunoptAlgorithmEntry& candidate :
+         altawrRunoptAlgorithmEntries()) {
+      certified.append(candidate.name);
+    }
+    *error = QStringLiteral(
+                 "the algorithm '%1' is not a certified registry name "
+                 "(certified: %2)")
+                 .arg(request.algorithm, certified.join(
+                          QStringLiteral(", ")));
+    return false;
+  }
+  if (!entry->available) {
+    *error = QStringLiteral(
+                 "the algorithm '%1' is not compiled into this build "
+                 "(requires %2)")
+                 .arg(request.algorithm,
+                      entry->library == QLatin1String("nlopt")
+                          ? QStringLiteral("an NLopt-enabled build")
+                          : QStringLiteral("a pagmo-enabled build"));
+    return false;
+  }
   // The solver backend of the run (sparse-default REV 2): "" or "default"
   // = the runtime default chain (klu > openblas > eigen > own over the
   // compiled-in backends); otherwise an exact registry name that must be
@@ -803,13 +875,11 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
     *error = QStringLiteral("the frequency-thread count must be at least one");
     return false;
   }
-  const bool executorAlgorithm =
-      request.algorithm == AltawrRunoptAlgorithm::Multistart ||
-      request.algorithm == AltawrRunoptAlgorithm::Archipelago;
-  if(executorAlgorithm && request.workers > 1 &&
+  // The executor surface (the registry's executor flag — multistart and
+  // archipelago): the core's P_total budget rule — a worker's engine may
+  // not ask for more frequency threads than its enclosing worker budget.
+  if(entry->executor && request.workers > 1 &&
      request.freqThreads > request.workers) {
-    // The core's P_total budget rule: a worker's engine may not ask for
-    // more frequency threads than its enclosing worker budget.
     *error = QStringLiteral(
         "the frequency-thread count (%1) must not exceed the worker count "
         "(%2); one worker owns one engine and the total parallelism is "
@@ -818,7 +888,7 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
             .arg(request.workers);
     return false;
   }
-  if(request.algorithm == AltawrRunoptAlgorithm::Multistart) {
+  if(request.algorithm == QLatin1String("multistart")) {
     if(request.multistartK < 1) {
       *error = QStringLiteral("the multistart start count must be at least one");
       return false;
@@ -833,7 +903,7 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
       return false;
     }
   }
-  if(request.algorithm == AltawrRunoptAlgorithm::Archipelago) {
+  if(request.algorithm == QLatin1String("archipelago")) {
     if(request.archIslands < 2) {
       *error = QStringLiteral(
           "the archipelago island count must be at least two");
@@ -876,12 +946,44 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
       }
     }
   }
-  if(request.pagmoSeed > quint64(0xffffffffULL)) {
+  // The 32-bit pagmo seed range (the registry's pagmo-library algorithms;
+  // the mirrors of the core's run-time gate).
+  if(entry->library == QLatin1String("pagmo") &&
+     request.pagmoSeed > quint64(0xffffffffULL)) {
     *error = QStringLiteral(
         "the pagmo seed must fit the 32-bit pagmo seed range (max "
         "4294967295); got %1")
         .arg(request.pagmoSeed);
     return false;
+  }
+  // The §5.1 MBH-restart gates (algorithm == pagmo_mbh; the exact adapter
+  // fail-fast wordings, moved before any file is created).
+  if(request.algorithm == QLatin1String("pagmo_mbh")) {
+    if(request.mbhInnerAlgorithm != QLatin1String("de") &&
+       request.mbhInnerAlgorithm != QLatin1String("pso_gen") &&
+       request.mbhInnerAlgorithm != QLatin1String("sga") &&
+       request.mbhInnerAlgorithm != QLatin1String("sade") &&
+       request.mbhInnerAlgorithm != QLatin1String("de1220")) {
+      *error = QStringLiteral(
+          "pagmo mbh inner algorithm must be one of de, pso_gen, sga, sade, "
+          "de1220; got '%1'")
+          .arg(request.mbhInnerAlgorithm);
+      return false;
+    }
+    if(request.mbhInnerGenerations < 1) {
+      *error = QStringLiteral(
+          "pagmo mbh inner generations must be at least one");
+      return false;
+    }
+    if(request.mbhStop < 1) {
+      *error = QStringLiteral("pagmo mbh stop must be at least one");
+      return false;
+    }
+    if(!qIsFinite(request.mbhPerturb) || request.mbhPerturb <= 0.0 ||
+       request.mbhPerturb > 1.0) {
+      *error = QStringLiteral("pagmo mbh perturb must be in (0, 1]");
+      return false;
+    }
   }
   if(!altawrValidateMonitorSetup(request.monitor, error)) {
     return false;
@@ -1019,37 +1121,15 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
     coreGoal.normalized_difference = goal.normalizedDifference;
     config.goals.push_back(coreGoal);
   }
-  switch (request.algorithm) {
-  case AltawrRunoptAlgorithm::Grid:
-    config.algorithm = altawr::tools::E2eAlgorithm::grid;
-    break;
-  case AltawrRunoptAlgorithm::Random:
-    config.algorithm = altawr::tools::E2eAlgorithm::random;
-    break;
-  case AltawrRunoptAlgorithm::Nlopt:
-    config.algorithm = altawr::tools::E2eAlgorithm::nlopt;
-    break;
-  case AltawrRunoptAlgorithm::Multistart:
-    config.algorithm = altawr::tools::E2eAlgorithm::multistart;
-    break;
-  case AltawrRunoptAlgorithm::Archipelago:
-    config.algorithm = altawr::tools::E2eAlgorithm::archipelago;
-    break;
-  case AltawrRunoptAlgorithm::NloptGnMlslLds:
-    config.algorithm = altawr::tools::E2eAlgorithm::nlopt_gn_mlsl_lds;
-    break;
-  case AltawrRunoptAlgorithm::NloptLdCcsaq:
-    config.algorithm = altawr::tools::E2eAlgorithm::nlopt_ld_ccsaq;
-    break;
-  case AltawrRunoptAlgorithm::PagmoSga:
-    config.algorithm = altawr::tools::E2eAlgorithm::pagmo_sga;
-    break;
-  case AltawrRunoptAlgorithm::PagmoSade:
-    config.algorithm = altawr::tools::E2eAlgorithm::pagmo_sade;
-    break;
-  case AltawrRunoptAlgorithm::PagmoDe1220:
-    config.algorithm = altawr::tools::E2eAlgorithm::pagmo_de1220;
-    break;
+  // The algorithm identity (registry-driven): the request carries the
+  // canonical registry name; the core parser resolves it (the validation
+  // gate above already certified it — a failure here is a named guard).
+  try {
+    config.algorithm = altawr::tools::checkpointAlgorithmFromName(
+        request.algorithm.toStdString());
+  } catch (const std::exception& e) {
+    *error = QString::fromUtf8(e.what());
+    return false;
   }
   config.max_evals = static_cast<std::size_t>(request.maxEvals);
   // The parallel-execution configuration (run-monitor configuration slice,
@@ -1081,6 +1161,14 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   }
   config.arch_seed = request.archSeed;
   config.pagmo_seed = request.pagmoSeed;
+  // The §5.1 MBH-restart surface: consumed only by the pagmo_mbh kernel
+  // (every other algorithm ignores the fields); the defaults above are the
+  // certified e2e defaults.
+  config.mbh_inner_algorithm = request.mbhInnerAlgorithm.toStdString();
+  config.mbh_inner_generations =
+      static_cast<std::size_t>(request.mbhInnerGenerations);
+  config.mbh_stop = request.mbhStop;
+  config.mbh_perturb = request.mbhPerturb;
   config.run_id = "qucs-s-runopt";
   // Resume provenance chain (algorithm-composable Continue): only the
   // checkpoint-resumed requests carry it (altawrRequestFromCheckpoint
@@ -1470,9 +1558,12 @@ bool altawrRequestFromCheckpoint(
   // stay caller-owned (the header contract), everything below is rebuilt
   // from the checkpoint.
   AltawrRunoptRequest request = *out;
+  // The algorithm identity is the checkpoint's canonical registry name
+  // verbatim (the registry-driven surface: every certified name the core
+  // wrote is representable); an unknown name stays the named fail-fast.
   try {
-    request.algorithm = static_cast<AltawrRunoptAlgorithm>(
-        altawr::tools::checkpointAlgorithmFromName(checkpoint.algorithm));
+    (void)altawr::tools::checkpointAlgorithmFromName(checkpoint.algorithm);
+    request.algorithm = QString::fromStdString(checkpoint.algorithm);
   } catch (const std::exception& e) {
     *error = QString::fromUtf8(e.what());
     return false;

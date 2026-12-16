@@ -43,7 +43,15 @@ struct AltawrRunSettings {
   double gridStopHz = 0.0;
   quint64 gridPoints = 0;
   QList<AltawrRunoptGoal> goals;
-  AltawrRunoptAlgorithm algorithm = AltawrRunoptAlgorithm::Grid;
+  // The algorithm of the run: the canonical registry name ("grid",
+  // "nlopt_ln_sbplx", "pagmo_mbh", ... — the certified core vocabulary).
+  // Stored as the name string; loads of pre-overhaul stored states accept
+  // the legacy numeric spellings 0..9 (the old enum order, mapped onto the
+  // same names). A stored name that is not a certified registry name fails
+  // the named load; a certified name this build does not compile still
+  // loads (availability is the named request validation's job, exactly
+  // like the solver backend).
+  QString algorithm = QStringLiteral("grid");
   quint64 maxEvals = 200;
   quint64 workers = 1;
   quint64 freqThreads = 1;
@@ -56,6 +64,14 @@ struct AltawrRunSettings {
   QList<quint64> archPopSizes;
   quint64 archSeed = 0;
   quint64 pagmoSeed = 0;
+  // The §5.1 MBH-restart surface (registry-driven, additive; every key
+  // OPTIONAL on load: an absent key keeps the certified default, so
+  // pre-overhaul stored states load unchanged). Consumed only by the
+  // pagmo_mbh kernel.
+  QString mbhInnerAlgorithm = QStringLiteral("de");
+  quint64 mbhInnerGenerations = 1;
+  quint64 mbhStop = 5;
+  double mbhPerturb = 0.01;
   // The MNA solver backend of the run (sparse-default REV 2): the registry
   // spelling "own"/"eigen"/"openblas"/"klu", or "default" = the runtime
   // default chain (klu > openblas > eigen > own over the compiled-in
@@ -84,13 +100,14 @@ struct AltawrRunSettings {
 // Pure state <-> QVariantMap serialization (no I/O). The map layout is part
 // of the persisted format: scalar keys plus a "goals" QVariantList of
 // per-row maps, plus the additive run-monitor keys (the budget and the
-// parallel-execution/monitoring members). To stay compatible with states
-// stored by pre-slice builds, every additive key is OPTIONAL on load: an
-// absent key keeps its certified default (and a "legacy" flag-free stored
-// algorithm value still loads). altawrRunSettingsFromMap validates every
-// field (finite grid, points >= 2, certified goal rows, a known algorithm,
-// the parallel rules of the run gate) and returns false with a named error
-// instead of accepting a half-valid state.
+// parallel-execution/monitoring members) and the additive mbh map (the
+// §5.1 restart surface). To stay compatible with states stored by pre-slice
+// builds, every additive key is OPTIONAL on load: an absent key keeps its
+// certified default (a "legacy" numeric stored algorithm value still loads,
+// mapped onto its canonical registry name). altawrRunSettingsFromMap
+// validates every field (finite grid, points >= 2, certified goal rows, a
+// certified algorithm name, the parallel rules of the run gate) and returns
+// false with a named error instead of accepting a half-valid state.
 QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings);
 bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
                               QString* error);
