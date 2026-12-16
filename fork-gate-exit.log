@@ -1,22 +1,28 @@
-# W-F certified gate (altawr/wf-qtcharts @ 0816be5e) — altawr core main cbad307, image altawr-qucs-s-linux-deps:26.1.1(-ccache-git-pagmo), JOBS=3
+# W-G-2 certified gate (altawr/wg2-goal-ranges @ be1157b3) — altawr core main ff50d9f (PR #95, the W-G-2 goal lift), image altawr-qucs-s-linux-deps:26.1.1(-ccache-git-pagmo), JOBS=3
 
 -- AltAWR Qt Charts: the Qt6 Charts module is available (the AltAWR panels default to it when the bridge is enabled)
 -- AltAWR bridge solver backends: own (always) + TRUE,FALSE,FALSE (eigen,openblas,klu included)
 -- AltAWR canonical JSON bridge: enabled (core: /altawr)
 
-1/7 Test #1: altawr_bridge_test ...............   Passed    0.02 sec
-2/7 Test #2: altawr_opt_e2e_test ..............   Passed    0.02 sec
-3/7 Test #3: altawr_runopt_test ...............   Passed    0.51 sec
-4/7 Test #4: altawr_export_test ...............   Passed    0.12 sec
-5/7 Test #5: altawr_qtcharts_test .............   Passed    0.06 sec
-6/7 Test #6: altawr_diagram_marker_test .......   Passed    0.05 sec
+1/7 Test #1: altawr_bridge_test ...............   Passed    0.06 sec
+2/7 Test #2: altawr_opt_e2e_test ..............   Passed    0.07 sec
+3/7 Test #3: altawr_runopt_test ...............   Passed    7.59 sec
+4/7 Test #4: altawr_export_test ...............   Passed    0.13 sec
+5/7 Test #5: altawr_qtcharts_test .............   Passed    0.08 sec
+6/7 Test #6: altawr_diagram_marker_test .......   Passed    0.07 sec
 7/7 Test #7: GeometryTest .....................   Passed    0.00 sec
 100% tests passed, 0 tests failed out of 7
 
--- Up-to-date: /out/install/share/qucs-s/lang/qucs_zh_CN.qm
 FORK_BUILD_OK
+
+# altawr_runopt_test carries the W-G-2 goal-ranges sections (+68 checks vs the
+# pre-wave 647): the window gate + named fail-fasts mirroring the core wording,
+# the restricted-window / minimax / sloped / normalized cost divergence on real
+# deterministic Grid runs, the defaults equivalence (explicit full-grid window
+# == implicit default; degenerate slope == flat), the checkpoint members +
+# Continue restore, and the QSettings/optsetup round trips with legacy
+# defaults — 715 checks total, verified green in this build (local ctest log)
+# and passed again inside the gate.
 
 # no-bridge configuration (upstream-like, no ALTAWR_CORE_DIR):
 # 100% tests passed, 0 tests failed out of 2 (altawr_diagram_marker_test, GeometryTest); NO_ALTAWR_BUILD_OK
-# (the no-bridge run predates the shot-polish test amendment, which only touches
-#  altawr_qtcharts_test.cpp — compiled in the bridge configuration only)
