@@ -168,6 +168,8 @@ DiagramDialog::DiagramDialog(Diagram *d, QWidget *parent, Graph *currentGraph)
   thicknessLabel = 0;
   precisionSpin = 0;
   precisionLabel = 0;
+  MarkLabel = 0;
+  MarkBox = 0;
   ColorButt = 0;
   hideInvisible = 0;
   rotationX = rotationY = rotationZ = 0;
@@ -256,6 +258,22 @@ DiagramDialog::DiagramDialog(Diagram *d, QWidget *parent, Graph *currentGraph)
             &DiagramDialog::slotSetGraphStyle);
     Box2Layout->setStretchFactor(new QWidget(Box2),
                                  5); // stretchable placeholder
+
+    // trace point markers on the measured dataset points (the AWR
+    // convention); independent of, and drawn on top of, the line style
+    MarkLabel = new QLabel(tr("Markers:"));
+    Box2Layout->addWidget(MarkLabel);
+    MarkLabel->setEnabled(false);
+    MarkBox = new QComboBox();
+    Box2Layout->addWidget(MarkBox);
+    MarkBox->addItem(tr("none"));
+    MarkBox->addItem(tr("circles"));
+    MarkBox->addItem(tr("squares"));
+    MarkBox->addItem(tr("diamonds"));
+    MarkBox->addItem(tr("triangles"));
+    MarkBox->setEnabled(false);
+    connect(MarkBox, QOverload<int>::of(&QComboBox::activated), this,
+            &DiagramDialog::slotSetGraphMarker);
 
     Box2Layout->setStretchFactor(new QWidget(Box2), 5);
 
@@ -1179,6 +1197,8 @@ void DiagramDialog::slotTakeVar(QTableWidgetItem *Item) {
         PropertyBox->setCurrentIndex(GRAPHSTYLE_ARROW);
     g->Style = toGraphStyle(PropertyBox->currentIndex());
     assert(g->Style != GRAPHSTYLE_INVALID);
+    g->MarkerStyle = toGraphMarker(MarkBox->currentIndex());
+    assert(g->MarkerStyle != GRAPHMARKER_INVALID);
     if (yAxisBox) {
       g->yAxisNo = yAxisBox->currentIndex();
       yAxisBox->setEnabled(true);
@@ -1188,6 +1208,8 @@ void DiagramDialog::slotTakeVar(QTableWidgetItem *Item) {
     }
     Label3->setEnabled(true);
     ColorButt->setEnabled(true);
+    MarkLabel->setEnabled(true);
+    MarkBox->setEnabled(true);
   } else if (Diag->Name == "Tab") { // Changed from 'else' to 'else if'
     if (precisionSpin) {            // Add null check
       g->Precision = precisionSpin->value();
@@ -1210,6 +1232,10 @@ void DiagramDialog::slotTakeVar(QTableWidgetItem *Item) {
     PropertyBox->setEnabled(true);
     thicknessLabel->setEnabled(true);
     thicknessSpin->setEnabled(true);
+  }
+  if (MarkBox) {
+    MarkBox->setEnabled(true);
+    MarkLabel->setEnabled(true);
   }
   if (precisionSpin) {
     Label1->setEnabled(true);
@@ -1270,6 +1296,7 @@ void DiagramDialog::SelectGraph(Graph *g) {
       ColorButt->setStyleSheet(stylesheet);
       misc::setPickerColor(ColorButt, g->Color);
       PropertyBox->setCurrentIndex(g->Style);
+      MarkBox->setCurrentIndex(g->MarkerStyle);
       if (yAxisBox) {
         yAxisBox->setCurrentIndex(g->yAxisNo);
         yAxisBox->setEnabled(true);
@@ -1278,6 +1305,8 @@ void DiagramDialog::SelectGraph(Graph *g) {
 
       Label3->setEnabled(true);
       ColorButt->setEnabled(true);
+      MarkLabel->setEnabled(true);
+      MarkBox->setEnabled(true);
     }
   } else {
     precisionSpin->setValue(g->Precision);
@@ -1290,6 +1319,10 @@ void DiagramDialog::SelectGraph(Graph *g) {
     PropertyBox->setEnabled(true);
     thicknessLabel->setEnabled(true);
     thicknessSpin->setEnabled(true);
+  }
+  if (MarkBox) {
+    MarkBox->setEnabled(true);
+    MarkLabel->setEnabled(true);
   }
   if (precisionSpin) {
     Label1->setEnabled(true);
@@ -1349,6 +1382,11 @@ void DiagramDialog::slotDeleteGraph() {
     }
     Label3->setEnabled(false);
     ColorButt->setEnabled(false);
+    if (MarkBox) {
+      MarkBox->setCurrentIndex(0);
+      MarkBox->setEnabled(false);
+      MarkLabel->setEnabled(false);
+    }
   } else {
     if (precisionSpin)
       precisionSpin->setValue(3);
@@ -1363,6 +1401,11 @@ void DiagramDialog::slotDeleteGraph() {
     PropertyBox->setEnabled(false);
     thicknessLabel->setEnabled(false);
     thicknessSpin->setEnabled(false);
+  }
+  if (MarkBox) {
+    MarkBox->setCurrentIndex(0);
+    MarkBox->setEnabled(false);
+    MarkLabel->setEnabled(false);
   }
   if (precisionSpin) {
     PropertyBox->setCurrentIndex(0);
@@ -1406,6 +1449,8 @@ void DiagramDialog::slotNewGraph() {
     g->Thick = thicknessSpin->value();
     g->Style = toGraphStyle(PropertyBox->currentIndex());
     assert(g->Style != GRAPHSTYLE_INVALID);
+    g->MarkerStyle = toGraphMarker(MarkBox->currentIndex());
+    assert(g->MarkerStyle != GRAPHMARKER_INVALID);
     if (yAxisBox) {
       g->yAxisNo = yAxisBox->currentIndex();
     } else if (Diag->Name == "Rect3D") {
@@ -1846,6 +1891,25 @@ void DiagramDialog::slotSetGraphStyle(int style) {
 }
 
 /*!
+ * \brief Sets the trace point markers of the selected graph.
+ *
+ * \param marker The marker index from MarkBox (a graphmarker_t value)
+ */
+void DiagramDialog::slotSetGraphMarker(int marker) {
+  int i = GraphList->currentRow();
+  if (i < 0)
+    return;
+
+  Graph *g = Graphs.at(i).get();
+  g->MarkerStyle = toGraphMarker(marker);
+  assert(g->MarkerStyle != GRAPHMARKER_INVALID);
+
+  updateGraphListItem(i); // Update table display
+  changed = true;
+  toTake = false;
+}
+
+/*!
  * \brief Makes a copy of all graphs from the diagram.
  *
  * Creates new Graph objects using sameNewOne() for editing without modifying
@@ -2245,6 +2309,31 @@ void DiagramDialog::updateGraphListItem(int row) {
     default:
       styleName = "";
       break;
+    }
+    // the trace point markers show up appended to the line style, like
+    // they are drawn: on top of the line
+    if (g->MarkerStyle != GRAPHMARKER_NONE) {
+      QString markerName;
+      switch (g->MarkerStyle) {
+      case GRAPHMARKER_CIRCLE:
+        markerName = tr("circles");
+        break;
+      case GRAPHMARKER_SQUARE:
+        markerName = tr("squares");
+        break;
+      case GRAPHMARKER_DIAMOND:
+        markerName = tr("diamonds");
+        break;
+      case GRAPHMARKER_TRIANGLE:
+        markerName = tr("triangles");
+        break;
+      default:
+        markerName = "";
+        break;
+      }
+      if (!markerName.isEmpty()) {
+        styleName += QLatin1String(" + ") + markerName;
+      }
     }
     QTableWidgetItem *styleItem = GraphList->item(row, 2);
     if (!styleItem) {

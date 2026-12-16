@@ -499,6 +499,54 @@ else()
       "(set -DALTAWR_CORE_DIR=<path to the altawr repository> to enable)")
 endif()
 
+# ------------------------------------------------------------------
+# Headless diagram-marker test (the trace point markers, the W-C slice):
+# the native Diagram/Graph classes compiled into a plain Qt binary — no
+# altawr core, no bridge — so it builds (and runs under ctest) in both the
+# bridge and the no-bridge fork configurations.
+add_executable(altawr_diagram_marker_test
+    test/altawr/altawr_diagram_marker_test.cpp)
+target_include_directories(altawr_diagram_marker_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/components"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/dialogs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/geometry"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/paintings"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/extsimkernels"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/spicecomponents"
+    "${CMAKE_BINARY_DIR}/qucs")
+target_compile_features(altawr_diagram_marker_test PUBLIC cxx_std_20)
+set_target_properties(altawr_diagram_marker_test PROPERTIES AUTOMOC ON)
+target_compile_definitions(altawr_diagram_marker_test PRIVATE HAVE_CONFIG_H)
+target_link_libraries(altawr_diagram_marker_test PRIVATE
+    Qt6::Widgets Qt6::Gui Qt6::Core)
+target_sources(altawr_diagram_marker_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/marker.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/element.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_stubs.cpp")
+add_test(NAME altawr_diagram_marker_test
+    COMMAND altawr_diagram_marker_test)
+if(NOT MSVC)
+  target_compile_options(altawr_diagram_marker_test PRIVATE
+      -Wall -Wextra -Wpedantic)
+  set_source_files_properties(
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/marker.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/element.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_stubs.cpp"
+      PROPERTIES COMPILE_OPTIONS "-w")
+endif()
+
 #add_subdirectory( converter )
 add_subdirectory( qucs-activefilter )
 add_subdirectory( qucs-attenuator )

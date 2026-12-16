@@ -235,6 +235,17 @@ void Diagram::paintLegend(QPainter* painter) {
             painter->drawLine(QLineF(y0.x(), y0.y(), y0.x() + sampleW, y0.y()));
         }
 
+        // the trace point markers appear in the sample like on the trace
+        // itself: on top of the line style (which the symbol-only styles
+        // replace, so no marker there)
+        if (pg->MarkerStyle != GRAPHMARKER_NONE && pg->Style < GRAPHSTYLE_STAR) {
+            painter->setPen(QPen(QColor(pg->Color), 1));
+            painter->setBrush(QColor(pg->Color));
+            drawGraphMarkerShape(painter,
+                                 QPointF(y0.x() + sampleW / 2.0, y0.y()),
+                                 3.0, pg->MarkerStyle, false);
+        }
+
         painter->setPen(QColor(pg->Color));
         painter->drawText(QPointF(box.left() + innerPad + sampleW + innerPad,
                                   rowTop + rowH / 2.0 + metrics.ascent() / 2.0

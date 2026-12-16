@@ -73,6 +73,7 @@ private slots:
   void slotSetNumMode(int);
   void slotSetGridBox(int);
   void slotSetGraphStyle(int);
+  void slotSetGraphMarker(int);
   void slotSetYAxis(int);
   void slotManualX(int);
   void slotManualY(int);
@@ -170,7 +171,9 @@ private:
   QLabel      *GridLabel1, *GridLabel2, *Label1, *Label2, *Label3, *Label4,
               *NotationLabel;
   QLabel      *thicknessLabel, *precisionLabel;
+  QLabel      *MarkLabel;   // "Markers:" caption of the trace marker selector
   QComboBox   *PropertyBox, *GridStyleBox, *yAxisBox, *NotationBox;
+  QComboBox   *MarkBox;     // per-graph trace point marker selector
   QPushButton *ColorButt, *GridColorButt;
   QSlider     *SliderRotX, *SliderRotY, *SliderRotZ;
   Cross3D     *DiagCross;
