@@ -190,34 +190,61 @@ altawr::tools::E2eGoalKind altawrRunoptGoalCoreKind(const AltawrRunoptGoal& goal
 void altawrGoalFromCoreKind(altawr::tools::E2eGoalKind kind,
                             AltawrRunoptGoal* out);
 
-// The optimization algorithm, limited to what the altawr e2e core certifies.
-// The run-monitor configuration slice appends the certified parallel
-// algorithms (additive enum order: the persisted numeric values 0..2 of the
-// pre-existing entries are stable). Multistart and the NLopt S4c kernels
-// list only in NLopt-enabled builds; archipelago and the pagmo S4c kernels
-// only in pagmo-enabled builds.
-enum class AltawrRunoptAlgorithm {
-  Grid,           // deterministic full-lattice grid (e2e "grid")
-  Random,         // random search with local steps (e2e "random")
-  Nlopt,          // NLopt LN_SBPLX (e2e "nlopt_ln_sbplx")
-  Multistart,     // k seeded local NLopt starts (e2e "multistart")
-  Archipelago,    // barrier-controlled pagmo archipelago (e2e "archipelago")
-  NloptGnMlslLds, // NLopt GN_MLSL_LDS global wrapper (e2e "nlopt_GN_MLSL_LDS")
-  NloptLdCcsaq,   // NLopt LD_CCSAQ gradient kernel (e2e "nlopt_LD_CCSAQ")
-  PagmoSga,       // pagmo sga (e2e "pagmo_sga")
-  PagmoSade,      // pagmo sade (e2e "pagmo_sade")
-  PagmoDe1220,    // pagmo de1220 (e2e "pagmo_de1220")
+// The optimization algorithm identity: the CANONICAL core registry spelling
+// ("grid", "random", "nlopt_ln_sbplx", "multistart", "archipelago",
+// "nlopt_GN_MLSL_LDS", "nlopt_LD_CCSAQ", "nlopt_LD_LBFGS", "nlopt_LD_VAR1",
+// "nlopt_LD_VAR2", "pagmo_sga", "pagmo_sade", "pagmo_de1220", "pagmo_mbh").
+// This is the exact vocabulary the altawr core's algorithm registry, the
+// checkpoint files and the project setup file already use, so the Run
+// dialog combo, the persisted states and the files all speak one language
+// and a NEW core-certified algorithm appears in the combo automatically —
+// no fork-side hardcoded list can go stale (the registry-driven combo is
+// the W-J UI overhaul).
+
+// One per-algorithm tunable descriptor: the fork's Qt view of the core
+// registry's E2eAlgorithmParam. The bounds mirror the core's own validation
+// gates verbatim; the core's fail-fasts stay the authority and the dialog
+// validation mirrors them.
+struct AltawrRunoptAlgorithmParam {
+  enum class Type { Uinteger, Real, Choice, UintList };
+  QString key;         // the E2eConfig member spelling, e.g. "multistart_k"
+  QString label;       // the human row label
+  Type type;
+  double defaultValue = 0.0;
+  double minimum = 0.0; // inclusive; Real exclusions spelled in meaning
+  double maximum = 0.0; // inclusive
+  QStringList choices;  // the certified spellings (Choice)
+  QString meaning;      // one-line semantics (the row tooltip)
 };
 
-// The algorithms available in this build, in menu order. NLopt LN_SBPLX is
-// listed only when the altawr core was compiled with ALTAWR_WITH_NLOPT; the
-// multistart/GN_MLSL_LDS/LD_CCSAQ entries follow the same condition and the
-// archipelago/sga/sade/de1220 entries the ALTAWR_WITH_PAGMO one.
-QList<QPair<AltawrRunoptAlgorithm, QString>> altawrRunoptAlgorithms();
+// One entry of the certified algorithm registry of THIS build: the combo
+// label, the canonical name, the compiled-in flag, the executor flag (the
+// multistart/archipelago P_total worker surface) and the per-algorithm
+// tunable descriptors. The list IS the core's e2eAlgorithmRegistry() —
+// the same surface the CLI --algorithm renders — in the core's recommended
+// menu order.
+struct AltawrRunoptAlgorithmEntry {
+  QString name;
+  QString label;
+  QString library;                // "" = always compiled in; "nlopt"/"pagmo"
+  bool available = false;         // compiled into this build
+  bool executor = false;          // workers/P_total surface applies
+  bool recommendedDefault = false;
+  QList<AltawrRunoptAlgorithmParam> params;
+};
 
-// The default algorithm of this build: NLopt LN_SBPLX when available, the
-// deterministic Grid otherwise.
-AltawrRunoptAlgorithm altawrRunoptDefaultAlgorithm();
+// The certified algorithm registry of this build (every certified entry,
+// available or not — availability gates the combo listing).
+QList<AltawrRunoptAlgorithmEntry> altawrRunoptAlgorithmEntries();
+
+// The default algorithm name of this build: the registry's recommended
+// default when compiled in (NLopt LN_SBPLX), else the first available entry.
+QString altawrRunoptDefaultAlgorithmName();
+
+// True when the name is a certified registry name (the build availability
+// is NOT required: a stored state may name an algorithm this build does
+// not compile, and the load must stay possible).
+bool altawrIsCertifiedAlgorithmName(const QString& name);
 
 // Everything the one-click run needs besides the dialog inputs.
 struct AltawrRunoptRequest {
@@ -241,7 +268,10 @@ struct AltawrRunoptRequest {
   // (the dialog always fills at least one row; the historical single
   // |S(1,1)| equal / target 0 default is its first row).
   QList<AltawrRunoptGoal> goals;
-  AltawrRunoptAlgorithm algorithm = AltawrRunoptAlgorithm::Grid;
+  // The algorithm of the run: the canonical registry name (see above).
+  // The run gate fail-fasts on a name that is not certified or not
+  // compiled into this build, exactly like the core's own gates.
+  QString algorithm = QStringLiteral("grid");
   quint64 maxEvals = 200;
   // Warm start (checkpoint resume, checkpoint extension): one SI value per
   // Opt-marked variable in pre-flight order; non-empty overrides every
@@ -270,7 +300,16 @@ struct AltawrRunoptRequest {
   QString archLocalAlgorithm = QStringLiteral("de");
   QList<quint64> archPopSizes;  // empty = the default 20 per island
   quint64 archSeed = 0;         // archipelago master seed
-  quint64 pagmoSeed = 0;        // sga/sade/de1220 master seed (32-bit range)
+  quint64 pagmoSeed = 0;        // pagmo kernels master seed (32-bit range)
+  // The §5.1 MBH-restart surface (registry-driven, additive): consumed only
+  // when algorithm == "pagmo_mbh"; every other algorithm ignores these
+  // fields and keeps its byte-identical legacy behavior. The defaults are
+  // the certified e2e defaults, so a dialog that never touched the mbh rows
+  // runs byte-identically to the pre-slice behavior.
+  QString mbhInnerAlgorithm = QStringLiteral("de");
+  quint64 mbhInnerGenerations = 1;
+  quint64 mbhStop = 5;
+  double mbhPerturb = 0.01;
   // The remote worker dispatch (parallel-remote GUI slice, architecture
   // section 5.2): disabled by default — the core's remote_backend_factory
   // stays unset and every algorithm runs its byte-identical local path.
@@ -296,13 +335,17 @@ struct AltawrRunoptRequest {
 
 // Validates the parallel-execution and live-monitoring configuration of a
 // request against the altawr core's named rules (the run-monitor
-// configuration slice): worker/frequency-thread positivity and the P_total
-// rule (freq_threads <= workers on the executor algorithms), the multistart
-// k/local-algorithm set, the archipelago island/generation/local-algorithm/
-// population-list rules, the 32-bit pagmo seed range, the remote-worker
-// section (enabled implies at least one endpoint; every endpoint parses as
-// host:port) and the monitoring setup. Pure; shared by the dialog and the
-// orchestration.
+// configuration slice, the surfaces registry-driven since the W-J UI
+// overhaul): the algorithm must be a certified registry name compiled into
+// this build, worker/frequency-thread positivity and the P_total rule
+// (freq_threads <= workers on the registry's executor algorithms), the
+// multistart k/local-algorithm set, the archipelago island/generation/
+// local-algorithm/population-list rules, the 32-bit pagmo seed range (the
+// registry's pagmo-library algorithms), the mbh restart gates (inner
+// kernel set, inner generations >= 1, stop >= 1, perturb in (0, 1]; the
+// exact adapter fail-fast wordings), the remote-worker section (enabled
+// implies at least one endpoint; every endpoint parses as host:port) and
+// the monitoring setup. Pure; shared by the dialog and the orchestration.
 bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
                                   QString* error);
 

@@ -565,6 +565,19 @@ std::string optionalString(const SetupJson& object, const char* key,
   return requireString(object, key, where);
 }
 
+// The optional-member number reader of the additive mbh block: an absent
+// member keeps the certified default; a present member carries the same
+// strictness as requireNumber.
+double optionalNumber(const SetupJson& object, const char* key,
+                      double fallback, const std::string& where)
+{
+  const SetupJson* const member = object.find(key);
+  if(member == nullptr || member->kind == SetupJson::Kind::null) {
+    return fallback;
+  }
+  return requireNumber(object, key, where);
+}
+
 // The object member pointer when present (and not an explicit null),
 // nullptr otherwise — the shape of the optional run-monitor objects.
 const SetupJson* requireMemberIfPresent(const SetupJson& object,
@@ -879,23 +892,18 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     }
   }
 
+  // The algorithm identity (registry-driven, the W-J UI overhaul): the
+  // state carries the canonical registry name; the file records it verbatim
+  // (a certified name round-trips through the core's checkpoint parser by
+  // construction — the guard below is the named defense in depth).
   std::string algorithmName;
   try {
-    altawr::tools::E2eAlgorithm coreAlgorithm =
-        altawr::tools::E2eAlgorithm::grid;
-    switch(state.algorithm) {
-    case AltawrRunoptAlgorithm::Grid: coreAlgorithm = altawr::tools::E2eAlgorithm::grid; break;
-    case AltawrRunoptAlgorithm::Random: coreAlgorithm = altawr::tools::E2eAlgorithm::random; break;
-    case AltawrRunoptAlgorithm::Nlopt: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt; break;
-    case AltawrRunoptAlgorithm::Multistart: coreAlgorithm = altawr::tools::E2eAlgorithm::multistart; break;
-    case AltawrRunoptAlgorithm::Archipelago: coreAlgorithm = altawr::tools::E2eAlgorithm::archipelago; break;
-    case AltawrRunoptAlgorithm::NloptGnMlslLds: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt_gn_mlsl_lds; break;
-    case AltawrRunoptAlgorithm::NloptLdCcsaq: coreAlgorithm = altawr::tools::E2eAlgorithm::nlopt_ld_ccsaq; break;
-    case AltawrRunoptAlgorithm::PagmoSga: coreAlgorithm = altawr::tools::E2eAlgorithm::pagmo_sga; break;
-    case AltawrRunoptAlgorithm::PagmoSade: coreAlgorithm = altawr::tools::E2eAlgorithm::pagmo_sade; break;
-    case AltawrRunoptAlgorithm::PagmoDe1220: coreAlgorithm = altawr::tools::E2eAlgorithm::pagmo_de1220; break;
+    algorithmName = altawr::tools::checkpointAlgorithmName(
+        altawr::tools::checkpointAlgorithmFromName(
+            state.algorithm.toStdString()));
+    if(algorithmName != state.algorithm.toStdString()) {
+      throw std::runtime_error("the algorithm name is not canonical");
     }
-    algorithmName = altawr::tools::checkpointAlgorithmName(coreAlgorithm);
   } catch(const std::exception& e) {
     *error = QStringLiteral("cannot serialize the algorithm: %1")
                  .arg(QString::fromUtf8(e.what()));
@@ -939,6 +947,14 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     }
     out << ", \"seed\": " << state.archSeed << "},\n";
     out << "  \"pagmo_seed\": " << state.pagmoSeed << ",\n";
+    // The additive §5.1 MBH-restart block (registry-driven, format 1
+    // extension): OPTIONAL on parse (an absent member keeps the certified
+    // defaults, so pre-overhaul setup files load unchanged).
+    out << "  \"mbh\": {\"inner_algorithm\": "
+        << jsonEscape(state.mbhInnerAlgorithm.toStdString())
+        << ", \"inner_generations\": " << state.mbhInnerGenerations
+        << ", \"stop\": " << state.mbhStop
+        << ", \"perturb\": " << formatNumber(state.mbhPerturb) << "},\n";
     // The additive parallel-remote slice (format 1 extension): the remote
     // worker section. OPTIONAL on parse (an absent member keeps the
     // disabled/local defaults, so pre-slice setup files load unchanged).
@@ -1048,47 +1064,17 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
     settings.gridPoints = points;
 
     const std::string algorithm = requireString(root, "algorithm", "setup");
+    // The algorithm identity (registry-driven, the W-J UI overhaul): every
+    // certified registry name the core knows parses (the parse goes through
+    // the same checkpointAlgorithmFromName rules the checkpoint resume
+    // uses); an unknown spelling stays the named parse-level rejection.
+    // Availability against THIS build is not a parse concern — a setup file
+    // naming an algorithm another build compiles still loads (the combo
+    // falls back to the build default, mirroring the solver-backend
+    // precedent, and the run gate names the unavailability).
     try {
-      switch(altawr::tools::checkpointAlgorithmFromName(algorithm)) {
-      case altawr::tools::E2eAlgorithm::grid:
-        settings.algorithm = AltawrRunoptAlgorithm::Grid;
-        break;
-      case altawr::tools::E2eAlgorithm::random:
-        settings.algorithm = AltawrRunoptAlgorithm::Random;
-        break;
-      case altawr::tools::E2eAlgorithm::nlopt:
-        settings.algorithm = AltawrRunoptAlgorithm::Nlopt;
-        break;
-      case altawr::tools::E2eAlgorithm::multistart:
-        settings.algorithm = AltawrRunoptAlgorithm::Multistart;
-        break;
-      case altawr::tools::E2eAlgorithm::archipelago:
-        settings.algorithm = AltawrRunoptAlgorithm::Archipelago;
-        break;
-      case altawr::tools::E2eAlgorithm::nlopt_gn_mlsl_lds:
-        settings.algorithm = AltawrRunoptAlgorithm::NloptGnMlslLds;
-        break;
-      case altawr::tools::E2eAlgorithm::nlopt_ld_ccsaq:
-        settings.algorithm = AltawrRunoptAlgorithm::NloptLdCcsaq;
-        break;
-      case altawr::tools::E2eAlgorithm::pagmo_sga:
-        settings.algorithm = AltawrRunoptAlgorithm::PagmoSga;
-        break;
-      case altawr::tools::E2eAlgorithm::pagmo_sade:
-        settings.algorithm = AltawrRunoptAlgorithm::PagmoSade;
-        break;
-      case altawr::tools::E2eAlgorithm::pagmo_de1220:
-        settings.algorithm = AltawrRunoptAlgorithm::PagmoDe1220;
-        break;
-      // Core algorithms this bridge does not represent yet (the W-A
-      // extensions: nlopt_ld_lbfgs/ld_var1/ld_var2, pagmo_mbh): named
-      // parse-level rejection — the setup file cannot describe a run the
-      // Run dialog cannot configure; the checkpoint resume path keeps its
-      // own authoritative mapping.
-      default:
-        throw setupError("setup 'algorithm' '" + algorithm +
-                         "' is not supported by this build");
-      }
+      (void)altawr::tools::checkpointAlgorithmFromName(algorithm);
+      settings.algorithm = QString::fromStdString(algorithm);
     } catch(const std::exception& e) {
       throw setupError(std::string(e.what()));
     }
@@ -1184,6 +1170,37 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
     if(settings.pagmoSeed > quint64(0xffffffffULL)) {
       throw setupError(
           "setup 'pagmo_seed' must fit the 32-bit pagmo seed range");
+    }
+    // The additive §5.1 MBH-restart block (registry-driven, format 1
+    // extension): every member OPTIONAL, absent = the certified default.
+    // The gates mirror the core's adapter fail-fasts.
+    if(const SetupJson* const mbh = requireMemberIfPresent(root, "mbh")) {
+      settings.mbhInnerAlgorithm = QString::fromStdString(optionalString(
+          *mbh, "inner_algorithm", "de", "mbh"));
+      if(settings.mbhInnerAlgorithm != QLatin1String("de") &&
+         settings.mbhInnerAlgorithm != QLatin1String("pso_gen") &&
+         settings.mbhInnerAlgorithm != QLatin1String("sga") &&
+         settings.mbhInnerAlgorithm != QLatin1String("sade") &&
+         settings.mbhInnerAlgorithm != QLatin1String("de1220")) {
+        throw setupError(
+            "mbh 'inner_algorithm' must be de, pso_gen, sga, sade, or "
+            "de1220");
+      }
+      settings.mbhInnerGenerations = optionalUnsigned(
+          *mbh, "inner_generations", 1, "mbh");
+      if(settings.mbhInnerGenerations < 1) {
+        throw setupError(
+            "mbh 'inner_generations' must be at least one");
+      }
+      settings.mbhStop = optionalUnsigned(*mbh, "stop", 5, "mbh");
+      if(settings.mbhStop < 1) {
+        throw setupError("mbh 'stop' must be at least one");
+      }
+      settings.mbhPerturb = optionalNumber(*mbh, "perturb", 0.01, "mbh");
+      if(!std::isfinite(settings.mbhPerturb) ||
+         settings.mbhPerturb <= 0.0 || settings.mbhPerturb > 1.0) {
+        throw setupError("mbh 'perturb' must be in (0, 1]");
+      }
     }
     // The .SP binding (multi-.SP extension, optional member — absent keeps
     // the default first analysis): the exact .SP component name. Matched

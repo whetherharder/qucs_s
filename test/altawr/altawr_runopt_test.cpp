@@ -51,8 +51,16 @@
 //                (project file > QSettings last-state > .SP/Opt defaults),
 //                the corrupt-file warning path (named, not overwritten)
 //                and the save -> reopen -> identical-plan chain;
-//   algorithms   the build's algorithm list matches the compiled-in NLopt
-//                state;
+//   algorithms   the registry-driven surface: the fork entries mirror the
+//                core's certified registry (names/availability/executor
+//                flags/descriptors), the combo lists exactly the available
+//                entries, the per-algorithm parameter panel renders the
+//                selected algorithm's certified tunables (mbh included)
+//                and round-trips them, the legacy numeric stored states
+//                and old setup files load, the named fail-fasts mirror
+//                the core (mbh gates, 32-bit pagmo seed, unknown names),
+//                and a checkpoint resumes AND switches algorithms with
+//                the provenance chain intact;
 //   goalvis      the G1 goal-visualization mapping (kind -> panel routing,
 //                rule -> line style, palette, legend labels, target-line
 //                coordinates incl. sloped endpoints, panel-unit target
@@ -98,6 +106,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -261,7 +270,7 @@ void runHappyPath(const QString& schPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
+  request.algorithm = QStringLiteral("grid"); // deterministic
 
   AltawrRunoptReport report;
   const bool runOk =
@@ -436,7 +445,7 @@ void runBudgetTerminated(const QString& schPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
   request.maxEvals = 1;
 
   AltawrRunoptReport report;
@@ -621,7 +630,7 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
   check(request.gridStartHz == 100e6 && request.gridStopHz == 1e9 &&
             request.gridPoints == 91,
         "the dialog prefills the .SP grid into the request");
-  check(request.algorithm == altawrRunoptDefaultAlgorithm(),
+  check(request.algorithm == altawrRunoptDefaultAlgorithmName(),
         "the dialog preselects the build default algorithm");
   check(request.maxEvals == 200, "the dialog budget is the certified 200");
 
@@ -634,7 +643,7 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
     algorithm->setCurrentIndex(randomIndex);
     AltawrRunoptRequest randomRequest;
     dialog.fillRequest(&randomRequest);
-    check(randomRequest.algorithm == AltawrRunoptAlgorithm::Random,
+    check(randomRequest.algorithm == QStringLiteral("random"),
           "the algorithm combo selection maps onto the request");
   }
 
@@ -671,7 +680,7 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
   vswrGoal.target = 1.5;
   vswrGoal.weight = 2.0;
   stored.goals = {defaultGoal(), vswrGoal};
-  stored.algorithm = AltawrRunoptAlgorithm::Random;
+  stored.algorithm = QStringLiteral("random");
   dialog.applySettings(stored);
   const AltawrRunSettings collected = dialog.collectSettings();
   check(collected.gridStartHz == stored.gridStartHz &&
@@ -757,29 +766,613 @@ void runSolverBackendCombo(const AltawrRunoptPreflight& preflight)
                 "the bogus error names the registry");
 }
 
-// The algorithm list of this build: NLopt only when compiled in.
+// The registry-driven algorithm surface (the W-J UI overhaul): the fork's
+// entries mirror the core's certified registry verbatim (names, labels,
+// availability, executor flags, per-algorithm descriptors), the default is
+// the registry's recommendation when compiled in, and Grid/Random are
+// always in.
 void runAlgorithmList()
 {
-  const QList<QPair<AltawrRunoptAlgorithm, QString>> algorithms =
-      altawrRunoptAlgorithms();
+  const QList<AltawrRunoptAlgorithmEntry> entries =
+      altawrRunoptAlgorithmEntries();
   bool hasGrid = false;
   bool hasRandom = false;
   bool hasNlopt = false;
-  for (const auto& entry : algorithms) {
-    hasGrid |= entry.first == AltawrRunoptAlgorithm::Grid;
-    hasRandom |= entry.first == AltawrRunoptAlgorithm::Random;
-    hasNlopt |= entry.first == AltawrRunoptAlgorithm::Nlopt;
+  bool gridEntryOk = true;
+  for (const AltawrRunoptAlgorithmEntry& entry : entries) {
+    hasGrid |= entry.name == QStringLiteral("grid");
+    hasRandom |= entry.name == QStringLiteral("random");
+    hasNlopt |= entry.name == QStringLiteral("nlopt_ln_sbplx");
+    if (entry.name == QStringLiteral("grid")) {
+      gridEntryOk = entry.params.isEmpty() && !entry.executor &&
+                    entry.available;
+    }
+    // The fork entry mirrors the core registry's canonical spelling: the
+    // name round-trips through the core's certified parser.
+    bool coreKnows = false;
+    for (const altawr::tools::E2eAlgorithmEntry& core :
+         altawr::tools::e2eAlgorithmRegistry()) {
+      coreKnows |= QLatin1String(core.name) == entry.name;
+    }
+    check(coreKnows,
+          "the fork entry '" + entry.name.toStdString() +
+              "' is a certified core registry name");
   }
-  check(hasGrid && hasRandom, "the algorithm list always offers Grid and Random");
+  check(hasGrid && hasRandom,
+        "the algorithm registry always offers Grid and Random");
+  check(gridEntryOk,
+        "Grid carries no tunables and is always available");
 #if defined(ALTAWR_WITH_NLOPT)
   check(hasNlopt, "the NLopt-enabled build lists NLopt LN_SBPLX");
-  check(altawrRunoptDefaultAlgorithm() == AltawrRunoptAlgorithm::Nlopt,
+  check(altawrRunoptDefaultAlgorithmName() == QStringLiteral("nlopt_ln_sbplx"),
         "the NLopt-enabled build defaults to NLopt");
 #else
   check(!hasNlopt, "the NLopt-free build hides the NLopt entry");
-  check(altawrRunoptDefaultAlgorithm() == AltawrRunoptAlgorithm::Grid,
+  check(altawrRunoptDefaultAlgorithmName() == QStringLiteral("grid"),
         "the NLopt-free build defaults to Grid");
 #endif
+  // The certified algorithms the stale hardcoded list missed appear
+  // automatically: the S10 Luksan set and the W-A mbh wrapper.
+  bool hasLuksanLbfgs = false;
+  bool hasMbh = false;
+  int mbhParamCount = 0;
+  for (const AltawrRunoptAlgorithmEntry& entry : entries) {
+    hasLuksanLbfgs |= entry.name == QStringLiteral("nlopt_LD_LBFGS");
+    if (entry.name == QStringLiteral("pagmo_mbh")) {
+      hasMbh = true;
+      mbhParamCount = entry.params.size();
+    }
+  }
+  check(hasLuksanLbfgs, "the registry lists the certified nlopt_LD_LBFGS");
+  check(hasMbh, "the registry lists the certified pagmo_mbh wrapper");
+  check(mbhParamCount == 5,
+        "pagmo_mbh declares its five certified tunables (seed + inner "
+        "algorithm/generations/stop/perturb)");
+#if defined(ALTAWR_WITH_PAGMO)
+  for (const AltawrRunoptAlgorithmEntry& entry : entries) {
+    if (entry.name == QStringLiteral("pagmo_mbh")) {
+      check(entry.available, "the pagmo build compiles pagmo_mbh in");
+    }
+  }
+#else
+  for (const AltawrRunoptAlgorithmEntry& entry : entries) {
+    if (entry.name == QStringLiteral("pagmo_mbh")) {
+      check(!entry.available,
+            "the pagmo-free build lists pagmo_mbh as unavailable");
+    }
+  }
+#endif
+}
+
+// The registry-driven dialog (the W-J UI overhaul): the combo lists exactly
+// the available registry entries, the per-algorithm parameter panel renders
+// the selected algorithm's descriptors, the values flow into the request
+// and the stored settings round-trip per algorithm (the mbh surface
+// included).
+void runRegistryDrivenCombo(const AltawrRunoptPreflight& preflight)
+{
+  AltawrRunDialog dialog(preflight);
+  auto* combo =
+      dialog.findChild<QComboBox*>(QStringLiteral("altawrAlgorithmCombo"));
+  check(combo != nullptr, "the dialog has the algorithm combo");
+  if (!combo) {
+    return;
+  }
+  // The combo contents == the available registry entries (no hardcoded
+  // fork-side list can drift).
+  int availableCount = 0;
+  for (const AltawrRunoptAlgorithmEntry& entry :
+       altawrRunoptAlgorithmEntries()) {
+    if (entry.available) {
+      ++availableCount;
+      const int index = combo->findData(entry.name);
+      check(index >= 0,
+            "the combo lists the available registry entry '" +
+                entry.name.toStdString() + "'");
+    }
+  }
+  check(combo->count() == availableCount,
+        "the combo lists exactly the available registry entries");
+
+  // The parameter panel switches with the selection: pagmo_mbh shows its
+  // five certified tunables with the certified defaults.
+  const int mbhIndex = combo->findData(QStringLiteral("pagmo_mbh"));
+#if defined(ALTAWR_WITH_PAGMO)
+  check(mbhIndex >= 0, "the combo lists pagmo_mbh in this build");
+  if (mbhIndex >= 0) {
+    combo->setCurrentIndex(mbhIndex);
+    AltawrRunoptRequest mbhRequest;
+    dialog.fillRequest(&mbhRequest);
+    check(mbhRequest.algorithm == QStringLiteral("pagmo_mbh"),
+          "the mbh selection maps onto the request");
+    check(mbhRequest.pagmoSeed == 0 &&
+              mbhRequest.mbhInnerAlgorithm == QStringLiteral("de") &&
+              mbhRequest.mbhInnerGenerations == 1 &&
+              mbhRequest.mbhStop == 5 && mbhRequest.mbhPerturb == 0.01,
+          "the mbh rows carry the certified defaults");
+    check(dialog.findChild<QLineEdit*>(
+              QStringLiteral("altawrParam_pagmo_seed")) != nullptr &&
+              dialog.findChild<QLineEdit*>(
+                  QStringLiteral("altawrParam_mbh_inner_generations")) !=
+                  nullptr &&
+              dialog.findChild<QLineEdit*>(
+                  QStringLiteral("altawrParam_mbh_stop")) != nullptr &&
+              dialog.findChild<QLineEdit*>(
+                  QStringLiteral("altawrParam_mbh_perturb")) != nullptr &&
+              dialog.findChild<QComboBox*>(
+                  QStringLiteral("altawrParam_mbh_inner_algorithm")) !=
+                  nullptr,
+          "the panel renders the five mbh descriptor rows");
+
+    // The edited values flow request-ward and pass the core-mirroring
+    // validation.
+    auto* seedEdit = dialog.findChild<QLineEdit*>(
+        QStringLiteral("altawrParam_pagmo_seed"));
+    auto* innerGens = dialog.findChild<QLineEdit*>(
+        QStringLiteral("altawrParam_mbh_inner_generations"));
+    auto* stopEdit =
+        dialog.findChild<QLineEdit*>(QStringLiteral("altawrParam_mbh_stop"));
+    auto* perturbEdit = dialog.findChild<QLineEdit*>(
+        QStringLiteral("altawrParam_mbh_perturb"));
+    auto* innerCombo = dialog.findChild<QComboBox*>(
+        QStringLiteral("altawrParam_mbh_inner_algorithm"));
+    seedEdit->setText(QStringLiteral("4242"));
+    innerGens->setText(QStringLiteral("3"));
+    stopEdit->setText(QStringLiteral("7"));
+    perturbEdit->setText(QStringLiteral("0.25"));
+    innerCombo->setCurrentIndex(innerCombo->findText(QStringLiteral("sga")));
+    AltawrRunoptRequest edited;
+    dialog.fillRequest(&edited);
+    check(edited.pagmoSeed == 4242 && edited.mbhInnerGenerations == 3 &&
+              edited.mbhStop == 7 && edited.mbhPerturb == 0.25 &&
+              edited.mbhInnerAlgorithm == QStringLiteral("sga"),
+          "the edited mbh rows map onto the request");
+    QString errorText;
+    check(altawrValidateParallelConfig(edited, &errorText),
+          "the edited mbh request passes the validation: " +
+              errorText.toStdString());
+
+    // The settings round-trip: collect -> toMap/fromMap -> optsetup
+    // serialize/parse all preserve the per-algorithm values.
+    const AltawrRunSettings collected = dialog.collectSettings();
+    check(collected.algorithm == QStringLiteral("pagmo_mbh") &&
+              collected.pagmoSeed == 4242 &&
+              collected.mbhInnerGenerations == 3 &&
+              collected.mbhStop == 7 && collected.mbhPerturb == 0.25 &&
+              collected.mbhInnerAlgorithm == QStringLiteral("sga"),
+          "collectSettings reads the edited mbh rows back");
+    QString mapError;
+    AltawrRunSettings fromMap;
+    check(altawrRunSettingsFromMap(altawrRunSettingsToMap(collected),
+                                   &fromMap, &mapError),
+          "the mbh settings round-trip through the QVariantMap: " +
+              mapError.toStdString());
+    check(fromMap.mbhInnerAlgorithm == QStringLiteral("sga") &&
+              fromMap.mbhInnerGenerations == 3 && fromMap.mbhStop == 7 &&
+              fromMap.mbhPerturb == 0.25,
+          "the mbh values survive the map round trip");
+    std::string setupText;
+    check(altawrSerializeOptSetup(fromMap, &setupText, &mapError),
+          "the mbh settings serialize into the setup file: " +
+              mapError.toStdString());
+    AltawrRunSettings fromSetup;
+    check(altawrParseOptSetup(setupText, &fromSetup, &mapError),
+          "the mbh setup block parses back: " + mapError.toStdString());
+    check(fromSetup.algorithm == QStringLiteral("pagmo_mbh") &&
+              fromSetup.mbhInnerAlgorithm == QStringLiteral("sga") &&
+              fromSetup.mbhInnerGenerations == 3 && fromSetup.mbhStop == 7 &&
+              fromSetup.mbhPerturb == 0.25,
+          "the mbh values survive the optsetup round trip");
+
+    // applySettings on a fresh dialog restores the algorithm AND its
+    // per-algorithm parameter rows.
+    AltawrRunDialog restored(preflight);
+    restored.applySettings(fromSetup);
+    AltawrRunoptRequest restoredRequest;
+    restored.fillRequest(&restoredRequest);
+    check(restoredRequest.algorithm == QStringLiteral("pagmo_mbh") &&
+              restoredRequest.pagmoSeed == 4242 &&
+              restoredRequest.mbhInnerAlgorithm == QStringLiteral("sga") &&
+              restoredRequest.mbhInnerGenerations == 3 &&
+              restoredRequest.mbhStop == 7 && restoredRequest.mbhPerturb == 0.25,
+          "applySettings restores the stored algorithm with its mbh rows");
+
+    // Empty scalar rows fall back to the certified descriptor defaults.
+    seedEdit->setText(QString());
+    AltawrRunoptRequest defaulted;
+    dialog.fillRequest(&defaulted);
+    check(defaulted.pagmoSeed == 0,
+          "an empty pagmo seed row falls back to the certified default");
+  }
+#else
+  check(mbhIndex < 0,
+        "the pagmo-free build hides the pagmo_mbh combo entry");
+#endif
+
+  // Switching to Grid hides the parameter rows (Grid carries no tunables)
+  // and resets the algorithm-specific request fields to their defaults.
+  const int gridIndex = combo->findData(QStringLiteral("grid"));
+  check(gridIndex >= 0, "the combo lists Grid");
+  if (gridIndex >= 0) {
+    combo->setCurrentIndex(gridIndex);
+    check(dialog.findChild<QLabel*>(
+              QStringLiteral("altawrParamsEmptyLabel")) != nullptr,
+          "the panel shows the no-tunables notice for Grid");
+    AltawrRunoptRequest gridRequest;
+    dialog.fillRequest(&gridRequest);
+    check(gridRequest.algorithm == QStringLiteral("grid") &&
+              gridRequest.mbhInnerGenerations == 1 && gridRequest.mbhStop == 5,
+          "the Grid selection resets the algorithm-specific fields");
+
+    // The multistart panel: the three certified tunables (the parallel
+    // group keeps only the parallelization level).
+    const int multistartIndex = combo->findData(QStringLiteral("multistart"));
+#if defined(ALTAWR_WITH_NLOPT)
+    check(multistartIndex >= 0,
+          "the NLopt-enabled build lists Multistart");
+    if (multistartIndex >= 0) {
+      combo->setCurrentIndex(multistartIndex);
+      check(dialog.findChild<QLineEdit*>(
+                QStringLiteral("altawrParam_multistart_k")) != nullptr &&
+                dialog.findChild<QComboBox*>(
+                    QStringLiteral("altawrParam_multistart_local_algorithm")) !=
+                    nullptr &&
+                dialog.findChild<QLineEdit*>(
+                    QStringLiteral("altawrParam_multistart_seed")) != nullptr,
+            "the panel renders the multistart descriptor rows");
+      auto* kEdit = dialog.findChild<QLineEdit*>(
+          QStringLiteral("altawrParam_multistart_k"));
+      kEdit->setText(QStringLiteral("9"));
+      AltawrRunoptRequest multistartRequest;
+      dialog.fillRequest(&multistartRequest);
+      check(multistartRequest.algorithm == QStringLiteral("multistart") &&
+                multistartRequest.multistartK == 9,
+            "the multistart k row maps onto the request");
+    }
+#else
+    check(multistartIndex < 0,
+          "the NLopt-free build hides the Multistart combo entry");
+#endif
+  }
+}
+
+// The request-level fail-fasts of the registry-driven algorithm surface:
+// the certified-name gate, the mbh restart gates (the exact adapter
+// wordings), the 32-bit pagmo seed range and the executor P_total rule.
+void runAlgorithmFailFasts()
+{
+  QString errorText;
+  AltawrRunoptRequest base;
+  base.gridStartHz = 100e6;
+  base.gridStopHz = 1e9;
+  base.gridPoints = 91;
+  base.goals.append(defaultGoal());
+
+  // An unknown spelling is not a certified registry name.
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("perkus");
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "an unknown algorithm name fails the validation");
+    checkContains(errorText, "not a certified registry name",
+                  "the unknown-name error names the registry");
+  }
+  // The mbh restart gates (only on builds that compile pagmo_mbh's
+  // availability gate past the registry check; on pagmo-free builds the
+  // availability gate fires first — both are named fail-fasts).
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("pagmo_mbh");
+    request.mbhInnerAlgorithm = QStringLiteral("nsga2");
+    const bool validated = altawrValidateParallelConfig(request, &errorText);
+#if defined(ALTAWR_WITH_PAGMO)
+    check(!validated, "a bogus mbh inner algorithm fails the validation");
+    checkContains(errorText,
+                  "pagmo mbh inner algorithm must be one of de, pso_gen, "
+                  "sga, sade, de1220",
+                  "the inner-algorithm error mirrors the adapter wording");
+#else
+    check(!validated, "pagmo_mbh fails the validation on a pagmo-free build");
+    checkContains(errorText, "not compiled into this build",
+                  "the availability error names the build");
+#endif
+  }
+#if defined(ALTAWR_WITH_PAGMO)
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("pagmo_mbh");
+    request.mbhInnerGenerations = 0;
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "zero mbh inner generations fail the validation");
+    checkContains(errorText, "pagmo mbh inner generations must be at least one",
+                  "the inner-generations error mirrors the adapter wording");
+  }
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("pagmo_mbh");
+    request.mbhStop = 0;
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "zero mbh stop fails the validation");
+    checkContains(errorText, "pagmo mbh stop must be at least one",
+                  "the stop error mirrors the adapter wording");
+  }
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("pagmo_mbh");
+    request.mbhPerturb = 1.5;
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "an out-of-window mbh perturb fails the validation");
+    checkContains(errorText, "pagmo mbh perturb must be in (0, 1]",
+                  "the perturb error mirrors the adapter wording");
+  }
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("pagmo_mbh");
+    request.pagmoSeed = quint64(4294967296ULL);
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "a 33-bit pagmo seed fails the validation");
+    checkContains(errorText, "32-bit pagmo seed range",
+                  "the seed error names the pagmo range");
+  }
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("pagmo_mbh");
+    request.mbhPerturb = 0.0;
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "a zero mbh perturb fails the validation");
+    // The certified defaults pass.
+    AltawrRunoptRequest passing = base;
+    passing.algorithm = QStringLiteral("pagmo_mbh");
+    check(altawrValidateParallelConfig(passing, &errorText),
+          "the default mbh request passes the validation: " +
+              errorText.toStdString());
+  }
+#endif
+  // The executor P_total rule stays registry-driven (multistart).
+  {
+    AltawrRunoptRequest request = base;
+    request.algorithm = QStringLiteral("multistart");
+    request.workers = 2;
+    request.freqThreads = 4;
+#if defined(ALTAWR_WITH_NLOPT)
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "the P_total rule fires on the multistart executor");
+    checkContains(errorText,
+                  "must not exceed the worker count",
+                  "the P_total error names the budget rule");
+    // Grid (non-executor) is free to oversubscribe its threads.
+    AltawrRunoptRequest gridRequest = request;
+    gridRequest.algorithm = QStringLiteral("grid");
+    check(altawrValidateParallelConfig(gridRequest, &errorText),
+          "a non-executor algorithm is free of the P_total rule: " +
+              errorText.toStdString());
+#else
+    check(!altawrValidateParallelConfig(request, &errorText),
+          "multistart fails the validation on an NLopt-free build");
+#endif
+  }
+}
+
+// The persisted-state compatibility of the registry-driven identity:
+// legacy numeric algorithm values load (the old enum order mapped onto the
+// canonical names), unknown names fail the named load, and the certified
+// names the fork previously rejected in setup files (the W-A extensions)
+// now parse.
+void runAlgorithmPersistence()
+{
+  QString errorText;
+  // A minimal valid state body the legacy algorithm values load against.
+  const auto legacyState = [](int algorithmValue) {
+    QVariantMap map;
+    map.insert(QStringLiteral("gridStartHz"), 100.0e6);
+    map.insert(QStringLiteral("gridStopHz"), 1.0e9);
+    map.insert(QStringLiteral("gridPoints"),
+               static_cast<qulonglong>(91));
+    QVariantList goals;
+    QVariantMap goal;
+    goal.insert(QStringLiteral("kind"), 0);
+    goal.insert(QStringLiteral("rule"), 0);
+    goal.insert(QStringLiteral("target"), 0.0);
+    goal.insert(QStringLiteral("weight"), 1.0);
+    goal.insert(QStringLiteral("rowPort"), 1);
+    goal.insert(QStringLiteral("columnPort"), 1);
+    goals.append(goal);
+    map.insert(QStringLiteral("goals"), goals);
+    map.insert(QStringLiteral("algorithm"), algorithmValue);
+    return map;
+  };
+  {
+    AltawrRunSettings loaded;
+    check(altawrRunSettingsFromMap(legacyState(2), &loaded, &errorText),
+          "the legacy numeric algorithm 2 loads: " +
+              errorText.toStdString());
+    check(loaded.algorithm == QStringLiteral("nlopt_ln_sbplx"),
+          "the legacy 2 maps onto nlopt_ln_sbplx");
+  }
+  {
+    AltawrRunSettings loaded;
+    check(altawrRunSettingsFromMap(legacyState(9), &loaded, &errorText),
+          "the legacy numeric algorithm 9 loads: " +
+              errorText.toStdString());
+    check(loaded.algorithm == QStringLiteral("pagmo_de1220"),
+          "the legacy 9 maps onto pagmo_de1220");
+  }
+  {
+    AltawrRunSettings loaded;
+    check(!altawrRunSettingsFromMap(legacyState(42), &loaded, &errorText),
+          "an out-of-range legacy algorithm fails the named load");
+    checkContains(errorText, "not a certified registry name",
+                  "the legacy failure names the registry");
+  }
+  {
+    QVariantMap map = legacyState(0);
+    map.insert(QStringLiteral("algorithm"), QStringLiteral("pagmo_mbh"));
+    AltawrRunSettings loaded;
+    check(altawrRunSettingsFromMap(map, &loaded, &errorText),
+          "a stored pagmo_mbh name loads: " + errorText.toStdString());
+    check(loaded.algorithm == QStringLiteral("pagmo_mbh") &&
+              loaded.mbhInnerAlgorithm == QStringLiteral("de"),
+          "the stored name loads with the certified mbh defaults");
+  }
+  // The setup-file compatibility: an OLD-format file (no mbh block, the
+  // pre-overhaul algorithm set) loads unchanged; the W-A extension names
+  // (previously the named parse-level rejection) now parse.
+  {
+    const std::string oldSetup =
+        "{\n"
+        "  \"schema\": \"altawr-goals\",\n"
+        "  \"format_version\": 1,\n"
+        "  \"grid\": {\"start_hz\": 1e+08, \"stop_hz\": 1e+09, \"points\": 91},\n"
+        "  \"algorithm\": \"nlopt_ln_sbplx\",\n"
+        "  \"goals\": [\n"
+        "    {\"measurement\": \"|S(1,1)|\", \"rule\": \"equal\", \"target\": 0, "
+        "\"weight\": 1, \"row_port\": 1, \"column_port\": 1, \"db\": false}\n"
+        "  ]\n"
+        "}\n";
+    AltawrRunSettings loaded;
+    check(altawrParseOptSetup(oldSetup, &loaded, &errorText),
+          "an old-format setup file loads unchanged: " +
+              errorText.toStdString());
+    check(loaded.algorithm == QStringLiteral("nlopt_ln_sbplx"),
+          "the old setup algorithm loads");
+    check(loaded.mbhStop == 5,
+          "the absent mbh block keeps the certified defaults");
+  }
+  {
+    const auto setupWithAlgorithm = [](const char* algorithm) {
+      return std::string(
+                 "{\n"
+                 "  \"schema\": \"altawr-goals\",\n"
+                 "  \"format_version\": 1,\n"
+                 "  \"grid\": {\"start_hz\": 1e+08, \"stop_hz\": 1e+09, "
+                 "\"points\": 91},\n"
+                 "  \"algorithm\": \"") +
+             algorithm +
+             "\",\n"
+             "  \"goals\": [\n"
+             "    {\"measurement\": \"|S(1,1)|\", \"rule\": \"equal\", "
+             "\"target\": 0, \"weight\": 1, \"row_port\": 1, "
+             "\"column_port\": 1, \"db\": false}\n"
+             "  ]\n"
+             "}\n";
+    };
+    AltawrRunSettings mbhSetup;
+    check(altawrParseOptSetup(setupWithAlgorithm("pagmo_mbh"), &mbhSetup,
+                              &errorText),
+          "a pagmo_mbh setup file parses (the W-A extension): " +
+              errorText.toStdString());
+    check(mbhSetup.algorithm == QStringLiteral("pagmo_mbh"),
+          "the pagmo_mbh setup algorithm loads");
+    AltawrRunSettings luksanSetup;
+    check(altawrParseOptSetup(setupWithAlgorithm("nlopt_LD_LBFGS"),
+                              &luksanSetup, &errorText),
+          "an nlopt_LD_LBFGS setup file parses (the S10 extension): " +
+              errorText.toStdString());
+    check(luksanSetup.algorithm == QStringLiteral("nlopt_LD_LBFGS"),
+          "the nlopt_LD_LBFGS setup algorithm loads");
+    AltawrRunSettings unknownSetup;
+    check(!altawrParseOptSetup(setupWithAlgorithm("adam"), &unknownSetup,
+                               &errorText),
+          "an unknown setup algorithm still fails the named parse");
+    checkContains(errorText, "adam", "the parse failure names the spelling");
+  }
+}
+
+// The fork-side composability point of the checkpoint+switch matrix
+// (registry-driven identities): a checkpoint recorded under one certified
+// algorithm resumes onto that algorithm AND switches to any other
+// available one; the provenance chain stays intact either way.
+void runAlgorithmSwitchChain()
+{
+  altawr::tools::OptCheckpoint checkpoint;
+  checkpoint.algorithm = "pagmo_mbh";
+  checkpoint.fstart_hz = 100.0e6;
+  checkpoint.fstop_hz = 1.0e9;
+  checkpoint.points = 91;
+  altawr::tools::OptCheckpointGoal goal;
+  goal.measurement = "|S(1,1)|";
+  goal.rule = "equal";
+  goal.target = 0.0;
+  goal.weight = 1.0;
+  goal.row_port = 1;
+  goal.column_port = 1;
+  goal.range_start_hz = 100.0e6;
+  goal.range_stop_hz = 1.0e9;
+  checkpoint.goals.push_back(goal);
+  altawr::tools::OptCheckpointVariable variable;
+  variable.element = "C1";
+  variable.parameter = "C";
+  variable.minimum = 7e-12;
+  variable.maximum = 14e-12;
+  checkpoint.variables.push_back(variable);
+  checkpoint.best_values.push_back(9.596e-12);
+  checkpoint.best_cost = 0.03125;
+  checkpoint.evaluations_consumed = 37;
+  checkpoint.engine = "AwrClosedFormEngine";
+  checkpoint.provenance_engine = "AwrClosedFormEngine";
+  checkpoint.provenance_version = altawr::tools::kAltawrOptCheckpointVersion;
+  checkpoint.run_id = "qucs-s-runopt";
+
+  QTemporaryDir dir;
+  check(dir.isValid(), "temporary directory for the switch-chain checkpoint");
+  // The schematic path whose checkpoint suffix altawrLoadRunCheckpoint
+  // appends (the loader owns the <sch>.altawr.optstate.json spelling).
+  const QString schPath = dir.filePath(QStringLiteral("switch.sch"));
+  const QString checkpointPath = altawrCheckpointPath(schPath);
+  QString errorText;
+  try {
+    altawr::tools::storeOptCheckpoint(
+        std::filesystem::path(checkpointPath.toStdString()), checkpoint);
+  } catch (const std::exception& e) {
+    check(false, std::string("the switch-chain checkpoint stores: ") +
+                     e.what());
+  }
+
+  altawr::tools::OptCheckpoint loaded;
+  check(altawrLoadRunCheckpoint(schPath, &loaded, &errorText),
+        "the switch-chain checkpoint loads: " + errorText.toStdString());
+  AltawrRunoptRequest request;
+  check(altawrRequestFromCheckpoint(loaded, 200, &request, &errorText),
+        "the checkpoint request reconstructs: " + errorText.toStdString());
+  check(request.algorithm == QStringLiteral("pagmo_mbh"),
+        "the resumed request carries the checkpoint's certified algorithm");
+  check(request.resumeAlgoChain.size() == 1 &&
+            request.resumeAlgoChain.at(0) == QStringLiteral("pagmo_mbh"),
+        "the resumed provenance chain records the checkpoint algorithm");
+#if defined(ALTAWR_WITH_PAGMO)
+  check(altawrValidateParallelConfig(request, &errorText),
+        "the resumed pagmo_mbh request passes the validation: " +
+            errorText.toStdString());
+  // The SWITCH: the same checkpoint continues under a different certified
+  // algorithm; the chain provenance stays (pure provenance — the fork
+  // appends the resumed run's algorithm at run time).
+  request.algorithm = QStringLiteral("nlopt_ln_sbplx");
+  check(altawrValidateParallelConfig(request, &errorText),
+        "the switched request passes the validation: " +
+            errorText.toStdString());
+  check(request.resumeAlgoChain.size() == 1 &&
+            request.resumeAlgoChain.at(0) == QStringLiteral("pagmo_mbh") &&
+            request.algorithm == QStringLiteral("nlopt_ln_sbplx"),
+        "the switch keeps the chain provenance");
+#endif
+  // A chain-carrying checkpoint seeds the recorded chain (else the single
+  // algorithm — covered above).
+  checkpoint.algo_chain = {"grid", "pagmo_mbh"};
+  try {
+    altawr::tools::storeOptCheckpoint(
+        std::filesystem::path(checkpointPath.toStdString()), checkpoint);
+  } catch (const std::exception& e) {
+    check(false, std::string("the chained checkpoint stores: ") + e.what());
+  }
+  check(altawrLoadRunCheckpoint(schPath, &loaded, &errorText),
+        "the chained checkpoint loads: " + errorText.toStdString());
+  AltawrRunoptRequest chained;
+  check(altawrRequestFromCheckpoint(loaded, 200, &chained, &errorText),
+        "the chained request reconstructs: " + errorText.toStdString());
+  check(chained.resumeAlgoChain.size() == 2 &&
+            chained.resumeAlgoChain.at(0) == QStringLiteral("grid") &&
+            chained.resumeAlgoChain.at(1) == QStringLiteral("pagmo_mbh"),
+        "the recorded chain seeds the resumed request");
 }
 
 // The edited dialog grid flows into the run: stop the grid at 500 MHz and
@@ -875,7 +1468,7 @@ void runMultiAnalysis(const QString& dualPath)
     request.gridPoints = preflight.gridPoints;
     request.spAnalysis = preflight.selectedAnalysis;
     request.goals.append(defaultGoal());
-    request.algorithm = AltawrRunoptAlgorithm::Grid;
+    request.algorithm = QStringLiteral("grid");
     AltawrRunoptReport report;
     check(altawrRunOptimization(request, &report, &error),
           "multi-.SP run: the SP2-bound run succeeds: " +
@@ -1005,7 +1598,7 @@ void runMultiAnalysis(const QString& dualPath)
     request.gridPoints = preflight.gridPoints;
     request.spAnalysis = preflight.selectedAnalysis;
     request.goals.append(defaultGoal());
-    request.algorithm = AltawrRunoptAlgorithm::Grid;
+    request.algorithm = QStringLiteral("grid");
     request.maxEvals = 1; // stop immediately: budget_exhausted
     AltawrRunoptReport report;
     check(altawrRunOptimization(request, &report, &error),
@@ -1051,7 +1644,7 @@ void runEditedGrid(const QString& schPath)
   request.gridStopHz = 500e6; // the edit
   request.gridPoints = 41;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
 
   AltawrRunoptReport report;
   const bool runOk =
@@ -1097,7 +1690,7 @@ void runMultiGoal(const QString& schPath)
   request.goals.append(reflection);
   request.goals.append(match);
   request.goals.append(transmission);
-  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
+  request.algorithm = QStringLiteral("grid"); // deterministic
 
   AltawrRunoptReport report;
   const bool runOk =
@@ -1392,7 +1985,7 @@ void runGoalRangesCheckpoint(const QString& schPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(ranged);
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
   request.maxEvals = 40;
 
   AltawrRunoptReport stopped;
@@ -1471,7 +2064,7 @@ void runGoalRangesPersistence()
   ranged.targetStop = 1.75;
   ranged.normalizedDifference = true;
   state.goals = {ranged};
-  state.algorithm = AltawrRunoptAlgorithm::Grid;
+  state.algorithm = QStringLiteral("grid");
   const QVariantMap map = altawrRunSettingsToMap(state);
   AltawrRunSettings fromMap;
   check(altawrRunSettingsFromMap(map, &fromMap, &error),
@@ -1676,7 +2269,7 @@ void runGoalRangesCostDivergence(const QString& schPath)
     request.gridStopHz = preflight.gridStopHz;
     request.gridPoints = preflight.gridPoints;     // 91 points
     request.goals.append(goal);
-    request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
+    request.algorithm = QStringLiteral("grid"); // deterministic
     request.maxEvals = 8; // the initial cost is the comparison target
     AltawrRunoptReport report;
     if(!altawrRunOptimization(request, &report, runError)) {
@@ -1789,7 +2382,7 @@ void runGoalRangesCostDivergence(const QString& schPath)
                 request.gridStopHz = preflight.gridStopHz;
                 request.gridPoints = preflight.gridPoints;
                 request.goals.append(emptyWindow);
-                request.algorithm = AltawrRunoptAlgorithm::Grid;
+                request.algorithm = QStringLiteral("grid");
                 return request;
               }(),
               &rejected, &error),
@@ -2164,7 +2757,7 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
   request.maxEvals = 40;
 
   const std::size_t stopAfter = 3;
@@ -2270,6 +2863,36 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   check(refreshed.evaluations_consumed ==
             stopped.evaluations + continued.evaluations + 1,
         "the refreshed checkpoint accumulates all three runs");
+  // The resume provenance chain rides the refreshed checkpoint too. The
+  // core serializes the member only when it holds more than one entry (a
+  // single algorithm degenerates to the plain algorithm member — the
+  // legacy spelling), so the single-step continuation here must come back
+  // chain-free with the algorithm member intact; a SWITCHED continuation
+  // (two recorded steps) must serialize the whole chain.
+  check(refreshed.algo_chain.empty() &&
+            refreshed.algorithm == "grid",
+        "the refreshed single-step continuation keeps the plain algorithm "
+        "member (the chain degenerates)");
+  {
+    AltawrRunoptRequest switchedAgain = stoppedAgain;
+    switchedAgain.resumeAlgoChain = {QStringLiteral("grid"),
+                                     QStringLiteral("pagmo_mbh"),
+                                     QStringLiteral("nlopt_ln_sbplx")};
+    check(altawrWriteRunCheckpoint(workPath, switchedAgain, preflight,
+                                   stoppedAgainReport,
+                                   stoppedAgainReport.priorEvaluations,
+                                   &writeError),
+          "the switched refreshed checkpoint writes: " +
+              writeError.toStdString());
+    altawr::tools::OptCheckpoint switched;
+    check(altawrLoadRunCheckpoint(workPath, &switched, &error),
+          "the switched refreshed checkpoint parses");
+    check(switched.algo_chain.size() == 3 &&
+              switched.algo_chain.at(0) == "grid" &&
+              switched.algo_chain.at(1) == "pagmo_mbh" &&
+              switched.algo_chain.at(2) == "nlopt_ln_sbplx",
+          "the switched continuation's checkpoint carries the whole chain");
+  }
   QFile::remove(checkpointPath); // the completion branch of a finished run
   check(!altawrHasValidCheckpoint(workPath),
         "the completed run cleared the checkpoint");
@@ -2278,7 +2901,7 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   // Random run evaluates exactly the checkpoint best point (Random starts
   // at the variables' start values).
   AltawrRunoptRequest warmProbe = continuedRequest;
-  warmProbe.algorithm = AltawrRunoptAlgorithm::Random;
+  warmProbe.algorithm = QStringLiteral("random");
   warmProbe.maxEvals = 1;
   AltawrRunoptReport warmReport;
   check(altawrRunOptimization(warmProbe, &warmReport, &error),
@@ -2314,7 +2937,7 @@ void runStaleCheckpointFailFasts(const QString& schPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
   request.maxEvals = 1;
   AltawrRunoptReport report;
   const bool runOk =
@@ -2416,7 +3039,7 @@ void runSettingsPersistenceRoundTrip()
   dbGoal.rowPort = 2;
   dbGoal.columnPort = 1;
   stored.goals = {defaultGoal(), vswrGoal, dbGoal};
-  stored.algorithm = AltawrRunoptAlgorithm::Random;
+  stored.algorithm = QStringLiteral("random");
 
   // The pure map round trip.
   const QVariantMap map = altawrRunSettingsToMap(stored);
@@ -2485,11 +3108,11 @@ void runSettingsPersistenceRoundTrip()
   // Storing again replaces the state.
   AltawrRunSettings smaller = stored;
   smaller.goals = {defaultGoal()};
-  smaller.algorithm = AltawrRunoptAlgorithm::Grid;
+  smaller.algorithm = QStringLiteral("grid");
   altawrStoreRunSettings(settings, smaller);
   check(altawrLoadRunSettings(settings, &loaded, &error) &&
             loaded.goals.size() == 1 &&
-            loaded.algorithm == AltawrRunoptAlgorithm::Grid,
+            loaded.algorithm == QStringLiteral("grid"),
         "re-storing replaces the persisted state");
 
   // An absent state (fresh settings file) reports false and the caller
@@ -2578,7 +3201,7 @@ AltawrRunSettings richSetupState()
   ranged.targetStop = -3.0;
   ranged.normalizedDifference = true;
   state.goals = {linear, dbMagnitude, vswr, dbVswr, angle, ranged};
-  state.algorithm = AltawrRunoptAlgorithm::Random;
+  state.algorithm = QStringLiteral("random");
   return state;
 }
 
@@ -2679,7 +3302,7 @@ void runOptSetupSixMeasurementKinds()
   state.gridStartHz = 100.0e6;
   state.gridStopHz = 1000.0e6;
   state.gridPoints = 91;
-  state.algorithm = AltawrRunoptAlgorithm::Grid;
+  state.algorithm = QStringLiteral("grid");
   AltawrRunoptGoal linear; // 1: |S(2,3)|
   linear.rowPort = 2;
   linear.columnPort = 3;
@@ -3050,7 +3673,7 @@ void runOptSetupPrecedence(const QString& schPath)
   lastState.gridStopHz = 1000.0e6;
   lastState.gridPoints = 91;
   lastState.goals = {defaultGoal()};
-  lastState.algorithm = AltawrRunoptAlgorithm::Grid;
+  lastState.algorithm = QStringLiteral("grid");
   altawrStoreRunSettings(settings, lastState);
 
   // 3) no project file, valid QSettings -> the last state prefills.
@@ -3066,7 +3689,7 @@ void runOptSetupPrecedence(const QString& schPath)
     check(request.goals.size() == 1 &&
               request.goals.at(0).kind == AltawrRunoptGoalKind::SMagnitude,
           "the QSettings last state's single goal prefills");
-    check(request.algorithm == AltawrRunoptAlgorithm::Grid,
+    check(request.algorithm == QStringLiteral("grid"),
           "the QSettings last state's algorithm prefills");
   }
 
@@ -3081,7 +3704,7 @@ void runOptSetupPrecedence(const QString& schPath)
   vswrGoal.target = 1.5;
   vswrGoal.weight = 2.0;
   projectSetup.goals = {defaultGoal(), vswrGoal};
-  projectSetup.algorithm = AltawrRunoptAlgorithm::Random;
+  projectSetup.algorithm = QStringLiteral("random");
   check(altawrStoreOptSetup(workPath, projectSetup, &error),
         "precedence: the project setup stores: " + error.toStdString());
 
@@ -3098,7 +3721,7 @@ void runOptSetupPrecedence(const QString& schPath)
     check(request.goals.size() == 2 &&
               request.goals.at(1).kind == AltawrRunoptGoalKind::Vswr,
           "the project setup's goal rows prefill");
-    check(request.algorithm == AltawrRunoptAlgorithm::Random,
+    check(request.algorithm == QStringLiteral("random"),
           "the project setup's algorithm prefills");
   }
 
@@ -3192,7 +3815,7 @@ void runOptSetupPrecedence(const QString& schPath)
                 error.toStdString());
       check(afterAccept.gridStartHz == lastState.gridStartHz &&
                 afterAccept.gridPoints == lastState.gridPoints &&
-                afterAccept.algorithm == AltawrRunoptAlgorithm::Grid,
+                afterAccept.algorithm == QStringLiteral("grid"),
             "the accepted state is what the replaced file carries");
     }
   }
@@ -3207,7 +3830,7 @@ void runOptSetupPrecedence(const QString& schPath)
     saved.gridStopHz = preflight.gridStopHz;
     saved.gridPoints = preflight.gridPoints;
     saved.goals = {defaultGoal()};
-    saved.algorithm = AltawrRunoptAlgorithm::Grid;
+    saved.algorithm = QStringLiteral("grid");
 
     AltawrRunDialog firstDialog(preflight, workPath, &settings);
     firstDialog.applySettings(saved);
@@ -3221,7 +3844,7 @@ void runOptSetupPrecedence(const QString& schPath)
               error.toStdString());
     check(stored.gridPoints == saved.gridPoints &&
               stored.goals.size() == 1 &&
-              stored.algorithm == AltawrRunoptAlgorithm::Grid,
+              stored.algorithm == QStringLiteral("grid"),
           "the chain: the saved setup equals the accepted state");
 
     // Reopen: the dialog prefills from the project file.
@@ -3301,7 +3924,7 @@ void runOptSetupPrecedence(const QString& schPath)
 void runParallelConfigValidation()
 {
   AltawrRunoptRequest request;
-  request.algorithm = AltawrRunoptAlgorithm::Multistart;
+  request.algorithm = QStringLiteral("multistart");
   request.workers = 2;
   request.freqThreads = 2;
   QString error;
@@ -3318,12 +3941,12 @@ void runParallelConfigValidation()
                 "parallel: the P_total error names the rule");
 
   // Grid ignores the executor layout: any positive pair validates.
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
   check(altawrValidateParallelConfig(request, &error),
         "parallel: grid runs any positive pair: " + error.toStdString());
 
   // The multistart parameters.
-  request.algorithm = AltawrRunoptAlgorithm::Multistart;
+  request.algorithm = QStringLiteral("multistart");
   request.workers = 1;
   request.freqThreads = 1;
   request.multistartK = 0;
@@ -3340,7 +3963,7 @@ void runParallelConfigValidation()
   request.multistartLocalAlgorithm = QStringLiteral("LN_SBPLX");
 
   // The archipelago parameters.
-  request.algorithm = AltawrRunoptAlgorithm::Archipelago;
+  request.algorithm = QStringLiteral("archipelago");
   request.archIslands = 1;
   check(!altawrValidateParallelConfig(request, &error),
         "parallel: archipelago islands=1 is rejected");
@@ -3374,7 +3997,7 @@ void runParallelConfigValidation()
   request.archPopSizes.clear();
 
   // The pagmo seed range.
-  request.algorithm = AltawrRunoptAlgorithm::PagmoSga;
+  request.algorithm = QStringLiteral("pagmo_sga");
   request.pagmoSeed = quint64(1) << 32;
   check(!altawrValidateParallelConfig(request, &error),
         "parallel: an out-of-range pagmo seed is rejected");
@@ -3562,7 +4185,7 @@ void runMonitorOffIsZeroOverhead(const QString& runoptPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.algorithm = QStringLiteral("grid");
   request.monitor = AltawrMonitorSetup(); // enabled = false
   bool sinkFired = false;
   AltawrRunoptReport report;
@@ -3601,7 +4224,7 @@ void runMonitorLiveRunThrough(const QString& runoptPath)
   request.gridStopHz = preflight.gridStopHz;
   request.gridPoints = preflight.gridPoints;
   request.goals.append(defaultGoal());
-  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic; feed
+  request.algorithm = QStringLiteral("grid"); // deterministic; feed
                                                    // carries the engine S
   request.monitor = setup;
   request.maxEvals = 24;
@@ -4148,7 +4771,7 @@ void runAcceptanceDryRun(const QString& runoptPath)
   vswrGoal.rule = AltawrRunoptRule::LessThan;
   vswrGoal.target = 1.5;
   request.goals = {linearGoal, dbGoal, vswrGoal};
-  request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic; feed
+  request.algorithm = QStringLiteral("grid"); // deterministic; feed
                                                    // carries engine S
   request.monitor = setup;
   request.maxEvals = 24;
@@ -4449,7 +5072,7 @@ void runRemoteSettingsPersistence()
 
   // The request-level validation mirrors the same rules.
   AltawrRunoptRequest request;
-  request.algorithm = AltawrRunoptAlgorithm::Multistart;
+  request.algorithm = QStringLiteral("multistart");
   QString requestError;
   request.remoteEnabled = true;
   check(!altawrValidateParallelConfig(request, &requestError),
@@ -4773,7 +5396,7 @@ void runRemoteFactoryBinding(const QString& schPath)
   deadRequest.gridStopHz = preflight.gridStopHz;
   deadRequest.gridPoints = preflight.gridPoints;
   deadRequest.goals.append(defaultGoal());
-  deadRequest.algorithm = AltawrRunoptAlgorithm::Multistart;
+  deadRequest.algorithm = QStringLiteral("multistart");
   deadRequest.maxEvals = 4;
   deadRequest.remoteEnabled = true;
   deadRequest.remoteEndpoints = {QStringLiteral("127.0.0.1:1")};
@@ -4831,8 +5454,12 @@ int main(int argc, char* argv[])
       runDialogSmoke(preflight);
       runSolverBackendCombo(preflight);
       runGoalRangesDialog(preflight);
+      runRegistryDrivenCombo(preflight);
     }
   }
+  runAlgorithmFailFasts();
+  runAlgorithmPersistence();
+  runAlgorithmSwitchChain();
   runHappyPath(runoptPath);
   runMultiGoal(runoptPath);
   runBudgetTerminated(runoptPath);
@@ -4893,7 +5520,11 @@ int main(int argc, char* argv[])
               "defaults equivalence, checkpoint members + Continue restore, "
               "QSettings/optsetup round trips + legacy defaults), before/"
               "after S curves vs the engine, dB conversion, dataset writer, "
-              "results-view smoke with goal visualization, algorithm list, "
+              "results-view smoke with goal visualization, registry-driven "
+              "algorithm surface (combo == available registry entries, "
+              "per-algorithm parameter panel + mbh round trip, legacy "
+              "numeric/old-file loads, mbh/P_total/name fail-fasts, "
+              "checkpoint resume + algorithm switch chain), "
               "G1 goal->visual mapping (kind->panel, rule->style, legend "
               "labels, target lines incl. sloped and explicit windows, "
               "panel-unit conversion, clamped VSWR/angle samples, panel "
