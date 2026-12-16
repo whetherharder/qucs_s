@@ -118,6 +118,7 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
              static_cast<qulonglong>(settings.archSeed));
   map.insert(QStringLiteral("pagmoSeed"),
              static_cast<qulonglong>(settings.pagmoSeed));
+  map.insert(QStringLiteral("solverBackend"), settings.solverBackend);
   map.insert(QStringLiteral("monitorEnabled"), settings.monitor.enabled);
   map.insert(QStringLiteral("monitorEveryEvaluations"),
              settings.monitor.everyEvaluations);
