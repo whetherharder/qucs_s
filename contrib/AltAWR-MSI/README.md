@@ -80,11 +80,48 @@ WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
 * **CMake 4.5.1 + Ninja 1.13.2** official zips, .NET SDK 8.0.428 zip
   (xcopy), WiX v4 dotnet tool **pinned 4.0.6** + `WixToolset.UI.wixext`
   4.0.6 (the standard WixUI_InstallDir wizard).
+* **ccache 4.14.4** official Windows x86_64 zip (pinned GitHub release;
+  offline-bundle preferred) — the compile cache that makes the MSI rebuild
+  fast (see §8).
 * **Host tools for qucsator_rf**: winflexbison 2.5.26 (win_flex 2.6.4 /
   win_bison 3.8.2), GNU gperf 3.3 (MSYS2 ucrt64 package + the kit's own
   runtime DLLs app-local), dos2unix 7.5.8 — the same set upstream CI
   installs via msys2; versions + sha256 digests recorded in
   `msi-evidence/hosttools-provenance.txt`.
+
+### SuiteSparse KLU on Windows: vendored minimal set (no downloads)
+
+The `klu` MNA solver backend (sparse-default REV 2: the runtime default
+chain is `klu > openblas > eigen > own`, and the Windows deps situation
+auto-excludes openblas/klu unless they are provisioned) is provisioned by
+**vendoring the minimal SuiteSparse set into the fork** — the same pattern
+as Eigen 3.4.0 vendored into the altawr core:
+
+* `third-party/suitesparse/` carries unmodified upstream sources of
+  **SuiteSparse 7.6.1** (tag `v7.6.1`, tarball sha256
+  `ab1992802723b09aca3cbb0f4dc9b2415a781b9ad984ed934c7d8a0dcc31bc42`),
+  pruned to the closure: **KLU 2.3.2** (int32 real + int32 complex — the
+  `klu_z_` API the core's `solver_klu.cpp` uses; int64 variants not
+  vendored), **AMD 3.3.1**, **COLAMD 3.3.2**, **BTF 2.3.1**,
+  **SuiteSparse_config 7.6.1** + the upstream `LICENSE.txt` and
+  `VENDOR-NOTE.md` (pin/provenance/license).
+* These packages are plain pre-generated C99 with **no BLAS/LAPACK and no
+  template preprocessing** (`klu.c` is the int32 real kernel amalgamation;
+  `klu_z.c` re-includes it with `-DCOMPLEX`), so the hand-rolled
+  ~120-line `third-party/suitesparse/CMakeLists.txt` builds five static
+  libs into `C:\tools\suitesparse` (`setup-toolchain.ps1` step 6,
+  idempotent). Nothing is fetched at toolchain time.
+* `build-msi.ps1` configures BOTH the suite (fork bridge) and the worker
+  (altawr core) with `-DALTAWR_WITH_SOLVER_KLU=ON` and the prefix on
+  `CMAKE_PREFIX_PATH`; both projects' existing `find_path(klu.h)` /
+  `find_library(klu|btf|amd|colamd|suitesparseconfig)` blocks resolve it.
+  Static libs → no extra runtime DLLs in the MSI payload, no gen-wxs
+  change. Configure output is gated on klu actually being compiled in
+  (both roles), so an MSI can never silently fall back to own-only.
+* Laptop validation: the vendored set compiles warning-free and solves a
+  2x2 complex system identically to the system SuiteSparse 7.6.1
+  (`klu_z_factor`/`klu_z_solve`, BTF+AMD defaults) — the same KLU 2.3.2
+  the S9 Linux measurements used.
 
 ### altawr-core delivery discipline (git, pinned sha)
 
@@ -140,12 +177,25 @@ trivial Linux cross-compile gate (`infra/worker-win/cross_compile.sh`).
 | file | role |
 |------|------|
 | `gen-wxs.py` | bundle tree → `msi.wxs` (WiX v4) + `gate.wxs` (v3-compatible) |
-| `build-msi.ps1` | native-kit VM build pipeline (upstream deploy steps + worker + WiX) |
-| `setup-toolchain.ps1` | idempotent native toolchain bootstrap (MinGW/Qt/CMake/Ninja/.NET/WiX zips) |
+| `build-msi.ps1` | native-kit VM build pipeline (upstream deploy steps + worker + WiX; ccache launchers, `ALTAWR_WITH_SOLVER_KLU=ON` + solver gates) |
+| `setup-toolchain.ps1` | idempotent native toolchain bootstrap (MinGW/Qt/CMake/Ninja/.NET/WiX/ccache zips + the vendored SuiteSparse KLU prefix build) |
 | `verify-install.ps1` | quiet install/uninstall matrix + worker bare probe + GUI start |
+| `tests-installed.ps1` | install-gated functional suite: worker protocol probe (GREETING decode + bare-probe liveness), qucsator_rf + ngspice smoke, GUI smoke — against the INSTALLED product only |
 | `lint-linux.sh` | Linux gate: synthetic tree → xmllint + `wixl` real MSI build |
+| `third-party/suitesparse/` | vendored SuiteSparse 7.6.1 minimal set (KLU 2.3.2 + AMD 3.3.1 + COLAMD 3.3.2 + BTF 2.3.1 + SuiteSparse_config 7.6.1, unmodified) + flat static-lib CMakeLists + `VENDOR-NOTE.md` |
 
-## 5. Gates
+## 5. Gates and the install-then-test policy
+
+**The policy (user directive, 16.12.2026): «все тесты новых версий на win
+только после установки через пакет» —**
+
+> **Windows testing = build MSI → install → test installed.** Every piece
+> of functional validation on Windows runs against the product installed
+> from the MSI (`C:\Program Files\Qucs-S AltAWR\`) — never against the
+> build tree (`msi-build\build*`) or the bundle prefix
+> (`msi-build\qucs-suite`). Loose-binary testing on the VM is not a gate.
+
+Concretely:
 
 * **Linux (laptop, before any VM work)**:
   1. worker cross-compile (`infra/worker-win/cross_compile.sh` in the
@@ -154,11 +204,21 @@ trivial Linux cross-compile gate (`infra/worker-win/cross_compile.sh`).
      Linux via msitools `wixl` from a synthetic tree, and the MSI's tables
      are inspected (Master/Slave features, worker file, shortcuts).
 * **Windows (VM)**: `build-msi.ps1` gates the configure output on the
-  AltAWR bridge being enabled and the worker import table being
-  system-DLL-only; `verify-install.ps1` runs the install/uninstall matrix;
-  the VM agent captures the interactive wizard, Start menu and GUI
-  screenshots; the installed worker is probed from the laptop over the
-  tunnel with `probe_worker.py`.
+  AltAWR bridge being enabled, on the **klu solver backend being compiled
+  in for both the GUI and the worker**, and the worker import table being
+  system-DLL-only; `verify-install.ps1` runs the install/uninstall matrix
+  and ends with the product **installed**; `tests-installed.ps1` is the
+  install-gated functional suite (worker GREETING protocol probe with the
+  §5.2 bare-probe liveness contract, qucsator_rf netlist smoke, ngspice
+  batch smoke, GUI start) — all steps execute the INSTALLED exes; the VM
+  agent captures the interactive wizard, Start menu and GUI screenshots
+  against the installed copy; the installed worker is probed from the
+  laptop over the tunnel with `probe_worker.py`.
+* **Not shippable, not a gate**: the runopt headless suite
+  (`altawr_runopt_test` et al.) is a build-tree ctest binary the MSI does
+  not install — it stays a Linux/cmake gate; on Windows the Run-dialog
+  behavior is covered by the agent's interactive pass against the
+  installed qucs-s.exe.
 
 ### Gate-flavor differences (gate.wxs vs msi.wxs)
 
@@ -172,20 +232,25 @@ VM window.
 ## 6. Running it on the VM (the one-window cycle)
 
 ```powershell
-# 0. sources: fork branch (public -> git clone) + altawr core (private ->
-#    scp a tarball from the laptop to C:\Work\AltAwr\altawr-core.tar.gz and
-#    extract with tar -xzf ... -C altawr-core --strip-components=1)
-git clone --recurse-submodules -b altawr/msi-packaging https://github.com/whetherharder/qucs_s.git C:\Work\AltAwr\qucs_s
+# 0. sources: fork branch (public -> git clone) + altawr core (pinned sha,
+#    shallow fetch from the private repo — see §2 discipline)
+git clone --recurse-submodules -b altawr/base https://github.com/whetherharder/qucs_s.git C:\Work\AltAwr\qucs_s
 
-# 1. toolchain (once; persists on the VM disk; no msys2/fork involved)
+# 1. toolchain (once; persists on the VM disk; no msys2/fork involved;
+#    also builds the vendored SuiteSparse KLU prefix C:\tools\suitesparse
+#    and installs ccache)
 powershell -ExecutionPolicy Bypass -File C:\Work\AltAwr\qucs_s\contrib\AltAWR-MSI\setup-toolchain.ps1 *> C:\Work\AltAwr\msi-evidence\setup-toolchain.log
 
-# 2. build + MSI
+# 2. build + MSI (ccache-cached; the first post-change build is cold,
+#    rebuilds are the fast incremental case)
 powershell -ExecutionPolicy Bypass -File C:\Work\AltAwr\qucs_s\contrib\AltAWR-MSI\build-msi.ps1 *> C:\Work\AltAwr\msi-evidence\build-msi.log
 
-# 3. verify (quiet matrix), then the agent does the interactive wizard +
-#    screenshots; the installed worker is probed from the laptop
+# 3. verify (quiet matrix; ends with the product installed), then the
+#    functional suite against the INSTALLED product, then the agent does
+#    the interactive wizard + screenshots; the installed worker is probed
+#    from the laptop
 powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\verify-install.ps1 -MsiPath C:\Work\AltAwr\msi-build\out\*.msi -GuiHoldSeconds 180
+powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\tests-installed.ps1 *> C:\Work\AltAwr\msi-evidence\tests-installed.log
 ```
 
 Artifacts (the MSI, logs, screenshots) are NOT committed; they go to
@@ -207,6 +272,10 @@ offline-bundle\
   cmake\cmake-4.5.1-windows-x86_64.zip
   ninja\ninja-win.zip
   dotnet\dotnet-sdk-8.0.428-win-x64.zip
+  ccache\ccache-4.14.4-windows-x86_64.zip  (pinned GitHub release; the
+                              offline-bundle-preferred zip of the compile
+                              cache — nothing else is fetched for KLU: the
+                              SuiteSparse sources are vendored in the fork)
   nuget\wix.4.0.6.nupkg            (dotnet tool install --add-source)
   nuget\wixtoolset.ui.wixext.4.0.6.nupkg  (wix reads NuGet.Config)
   ngspice-47_64.7z            consumed by build-msi.ps1 (46 was removed
@@ -228,4 +297,27 @@ python3 -m venv /tmp/aqt-venv && /tmp/aqt-venv/bin/pip install aqtinstall
 `setup-toolchain.ps1` prefers the bundle per component (idempotent
 "already present" checks unchanged; the aqt/mirror path stays as the
 fallback for anything missing from the bundle).
+
+## 8. Fast cached rebuild (ccache) — the «сборка пакета должна быть быстрая» requirement
+
+The VM build must include all current changes AND stay fast. The mechanism
+is the same one the Linux gates use (altawr PR #91: ccache + shared
+FetchContent):
+
+* `setup-toolchain.ps1` installs **ccache 4.14.4** (official Windows
+  x86_64 zip, offline-bundle preferred, machine PATH) and persists
+  `CCACHE_DIR=C:\Work\AltAwr\.ccache` as machine env — the cache lives on
+  persistent VM disk and is reused across builds, VM reboots and window
+  cycles.
+* `build-msi.ps1` passes
+  `-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache`
+  to **both** configures (the fork suite and the altawr worker) and prints
+  `ccache --show-stats` after the build (the evidence line for the
+  fast-rebuild property).
+* Cost profile: only the FIRST build after toolchain install (or after the
+  pinned core/fork sha changes) is cold; every rebuild reuses the cache —
+  the embedded `CI_VERSION` (fork hash) hashes into only the small set of
+  TUs that consume it, everything else hits.
+* ccache.exe is a native Windows binary (no msys2 runtime, nothing forks) —
+  broken-CPUID safe by construction, like the whole native kit.
 

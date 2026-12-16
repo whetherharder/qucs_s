@@ -18,6 +18,7 @@
 #        cmake\cmake-4.5.1-windows-x86_64.zip
 #        ninja\ninja-win.zip
 #        dotnet\dotnet-sdk-8.0.428-win-x64.zip
+#        ccache\ccache-4.14.4-windows-x86_64.zip
 #        nuget\wix.4.0.6.nupkg, nuget\wixtoolset.ui.wixext.4.0.6.nupkg
 #        ngspice-46_64.7z             consumed by build-msi.ps1
 #   2. DOWNLOAD (fallback): standalone aqt_x64.exe against a mirror LIST
@@ -43,6 +44,15 @@ $CMAKE_VER = "4.5.1"
 $NINJA_VER = "1.13.2"
 $DOTNET_VER = "8.0.428"
 $WIX_VER = "4.0.6"
+$CCACHE_VER = "4.14.4"
+# The SuiteSparse KLU set is NOT downloaded: it is vendored into the fork
+# (third-party\suitesparse next to this script — VENDOR-NOTE.md has the
+# pin/provenance). This variable is only the install prefix.
+$SSPrefix = "C:\tools\suitesparse"
+# Persistent compile cache for the fast MSI rebuild (build-msi.ps1 points
+# CMAKE_{C,CXX}_COMPILER_LAUNCHER at ccache; the dir survives VM reboots
+# and is reused across builds — only the first post-wave build is cold).
+$CcacheDir = "C:\Work\AltAwr\.ccache"
 $QtBases = @(
     "https://mirrors.tuna.tsinghua.edu.cn/qt/",
     "https://mirrors.bfsu.edu.cn/qt/",
@@ -118,6 +128,24 @@ if (-not (Test-Path "$NinjaDir\ninja.exe")) {
     New-Item -ItemType Directory -Force -Path $NinjaDir | Out-Null
     Expand-Archive (Join-Path $Tmp "ninja-win.zip") $NinjaDir -Force
 } else { Step "Ninja already present" }
+
+# ---- 2c. ccache zip (the fast-rebuild compile cache) ------------------------
+# Native Windows binary — no msys2 runtime, nothing forks (broken-CPUID safe).
+$CcacheDirTools = Join-Path $ToolsDir "ccache"
+if (-not (Test-Path "$CcacheDirTools\ccache.exe")) {
+    Get-FileOrBundle "ccache\ccache-$CCACHE_VER-windows-x86_64.zip" `
+        "https://github.com/ccache/ccache/releases/download/v$CCACHE_VER/ccache-$CCACHE_VER-windows-x86_64.zip" `
+        (Join-Path $Tmp "ccache-$CCACHE_VER-windows-x86_64.zip")
+    New-Item -ItemType Directory -Force -Path $CcacheDirTools | Out-Null
+    Step "expanding ccache $CCACHE_VER"
+    # the release zip nests everything under a versioned top-level dir
+    Remove-Item "$ToolsDir\ccache-tmp" -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive (Join-Path $Tmp "ccache-$CCACHE_VER-windows-x86_64.zip") "$ToolsDir\ccache-tmp" -Force
+    Copy-Item "$ToolsDir\ccache-tmp\ccache-$CCACHE_VER-windows-x86_64\ccache.exe" $CcacheDirTools -Force
+    Remove-Item "$ToolsDir\ccache-tmp" -Recurse -Force -ErrorAction SilentlyContinue
+} else { Step "ccache already present" }
+New-Item -ItemType Directory -Force -Path $CcacheDir | Out-Null
+[Environment]::SetEnvironmentVariable("CCACHE_DIR", $CcacheDir, "Machine")
 
 # ---- 3a. aqt standalone (needed only for the download path) ------------------
 $AqtExe = Join-Path $ToolsDir "aqt_x64.exe"
@@ -277,9 +305,38 @@ if (-not (Test-Path "$D2uDir\dos2unix.exe")) {
     }
 } else { Step "dos2unix already present" }
 
+# ---- 6. SuiteSparse KLU from the vendored fork tree (solver backend klu) ----
+# The `klu` MNA solver backend of the altawr core (S9/S sparse-default REV 2)
+# needs libklu + libbtf/libamd/libcolamd/libsuitesparseconfig. The sources
+# are VENDORED in the fork (third-party\suitesparse — unmodified SuiteSparse
+# 7.6.1 minimal set, VENDOR-NOTE.md) so nothing is fetched here: CMake builds
+# five static libs into C:\tools\suitesparse and build-msi.ps1 points
+# CMAKE_PREFIX_PATH at that prefix (the fork's and the core's find blocks
+# look for klu.h + libklu.a + the companions; static libs -> no extra DLLs
+# in the MSI payload). Idempotent: rebuilt only when libklu.a is missing.
+$SSSrc = Join-Path $PSScriptRoot "third-party\suitesparse"
+if (-not (Test-Path "$SSSrc\CMakeLists.txt")) {
+    throw "vendored SuiteSparse tree not found at $SSSrc (run from the fork's contrib\AltAWR-MSI)"
+}
+if (-not (Test-Path "$SSPrefix\lib\libklu.a")) {
+    Step "building vendored SuiteSparse KLU set -> $SSPrefix"
+    $SSBuild = "C:\Work\AltAwr\toolchain-dl\suitesparse-build"
+    Remove-Item $SSBuild -Recurse -Force -ErrorAction SilentlyContinue
+    & "$CmakeRoot\bin\cmake.exe" -S $SSSrc -B $SSBuild -G Ninja `
+        -DCMAKE_MAKE_PROGRAM="$NinjaDir\ninja.exe" `
+        -DCMAKE_BUILD_TYPE=Release `
+        -DCMAKE_INSTALL_PREFIX=$SSPrefix
+    if ($LASTEXITCODE -ne 0) { throw "suitesparse configure failed" }
+    & "$CmakeRoot\bin\cmake.exe" --build $SSBuild
+    if ($LASTEXITCODE -ne 0) { throw "suitesparse build failed" }
+    & "$CmakeRoot\bin\cmake.exe" --install $SSBuild
+    if ($LASTEXITCODE -ne 0) { throw "suitesparse install failed" }
+    Remove-Item $SSBuild -Recurse -Force -ErrorAction SilentlyContinue
+} else { Step "SuiteSparse KLU prefix already present ($SSPrefix)" }
+
 # ---- PATH (Machine, persisted for build-msi.ps1 and future shells) ------------
-$entries = @("$CmakeRoot\bin", $NinjaDir, $QtBin, $MingwBin, $DotnetDir,
-             "$env:USERPROFILE\.dotnet\tools",
+$entries = @("$CmakeRoot\bin", $NinjaDir, $CcacheDirTools, $QtBin, $MingwBin,
+             $DotnetDir, "$env:USERPROFILE\.dotnet\tools",
              $WfbDir, $GperfDir, $D2uDir)
 $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
 $added = @()
@@ -298,6 +355,9 @@ Write-Host "`n===== toolchain versions ====="
 & "$MingwBin\gcc.exe" --version | Select-Object -First 1
 & "$CmakeRoot\bin\cmake.exe" --version | Select-Object -First 1
 & "$NinjaDir\ninja.exe" --version
+& "$CcacheDirTools\ccache.exe" --version | Select-Object -First 1
+Write-Host "ccache dir: $CcacheDir"
+Write-Host "SuiteSparse KLU prefix: $SSPrefix"
 & "$QtBin\windeployqt.exe" --version
 & "$DotnetDir\dotnet.exe" --version
 & $wix --version

@@ -16,8 +16,14 @@
 #   7. quiet uninstall (msiexec /x)            -> exit 0, no leftovers
 #   8. reinstall (msiexec /i /qn)              -> exit 0 (upgrade path)
 #
+# Step 8 leaves the product INSTALLED on purpose: the functional validation
+# continues in tests-installed.ps1 (worker protocol probe, qucsator_rf +
+# ngspice smoke, GUI smoke) — the install-gated suite, always against
+# C:\Program Files\Qucs-S AltAWR\, never against the build tree.
+#
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File verify-install.ps1 -MsiPath <path.msi>
+#   powershell -ExecutionPolicy Bypass -File tests-installed.ps1 *> msi-evidence\tests-installed.log
 param(
     [Parameter(Mandatory = $true)][string]$MsiPath,
     [string]$InstallDir = "$env:ProgramFiles\Qucs-S AltAWR",
