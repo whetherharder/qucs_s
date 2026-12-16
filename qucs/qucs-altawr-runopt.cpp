@@ -580,21 +580,25 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
     *error = QStringLiteral("the worker count must be at least one");
     return false;
   }
-  // The solver backend of the run (sparse-default REV 2): "" = the runtime
-  // default chain; otherwise an exact registry name that must be compiled
-  // into this build (the named fail-fast lists the compiled-in registry and
-  // mirrors the core's evaluation-time error).
-  if(!request.solverBackend.isEmpty()) {
+  // The solver backend of the run (sparse-default REV 2): "" or "default"
+  // = the runtime default chain (klu > openblas > eigen > own over the
+  // compiled-in backends); otherwise an exact registry name that must be
+  // compiled into this build (the named fail-fast lists the compiled-in
+  // registry and mirrors the core's evaluation-time error).
+  if(!request.solverBackend.isEmpty() &&
+     request.solverBackend != QStringLiteral("default")) {
     const std::string name = request.solverBackend.toStdString();
     const auto backend = altawr::engine::solverBackendFromName(name);
-    if(!backend.has_value() ||
-       *backend == altawr::engine::SolverBackend::compiled_default) {
+    if(!backend.has_value()) {
       *error = QStringLiteral("the solver backend '%1' is not a registry "
                               "name (own, eigen, openblas, klu)")
                    .arg(request.solverBackend);
       return false;
     }
-    if(!altawr::engine::detail::solverBackendAvailable(*backend)) {
+    // The explicit compiled_default spelling behaves like "default" (the
+    // runtime chain); every named backend must be compiled in.
+    if(*backend != altawr::engine::SolverBackend::compiled_default &&
+       !altawr::engine::detail::solverBackendAvailable(*backend)) {
       QString compiledIn = QStringLiteral("own");
       for(const auto candidate :
           {altawr::engine::SolverBackend::eigen,
@@ -842,10 +846,11 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   config.workers = static_cast<std::size_t>(request.workers);
   config.freq_threads = static_cast<std::size_t>(request.freqThreads);
   // One solver backend for the whole run (sparse-default REV 2): the empty
-  // request value keeps the compiled_default runtime chain; an explicit
-  // registry name binds the run's engines to it (certification runs use
-  // "own").
-  if(!request.solverBackend.isEmpty()) {
+  // request value and "default" keep the compiled_default runtime chain; an
+  // explicit registry name binds the run's engines to it (certification
+  // runs use "own").
+  if(!request.solverBackend.isEmpty() &&
+     request.solverBackend != QStringLiteral("default")) {
     config.solver_backend =
         *altawr::engine::solverBackendFromName(
             request.solverBackend.toStdString());
