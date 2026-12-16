@@ -225,6 +225,7 @@ def emit_gate(args, dirs, comps, kids):
           q(os.path.abspath(icon_src)))
         a('    <Property Id="ARPPRODUCTICON" Value="qucs.ico"/>')
     a('    <Property Id="ARPHELPLINK" Value=%s/>' % q(HELP_LINK))
+    a('    <Property Id="ARPINSTALLLOCATION" Value="INSTALLFOLDER"/>')
     a('    <Directory Id="TARGETDIR" Name="SourceDir">')
     a('      <Directory Id="ProgramFiles64Folder">')
     a('        <Directory Id="INSTALLFOLDER" Name=%s>' %
@@ -296,6 +297,12 @@ def emit_msi(args, dirs, comps, kids, icon_source):
         a('    <Property Id="ARPPRODUCTICON" Value="qucs.ico"/>')
     a('    <Property Id="ARPHELPLINK" Value=%s/>' % q(HELP_LINK))
     a('    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER"/>')
+    # the WixUI dialog set ships a built-in sample RTF; without this the
+    # wizard's license page shows Lorem Ipsum. misc/gpl.rtf is part of the
+    # upstream misc payload (contrib/InnoSetup/misc).
+    if icon_source:
+        a('    <ui:WixUILicenseRtf LicenseFile="misc/gpl.rtf"/>')
+    a('    <Property Id="ARPINSTALLLOCATION" Value="INSTALLFOLDER"/>')
     a('    <StandardDirectory Id="ProgramFiles64Folder">')
     a('      <Directory Id="INSTALLFOLDER" Name=%s>' %
       q(args.install_dir_name))

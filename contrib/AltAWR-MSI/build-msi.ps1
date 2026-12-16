@@ -1,4 +1,4 @@
-# build-msi.ps1 — build the Qucs-S AltAWR MSI on Windows (altawr-win-dev)
+﻿# build-msi.ps1 — build the Qucs-S AltAWR MSI on Windows (altawr-win-dev)
 # with the NATIVE toolchain installed by setup-toolchain.ps1: Qt's paired
 # MinGW-w64 13.1.0 compiler + Qt 6.9.3 win64_mingw (aqt kit), CMake/Ninja
 # zips, WiX v4 dotnet tool. No MSYS2/pacman/bash anywhere — the VM's
