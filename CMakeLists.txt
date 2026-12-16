@@ -129,6 +129,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-export.cpp
     qucs/qucs-altawr-goalvis.cpp
     qucs/qucs-altawr-monitor.cpp
     qucs/qucs-altawr-optsetup.cpp
@@ -159,6 +160,17 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/emp_patcher/emp_patcher.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/e2e_core.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/opt_checkpoint.cpp"
+    # The remote worker stack (parallel-remote GUI slice): the control-side
+    # transport, protocol, circuit codec and RemoteBackend — the same four
+    # sources the altawr repository's altawr_remote library compiles
+    # (worker_server/worker_main stay worker-daemon side and are not part
+    # of the GUI). The Run dialog's remote-worker section binds
+    # E2eConfig::remote_backend_factory through these and reuses the
+    # RemoteBackend constructor as its GREETING connect probe.
+    "${ALTAWR_CORE_DIR}/src/remote/socket.cpp"
+    "${ALTAWR_CORE_DIR}/src/remote/protocol.cpp"
+    "${ALTAWR_CORE_DIR}/src/remote/circuit_codec.cpp"
+    "${ALTAWR_CORE_DIR}/src/remote/remote_backend.cpp"
   )
   target_include_directories(qucs_altawr_bridge PUBLIC
       "${ALTAWR_CORE_DIR}/src"
@@ -358,6 +370,11 @@ inline constexpr std::string_view kAwrExprGrammar =
         ALTAWR_PAGMO_SOURCE_COMMIT="${ALTAWR_PAGMO_COMMIT}")
     target_link_libraries(qucs_altawr_bridge PUBLIC pagmo Boost::serialization TBB::tbb)
   endif()
+  # WinSock2 is the Windows transport of src/remote/socket.cpp (the same
+  # rule the altawr repository's altawr_remote target applies).
+  if(WIN32)
+    target_link_libraries(qucs_altawr_bridge PUBLIC ws2_32)
+  endif()
   # plain signature: qucs/CMakeLists.txt links qucs-s with the plain form
   target_link_libraries(qucs-s qucs_altawr_bridge)
   # The results view hosts the native diagram classes of the qucs-s target
@@ -491,6 +508,31 @@ inline constexpr std::string_view kAwrExprGrammar =
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
         PROPERTIES COMPILE_OPTIONS "-w")
+  endif()
+
+  # Headless proof of the "Save as -> AltAWR session..." export (the G5
+  # bundle): the golden ind-l ring session of the G5 acceptance
+  # (results/g5-awr-ring-20261216) exports a patched .emp byte-identical to
+  # the certified golden ind-l.opt.emp, the checkpoint copy is
+  # byte-identical, the manifest names the members with digests and the
+  # '5' -> '1' nH patch step, and the fail-fasts (missing/stale checkpoint,
+  # missing .emp, manifest suffix, overwrite) leave no partial bundles.
+  add_executable(altawr_export_test test/altawr/altawr_export_test.cpp)
+  target_include_directories(altawr_export_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs" "${ALTAWR_CORE_DIR}/src")
+  target_compile_features(altawr_export_test PUBLIC cxx_std_17)
+  target_link_libraries(altawr_export_test PRIVATE qucs_altawr_bridge)
+  add_test(NAME altawr_export_test
+      COMMAND altawr_export_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/indl_runopt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/ind-l.emp"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/ind-l.opt.emp"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/indl_runopt.sch.altawr.optstate.json"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch")
+  if(NOT MSVC)
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_export_test.cpp"
+        PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
   endif()
   message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
 else()

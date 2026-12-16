@@ -30,6 +30,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <functional>
 
 #include <tools/opt_checkpoint.hpp>
@@ -209,6 +210,24 @@ struct AltawrRunoptRequest {
   QList<quint64> archPopSizes;  // empty = the default 20 per island
   quint64 archSeed = 0;         // archipelago master seed
   quint64 pagmoSeed = 0;        // sga/sade/de1220 master seed (32-bit range)
+  // The remote worker dispatch (parallel-remote GUI slice, architecture
+  // section 5.2): disabled by default — the core's remote_backend_factory
+  // stays unset and every algorithm runs its byte-identical local path.
+  // Enabled with a non-empty endpoint list binds the run onto
+  // altawr::remote::makeRemoteBackendFactory(endpoints, options) exactly
+  // like the refbench CLI --remote path (the e2e core honors the factory
+  // for the multistart/archipelago executor algorithms; the run token
+  // follows the CLI convention: the run id, "qucs-s-runopt").
+  bool remoteEnabled = false;
+  QStringList remoteEndpoints;  // "host:port" rows, Endpoint::parse spellings
+  // The resume provenance chain (algorithm-composable Continue, the W-A
+  // core's E2eConfig::algo_chain contract): the checkpoint's recorded chain
+  // when present, else the single recorded algorithm — seeded only by
+  // altawrRequestFromCheckpoint (the Continue flow). Empty for fresh runs
+  // (the core field stays unset: byte-identical legacy behavior). Pure
+  // provenance: runE2e appends the resumed run's algorithm, so the resumed
+  // summary and the next checkpoint record the whole execution order.
+  QStringList resumeAlgoChain;
   // The live monitoring configuration (run-monitor extension); disabled by
   // default (zero overhead: no core monitor callback is set).
   AltawrMonitorSetup monitor;
@@ -219,10 +238,22 @@ struct AltawrRunoptRequest {
 // configuration slice): worker/frequency-thread positivity and the P_total
 // rule (freq_threads <= workers on the executor algorithms), the multistart
 // k/local-algorithm set, the archipelago island/generation/local-algorithm/
-// population-list rules, the 32-bit pagmo seed range and the monitoring
-// setup. Pure; shared by the dialog and the orchestration.
+// population-list rules, the 32-bit pagmo seed range, the remote-worker
+// section (enabled implies at least one endpoint; every endpoint parses as
+// host:port) and the monitoring setup. Pure; shared by the dialog and the
+// orchestration.
 bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
                                   QString* error);
+
+// Validates the remote-worker endpoint list: every entry must parse as
+// host:port (the core Endpoint::parse rules: IPv6 literals bracketed, an
+// empty host defaults to loopback, a numeric port). Returns false with a
+// named error on the first malformed entry; an empty list is NOT an error
+// here (the enabled-implies-non-empty rule lives in the request validation,
+// where it belongs contextually). Pure; shared by the request validation,
+// the persisted-state loading and the dialog's probe.
+bool altawrValidateRemoteEndpoints(const QStringList& endpoints,
+                                   QString* error);
 
 // One schematic value the run wants to replace: the full AltawrValueUpdate
 // of the import-back plan (component name, property name and position, the

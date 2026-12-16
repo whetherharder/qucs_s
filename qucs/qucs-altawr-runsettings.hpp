@@ -28,6 +28,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 class QSettings;
@@ -62,6 +63,14 @@ struct AltawrRunSettings {
   // application state; a stored explicit name that this build does not
   // compile fails the named request validation (never silently swapped).
   QString solverBackend = QStringLiteral("default");
+  // The remote-worker section (parallel-remote GUI slice): disabled by
+  // default. Stored additively (every key OPTIONAL on load: an absent key
+  // keeps this default, so pre-slice stored states load unchanged). The
+  // endpoint rows are "host:port" spellings; their format is validated only
+  // when the section is enabled — a disabled section is never consumed, so
+  // work-in-progress rows stay inert.
+  bool remoteEnabled = false;
+  QStringList remoteEndpoints;
   AltawrMonitorSetup monitor;
 };
 

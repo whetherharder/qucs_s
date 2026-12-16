@@ -70,6 +70,9 @@
 
 #include "engine/detail/solver_backend.hpp"
 #include "engine/solver_backend.hpp"
+#include "remote/protocol.hpp"
+#include "remote/remote_backend.hpp"
+#include "remote/socket.hpp"
 
 #include "qucs-altawr-runsettings.hpp"
 
@@ -80,6 +83,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QEventLoop>
+#include <QThread>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -240,7 +244,9 @@ void runHappyPath(const QString& schPath)
   request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
 
   AltawrRunoptReport report;
-  check(altawrRunOptimization(request, &report, &error),
+  const bool runOk =
+      altawrRunOptimization(request, &report, &error);
+  check(runOk,
         "the one-click run succeeds: " + error.toStdString());
   if(failures != 0) return;
 
@@ -414,9 +420,10 @@ void runBudgetTerminated(const QString& schPath)
   request.maxEvals = 1;
 
   AltawrRunoptReport report;
-  check(altawrRunOptimization(request, &report, &error),
-        "the budget-terminated run returns cleanly: " +
-            error.toStdString());
+  const bool runOk =
+      altawrRunOptimization(request, &report, &error);
+  check(runOk,
+        "the budget-terminated run returns cleanly: " + error.toStdString());
   check(report.evaluations == 1, "exactly one evaluation was made");
   check(report.termination == QLatin1String("budget_exhausted"),
         "the termination reason is budget_exhausted");
@@ -777,7 +784,9 @@ void runEditedGrid(const QString& schPath)
   request.algorithm = AltawrRunoptAlgorithm::Grid;
 
   AltawrRunoptReport report;
-  check(altawrRunOptimization(request, &report, &error),
+  const bool runOk =
+      altawrRunOptimization(request, &report, &error);
+  check(runOk,
         "the edited-grid run succeeds: " + error.toStdString());
   check(report.bestCost <= report.initialCost,
         "the edited-grid run cost does not increase");
@@ -821,7 +830,9 @@ void runMultiGoal(const QString& schPath)
   request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
 
   AltawrRunoptReport report;
-  check(altawrRunOptimization(request, &report, &error),
+  const bool runOk =
+      altawrRunOptimization(request, &report, &error);
+  check(runOk,
         "the three-goal run succeeds: " + error.toStdString());
   if(failures != 0) return;
 
@@ -1437,7 +1448,9 @@ void runStaleCheckpointFailFasts(const QString& schPath)
   request.algorithm = AltawrRunoptAlgorithm::Grid;
   request.maxEvals = 1;
   AltawrRunoptReport report;
-  check(altawrRunOptimization(request, &report, &error),
+  const bool runOk =
+      altawrRunOptimization(request, &report, &error);
+  check(runOk,
         "stale: the budget run returns cleanly");
   QString writeError;
   check(altawrWriteRunCheckpoint(workPath, request, preflight, report, 0,
@@ -1827,8 +1840,7 @@ void runOptSetupSixMeasurementKinds()
 
   AltawrRunSettings parsed;
   check(altawrParseOptSetup(patched, &parsed, &error),
-        "all six certified measurement spellings parse: " +
-            error.toStdString());
+        "all six certified measurement spellings parse: " + error.toStdString());
   if(parsed.goals.size() != 6) {
     check(parsed.goals.size() == 6, "the six-kind parse carries six goals");
     return;
@@ -2723,7 +2735,8 @@ void runMonitorLiveRunThrough(const QString& runoptPath)
       };
   AltawrRunoptReport report;
   QString error;
-  check(altawrRunOptimization(request, &report, &error, {}, sink),
+  const bool liveOk = altawrRunOptimization(request, &report, &error, {}, sink);
+  check(liveOk,
         "monitor live: the monitored run succeeds: " + error.toStdString());
   check(publishes >= 2,
         "monitor live: the throttle publishes during the run (got " +
@@ -3248,7 +3261,12 @@ void runAcceptanceDryRun(const QString& runoptPath)
       };
   AltawrRunoptReport report;
   QString error;
-  check(altawrRunOptimization(request, &report, &error, {}, sink),
+  // Capture the outcome BEFORE building the message: argument evaluation
+  // order is unspecified, so an inline call may leave the message holding
+  // the PRE-call (empty) error.
+  const bool monitoredOk =
+      altawrRunOptimization(request, &report, &error, {}, sink);
+  check(monitoredOk,
         "acceptance: the monitored run succeeds: " + error.toStdString());
   check(snapshots.size() == static_cast<int>(report.evaluations) + 1,
         "acceptance: K=1 publishes at every commit plus one flush (got " +
@@ -3414,6 +3432,447 @@ void runAcceptanceDryRun(const QString& runoptPath)
         "costs");
 }
 
+// --------------------------------------------------------------
+// The remote-worker section (parallel-remote GUI slice): the persisted
+// state (QSettings map + per-project optsetup), the dialog round trip, the
+// named fail-fasts, the greeting probe against a mock worker listener and
+// the E2eConfig remote_backend_factory binding (the dead-endpoint run
+// fail-fast + the byte-identical disabled run).
+
+void runRemoteSettingsPersistence()
+{
+  // The round trip: enabled with endpoints stores and loads exactly. The
+  // rest of the state (the grid, a goal row) must be valid — the loader
+  // validates the whole stored map.
+  AltawrRunSettings stored;
+  stored.gridStartHz = 100.0e6;
+  stored.gridStopHz = 1000.0e6;
+  stored.gridPoints = 91;
+  stored.goals.append(defaultGoal());
+  stored.remoteEnabled = true;
+  stored.remoteEndpoints = {QStringLiteral("127.0.0.1:9001"),
+                            QStringLiteral("[::1]:9002"),
+                            QStringLiteral("worker.example:31415")};
+  const QVariantMap map = altawrRunSettingsToMap(stored);
+  AltawrRunSettings loaded;
+  QString error;
+  check(altawrRunSettingsFromMap(map, &loaded, &error),
+        "remote settings: the enabled round trip loads: " +
+            error.toStdString());
+  check(loaded.remoteEnabled && loaded.remoteEndpoints == stored.remoteEndpoints,
+        "remote settings: the enabled round trip preserves the toggle and "
+        "the endpoint rows");
+
+  // A disabled state with work-in-progress rows loads untouched (the
+  // section is inert while disabled).
+  AltawrRunSettings disabled = stored;
+  disabled.remoteEnabled = false;
+  disabled.remoteEndpoints = {QStringLiteral("not-an-endpoint")};
+  QString disabledError;
+  check(altawrRunSettingsFromMap(altawrRunSettingsToMap(disabled), &loaded,
+                                 &disabledError),
+        "remote settings: a disabled state with unvalidated rows loads "
+        "(the section is inert): " + disabledError.toStdString());
+  check(!loaded.remoteEnabled &&
+            loaded.remoteEndpoints == disabled.remoteEndpoints,
+        "remote settings: the disabled state keeps its rows verbatim");
+
+  // Pre-slice backward compat: a stored map without the remote keys loads
+  // with the certified defaults (disabled, no endpoints).
+  QVariantMap preSlice = altawrRunSettingsToMap(stored);
+  preSlice.remove(QStringLiteral("remoteEnabled"));
+  preSlice.remove(QStringLiteral("remoteEndpoints"));
+  QString compatError;
+  check(altawrRunSettingsFromMap(preSlice, &loaded, &compatError),
+        "remote settings: a pre-slice stored state loads unchanged: " +
+            compatError.toStdString());
+  check(!loaded.remoteEnabled && loaded.remoteEndpoints.isEmpty(),
+        "remote settings: the pre-slice state keeps the disabled/local "
+        "defaults");
+
+  // The named fail-fasts of the enabled state.
+  auto checkRejected = [&](const QVariantMap& broken,
+                           const std::string& needle,
+                           const std::string& what) {
+    AltawrRunSettings rejected;
+    QString rejectError;
+    check(!altawrRunSettingsFromMap(broken, &rejected, &rejectError),
+          what + ": the load fails");
+    checkContains(rejectError, needle, what + ": the error is named");
+  };
+  {
+    QVariantMap noEndpoints = map;
+    noEndpoints.insert(QStringLiteral("remoteEndpoints"), QVariantList());
+    checkRejected(noEndpoints, "carries no endpoint",
+                  "remote settings: enabled with no endpoints");
+  }
+  {
+    QVariantMap badFormat = map;
+    badFormat.insert(QStringLiteral("remoteEndpoints"),
+                     QVariantList{QStringLiteral("127.0.0.1")});
+    checkRejected(badFormat, "host:port",
+                  "remote settings: an endpoint without a port");
+  }
+  {
+    QVariantMap badType = map;
+    badType.insert(QStringLiteral("remoteEndpoints"),
+                   QVariantList{QStringLiteral("")});
+    checkRejected(badType, "host:port",
+                  "remote settings: an empty endpoint row");
+  }
+
+  // The request-level validation mirrors the same rules.
+  AltawrRunoptRequest request;
+  request.algorithm = AltawrRunoptAlgorithm::Multistart;
+  QString requestError;
+  request.remoteEnabled = true;
+  check(!altawrValidateParallelConfig(request, &requestError),
+        "remote settings: the request validation rejects enabled+empty");
+  checkContains(requestError, "no worker endpoint",
+                "remote settings: the request error names the empty list");
+  request.remoteEndpoints = {QStringLiteral("host:")};
+  check(!altawrValidateParallelConfig(request, &requestError),
+        "remote settings: the request validation rejects a bad endpoint");
+  checkContains(requestError, "host:",
+                "remote settings: the request error names the endpoint");
+  request.remoteEndpoints = {QStringLiteral("127.0.0.1:9001")};
+  check(altawrValidateParallelConfig(request, &requestError),
+        "remote settings: a valid enabled request validates: " +
+            requestError.toStdString());
+
+  // The QSettings round trip (the application-scope last-used state).
+  QTemporaryDir directory;
+  check(directory.isValid(),
+        "remote settings: the QSettings temporary directory is valid");
+  if(directory.isValid()) {
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")),
+                       QSettings::IniFormat);
+    altawrStoreRunSettings(settings, stored);
+    AltawrRunSettings qLoaded;
+    QString qError;
+    check(altawrLoadRunSettings(settings, &qLoaded, &qError),
+          "remote settings: the QSettings round trip loads: " +
+              qError.toStdString());
+    check(qLoaded.remoteEnabled &&
+              qLoaded.remoteEndpoints == stored.remoteEndpoints,
+          "remote settings: the QSettings round trip preserves the section");
+  }
+}
+
+void runRemoteOptSetupRoundTrip()
+{
+  AltawrRunSettings state;
+  state.gridStartHz = 100.0e6;
+  state.gridStopHz = 1000.0e6;
+  state.gridPoints = 91;
+  state.goals.append(defaultGoal());
+  state.remoteEnabled = true;
+  state.remoteEndpoints = {QStringLiteral("127.0.0.1:9001"),
+                           QStringLiteral("worker.example:31415")};
+  std::string text;
+  QString error;
+  check(altawrSerializeOptSetup(state, &text, &error),
+        "remote optsetup: the serialization succeeds: " + error.toStdString());
+  check(text.find("\"remote_workers\"") != std::string::npos,
+        "remote optsetup: the serialized text carries the remote_workers "
+        "member");
+  AltawrRunSettings parsed;
+  check(altawrParseOptSetup(text, &parsed, &error),
+        "remote optsetup: the parse succeeds: " + error.toStdString());
+  check(parsed.remoteEnabled &&
+            parsed.remoteEndpoints == state.remoteEndpoints,
+        "remote optsetup: the round trip preserves the section");
+  // Byte stability: serialize(parse(serialize(x))) == serialize(x).
+  std::string again;
+  check(altawrSerializeOptSetup(parsed, &again, &error),
+        "remote optsetup: the re-serialization succeeds");
+  check(again == text, "remote optsetup: the serialization is byte-stable");
+
+  // Pre-slice compat: a setup file without the remote_workers member loads
+  // with the disabled/local defaults (the file below is the byte-stable
+  // pre-slice shape: the member stripped from the serialized text).
+  const std::string needle = "\"remote_workers\": {\"enabled\": true, "
+                             "\"endpoints\": [\"127.0.0.1:9001\", "
+                             "\"worker.example:31415\"]},\n";
+  const auto position = text.find(needle);
+  check(position != std::string::npos,
+        "remote optsetup: the stripped member is locatable verbatim");
+  if(position != std::string::npos) {
+    std::string preSlice = text;
+    preSlice.erase(position, needle.size());
+    AltawrRunSettings compat;
+    QString compatError;
+    check(altawrParseOptSetup(preSlice, &compat, &compatError),
+          "remote optsetup: a pre-slice setup file loads unchanged: " +
+              compatError.toStdString());
+    check(!compat.remoteEnabled && compat.remoteEndpoints.isEmpty(),
+          "remote optsetup: the pre-slice setup keeps the disabled/local "
+          "defaults");
+  }
+
+  // The enabled-but-empty member fails named.
+  AltawrRunSettings empty;
+  empty.gridStartHz = 100.0e6;
+  empty.gridStopHz = 1000.0e6;
+  empty.gridPoints = 91;
+  empty.goals.append(defaultGoal());
+  empty.remoteEnabled = true;
+  std::string emptyText;
+  QString emptyError;
+  check(!altawrSerializeOptSetup(empty, &emptyText, &emptyError),
+        "remote optsetup: enabled with no endpoints refuses to serialize");
+  checkContains(emptyError, "no worker endpoint",
+                "remote optsetup: the refusal is named");
+
+  // A malformed endpoint spelling inside the file fails named on store.
+  AltawrRunSettings bad;
+  bad.gridStartHz = 100.0e6;
+  bad.gridStopHz = 1000.0e6;
+  bad.gridPoints = 91;
+  bad.goals.append(defaultGoal());
+  bad.remoteEnabled = true;
+  bad.remoteEndpoints = {QStringLiteral("just-a-host")};
+  std::string badText;
+  QString badError;
+  check(!altawrSerializeOptSetup(bad, &badText, &badError),
+        "remote optsetup: the bad endpoint refuses to serialize");
+  checkContains(badError, "host:port",
+                "remote optsetup: the refusal names the spelling");
+}
+
+void runRemoteDialogRoundTrip(const QString& runoptPath)
+{
+  AltawrRunoptPreflight preflight;
+  QString preflightError;
+  check(altawrPreflightRunopt(readText(runoptPath),
+                              QLatin1String(RunoptFixtureName),
+                              &preflight, &preflightError),
+        "remote dialog: the pre-flight succeeds: " +
+            preflightError.toStdString());
+  if(failures != 0) return;
+  AltawrRunDialog dialog(preflight);
+  auto* check2 = dialog.findChild<QCheckBox*>(
+      QStringLiteral("altawrRemoteCheck"));
+  auto* table = dialog.findChild<QTableWidget*>(
+      QStringLiteral("altawrRemoteEndpointsTable"));
+  check(check2 != nullptr, "remote dialog: the toggle exists");
+  check(table != nullptr,
+        "remote dialog: the endpoint table exists");
+  if(!check2 || !table) return;
+  check(table->columnCount() == 2,
+        "remote dialog: the table has the endpoint and status columns");
+  check(table->rowCount() == 1,
+        "remote dialog: the table starts with one editable row");
+  check(!check2->isChecked(),
+        "remote dialog: the section starts disabled (local execution "
+        "exactly as before)");
+  auto* probeButton = dialog.findChild<QPushButton*>(
+      QStringLiteral("altawrRemoteProbe"));
+  auto* addButton = dialog.findChild<QPushButton*>(
+      QStringLiteral("altawrRemoteEndpointAdd"));
+  check(probeButton != nullptr && addButton != nullptr,
+        "remote dialog: the check and add buttons exist");
+  if(probeButton && addButton) {
+    check(!probeButton->isEnabled() && !addButton->isEnabled(),
+          "remote dialog: the section controls are disabled while the "
+          "toggle is off");
+  }
+
+  // The enabled round trip: applySettings fills the toggle and the rows;
+  // collectSettings reads exactly that state (validation ran beforehand).
+  AltawrRunSettings stored;
+  stored.goals.append(defaultGoal());
+  stored.remoteEnabled = true;
+  stored.remoteEndpoints = {QStringLiteral("127.0.0.1:9001"),
+                            QStringLiteral("[::1]:9002")};
+  dialog.applySettings(stored);
+  check(check2->isChecked(), "remote dialog: applySettings enables the "
+                             "toggle");
+  check(table->rowCount() == 2,
+        "remote dialog: applySettings rebuilds the endpoint rows");
+  check(table->item(1, 0)->text() == QLatin1String("[::1]:9002"),
+        "remote dialog: the endpoint rows carry the stored spellings");
+  const AltawrRunSettings collected = dialog.collectSettings();
+  check(collected.remoteEnabled &&
+            collected.remoteEndpoints == stored.remoteEndpoints,
+        "remote dialog: collectSettings reads the section back");
+
+  // The request carries the same fields (fillRequest).
+  AltawrRunoptRequest request;
+  dialog.fillRequest(&request);
+  check(request.remoteEnabled &&
+            request.remoteEndpoints == stored.remoteEndpoints,
+        "remote dialog: fillRequest maps the section onto the request");
+
+  // Disabled with endpoint rows: collectSettings keeps the rows, the
+  // validation is inert.
+  stored.remoteEnabled = false;
+  stored.remoteEndpoints = {QStringLiteral("127.0.0.1:9001"), QString()};
+  dialog.applySettings(stored);
+  AltawrRunSettings disabledCollected = dialog.collectSettings();
+  check(!disabledCollected.remoteEnabled &&
+            disabledCollected.remoteEndpoints ==
+                QStringList{QStringLiteral("127.0.0.1:9001")},
+        "remote dialog: the disabled section keeps its non-empty rows and "
+        "drops the empty one");
+}
+
+// The mock worker listener: serves exactly one GREETING frame per
+// connection (the requested payload), then closes.
+void serveGreetingOnce(altawr::remote::TcpListener* listener,
+                       const std::string& greetingPayload)
+{
+  altawr::remote::TcpSocket socket = listener->accept();
+  altawr::remote::sendFrame(socket, altawr::remote::FrameType::greeting,
+                            greetingPayload);
+}
+
+void runRemoteEndpointProbe()
+{
+  AltawrRunoptPreflight preflight;
+  preflight.gridStartHz = 100e6;
+  preflight.gridStopHz = 1e9;
+  preflight.gridPoints = 91;
+  AltawrRunDialog dialog(preflight);
+
+  auto* check2 = dialog.findChild<QCheckBox*>(
+      QStringLiteral("altawrRemoteCheck"));
+  auto* table = dialog.findChild<QTableWidget*>(
+      QStringLiteral("altawrRemoteEndpointsTable"));
+  auto* probeButton = dialog.findChild<QPushButton*>(
+      QStringLiteral("altawrRemoteProbe"));
+  if(!check2 || !table || !probeButton) {
+    check(false, "remote probe: the section widgets exist");
+    return;
+  }
+
+  // A live mock worker: one valid greeting on 127.0.0.1:<ephemeral>.
+  altawr::remote::TcpListener listener(
+      altawr::remote::Endpoint{"127.0.0.1", "0"});
+  const altawr::remote::Endpoint bound = listener.boundEndpoint();
+  const QString liveEndpoint =
+      QStringLiteral("%1:%2").arg(QLatin1String(bound.host.c_str()),
+                                  QLatin1String(bound.service.c_str()));
+  altawr::remote::Greeting greeting;
+  greeting.worker_label = "mock-worker";
+  const std::string greetingPayload = altawr::remote::encodeGreeting(greeting);
+  bool served = false;
+  QThread* server = QThread::create([&]() {
+    serveGreetingOnce(&listener, greetingPayload);
+    served = true;
+  });
+  // NOT deleteLater-connected: this thread is joined explicitly below, and
+  // a queued deleteDuring the probe's event loop would free the object
+  // under server->wait().
+  server->start();
+
+  check2->setChecked(true);
+  table->item(0, 0)->setText(liveEndpoint);
+  QMetaObject::invokeMethod(&dialog, "slotProbeRemoteWorkers");
+  // The flight lands within a few seconds (loopback connect + greeting);
+  // the button returns to "Check" when it does.
+  const auto probeFinished = [&]() {
+    return probeButton->text() == QLatin1String("Check") &&
+           table->item(0, 1) != nullptr &&
+           table->item(0, 1)->text().startsWith(QLatin1String("OK"));
+  };
+  QEventLoop loop;
+  QTimer timeout;
+  timeout.setSingleShot(true);
+  QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+  timeout.start(10000);
+  while(!probeFinished() && timeout.isActive()) {
+    loop.processEvents(QEventLoop::AllEvents, 50);
+  }
+  check(timeout.isActive(), "remote probe: the flight completes in time");
+  check(table->item(0, 1) != nullptr &&
+            table->item(0, 1)->text().startsWith(QLatin1String("OK")),
+        "remote probe: the live endpoint reports OK (got: " +
+            (table->item(0, 1) != nullptr
+                 ? table->item(0, 1)->text().toStdString()
+                 : std::string("<none>")) + ")");
+  if(server) {
+    server->wait(5000);
+    delete server; // joined above; not deleteLater-connected
+    server = nullptr;
+  }
+  check(served, "remote probe: the mock worker served its greeting");
+
+  // A dead endpoint reports the named FAIL inline.
+  table->item(0, 0)->setText(QStringLiteral("127.0.0.1:1"));
+  table->item(0, 1)->setText(QString());
+  QMetaObject::invokeMethod(&dialog, "slotProbeRemoteWorkers");
+  QEventLoop deadLoop;
+  QTimer deadTimeout;
+  deadTimeout.setSingleShot(true);
+  QObject::connect(&deadTimeout, &QTimer::timeout, &deadLoop,
+                   &QEventLoop::quit);
+  deadTimeout.start(30000);
+  const auto deadProbeFinished = [&]() {
+    return probeButton->text() == QLatin1String("Check") &&
+        table->item(0, 1) != nullptr &&
+        table->item(0, 1)->text().startsWith(QLatin1String("FAIL"));
+  };
+  while(!deadProbeFinished() && deadTimeout.isActive()) {
+    deadLoop.processEvents(QEventLoop::AllEvents, 50);
+  }
+  check(deadTimeout.isActive(),
+        "remote probe: the dead-endpoint flight completes in time");
+  check(deadProbeFinished(),
+        "remote probe: the dead endpoint reports FAIL inline (got: " +
+            (table->item(0, 1) != nullptr
+                 ? table->item(0, 1)->text().toStdString()
+                 : std::string("<none>")) + ")");
+}
+
+#if defined(ALTAWR_WITH_NLOPT)
+// The E2eConfig binding: an enabled section with an unreachable endpoint
+// fails the run at executor construction (the factory handshake), naming
+// the endpoint; the disabled section runs byte-identically to the pre-slice
+// behavior (zero behavior change when the toggle is off).
+void runRemoteFactoryBinding(const QString& schPath)
+{
+  const QString schText = readText(schPath);
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt.sch"),
+                              &preflight, &error),
+        "remote binding: the pre-flight succeeds");
+  if(failures != 0) return;
+
+  AltawrRunoptRequest deadRequest;
+  deadRequest.schematicPath = schPath;
+  deadRequest.schematicText = schText;
+  deadRequest.gridStartHz = preflight.gridStartHz;
+  deadRequest.gridStopHz = preflight.gridStopHz;
+  deadRequest.gridPoints = preflight.gridPoints;
+  deadRequest.goals.append(defaultGoal());
+  deadRequest.algorithm = AltawrRunoptAlgorithm::Multistart;
+  deadRequest.maxEvals = 4;
+  deadRequest.remoteEnabled = true;
+  deadRequest.remoteEndpoints = {QStringLiteral("127.0.0.1:1")};
+  AltawrRunoptReport ignored;
+  QString deadError;
+  check(!altawrRunOptimization(deadRequest, &ignored, &deadError),
+        "remote binding: the run with an unreachable worker fails fast");
+  checkContains(deadError, "127.0.0.1:1",
+                "remote binding: the failure names the endpoint");
+
+  // The same configuration with the toggle OFF runs exactly as before
+  // (the endpoints are inert).
+  AltawrRunoptRequest localRequest = deadRequest;
+  localRequest.remoteEnabled = false;
+  localRequest.maxEvals = 4;
+  AltawrRunoptReport localReport;
+  QString localError;
+  check(altawrRunOptimization(localRequest, &localReport, &localError),
+        "remote binding: the disabled section runs like the pre-slice "
+        "behavior: " + localError.toStdString());
+  check(localReport.termination == QLatin1String("budget_exhausted"),
+        "remote binding: the disabled run terminates normally");
+}
+#endif
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -3451,6 +3910,13 @@ int main(int argc, char* argv[])
   runStopMidwayCheckpointResume(runoptPath);
   runStaleCheckpointFailFasts(runoptPath);
   runSettingsPersistenceRoundTrip();
+  runRemoteSettingsPersistence();
+  runRemoteOptSetupRoundTrip();
+  runRemoteDialogRoundTrip(runoptPath);
+  runRemoteEndpointProbe();
+#if defined(ALTAWR_WITH_NLOPT)
+  runRemoteFactoryBinding(runoptPath);
+#endif
   runOptSetupRoundTrip();
   runOptSetupSixMeasurementKinds();
   runOptSetupFailFasts();

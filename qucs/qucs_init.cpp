@@ -409,6 +409,26 @@ void QucsApp::initActions() {
       "session only"));
   connect(fileAltawrResults, &QAction::triggered, this,
           &QucsApp::slotAltawrShowResults);
+
+  // The "Export session for AWR" as a SAVE AS VARIANT (the user
+  // requirement: the export must be a variant of Save As, not a standalone
+  // button): the entry lives in the File -> Save as submenu next to the
+  // stock "Save as..." (see the menu assembly below) and writes the
+  // stopped-run bundle (checkpoint + certified-patched .emp + manifest)
+  // the AWR COM window consumes.
+  fileAltawrSessionExport =
+      new QAction(tr("AltAWR session..."), this);
+  fileAltawrSessionExport->setStatusTip(
+      tr("Saves the stopped-run AltAWR session for AWR (checkpoint + "
+         "patched .emp + manifest) as a Save As variant"));
+  fileAltawrSessionExport->setWhatsThis(tr(
+      "Save as -> AltAWR session\n\nExports the stopped-run AltAWR "
+      "optimization session for AWR: the checkpoint next to the schematic "
+      "(the goals manifest), the original .emp patched to the checkpoint "
+      "best values through the certified patcher, and the session manifest. "
+      "This is a Save As variant, not a separate export action"));
+  connect(fileAltawrSessionExport, &QAction::triggered, this,
+          &QucsApp::slotAltawrExportAwrSession);
 #endif
 
   // cursor left/right/up/down to move marker on a graph
@@ -950,7 +970,16 @@ void QucsApp::initMenuBar() {
   fileMenu->addSeparator();
   fileMenu->addAction(fileSave);
   fileMenu->addAction(fileSaveAll);
-  fileMenu->addAction(fileSaveAs);
+  // "Export session for AWR" is a Save As VARIANT, not a standalone item
+  // (the user requirement): the Save as submenu hosts the stock schematic
+  // "Save as..." and — in AltAWR bridge builds — the "AltAWR session..."
+  // bundle variant.
+  QMenu *saveAsMenu = new QMenu(tr("Save as"), fileMenu);
+  saveAsMenu->addAction(fileSaveAs);
+#if ALTAWR_BRIDGE
+  saveAsMenu->addAction(fileAltawrSessionExport);
+#endif
+  fileMenu->addMenu(saveAsMenu);
 #if ALTAWR_BRIDGE
   fileMenu->addAction(fileAltawrExport);
   fileMenu->addAction(fileAltawrImport);

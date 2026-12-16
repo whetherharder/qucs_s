@@ -58,6 +58,7 @@
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-export.hpp"
 #include "qucs-altawr-monitordialog.hpp"
 #include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-runopt.hpp"
@@ -2501,12 +2502,123 @@ void QucsApp::altawrUpdateContinueAction()
   // schematics only: text documents (and empty tabs) never qualify
   if(!w || !Doc || isTextDocument(w) || Doc->getDocName().isEmpty()) {
     fileAltawrContinue->setEnabled(false);
+    if(fileAltawrSessionExport) {
+      fileAltawrSessionExport->setEnabled(false);
+    }
     return;
   }
-  fileAltawrContinue->setEnabled(
-      altawrHasValidCheckpoint(Doc->getDocName()));
+  // The Save as -> AltAWR session... variant consumes the same stopped-run
+  // checkpoint as Continue, so it follows the same availability.
+  const bool hasCheckpoint = altawrHasValidCheckpoint(Doc->getDocName());
+  fileAltawrContinue->setEnabled(hasCheckpoint);
+  if(fileAltawrSessionExport) {
+    fileAltawrSessionExport->setEnabled(hasCheckpoint);
+  }
 #else
   // no AltAWR support compiled in; the action itself is absent
+#endif
+}
+
+// --------------------------------------------------------------
+// File -> Save as -> AltAWR session...
+// The "Export session for AWR" as a Save As VARIANT (not a standalone
+// export action): bundles the stopped-run checkpoint next to the saved
+// schematic, the original .emp patched to the checkpoint best values
+// through the certified patcher, and the session manifest. The original
+// .emp is user-provided — AWR provenance is not tracked in the schematic
+// project (the documented G5 boundary; provenance tracking stays
+// core-side). All the bundle logic lives in the pure qucs-altawr-export
+// layer, exercised headless by altawr_export_test.
+void QucsApp::slotAltawrExportAwrSession()
+{
+#if ALTAWR_BRIDGE
+  const QString title = tr("Save as -> AltAWR session");
+  QWidget *w = DocumentTab->currentWidget();
+  QucsDoc *Doc = getDoc();
+  if(!w || !Doc || isTextDocument(w) || Doc->getDocName().isEmpty()) {
+    QMessageBox::warning(this, title,
+                         tr("Export needs a saved schematic document."));
+    return;
+  }
+  const QString schPath = Doc->getDocName();
+  if(!altawrHasValidCheckpoint(schPath)) {
+    QMessageBox::warning(
+        this, title,
+        tr("No AltAWR optimization checkpoint exists next to %1.\n"
+           "Run \"File -> Run AltAWR optimization...\" and stop it (or let "
+           "it finish without applying) — the export bundles the "
+           "stopped-run state for AWR.")
+            .arg(QDir::toNativeSeparators(schPath)));
+    return;
+  }
+
+  // The original .emp (user-provided; a .emp next to the schematic is
+  // offered as the default — the common AWR-import layout).
+  QString defaultEmp;
+  const QStringList empFiles = QDir(QFileInfo(schPath).absolutePath())
+                                   .entryList(QStringList{QStringLiteral("*.emp")},
+                                              QDir::Files, QDir::Name);
+  if(empFiles.size() == 1) {
+    defaultEmp = QFileInfo(schPath).absolutePath() + QLatin1Char('/') +
+                 empFiles.first();
+  }
+  const QString sourceEmp = QFileDialog::getOpenFileName(
+      this, tr("Select the original AWR .emp of the session"),
+      defaultEmp.isEmpty() ? QucsSettings.QucsWorkDir.absolutePath()
+                           : defaultEmp,
+      tr("AWR project files") + QStringLiteral(" (*.emp);;") +
+          tr("Any File") + QStringLiteral(" (*)"));
+  if(sourceEmp.isEmpty()) {
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+
+  // The bundle target: the manifest names the bundle (<base>.altawr-session
+  // .json); the checkpoint copy and the patched .emp derive from <base>.
+  const QString defaultManifest =
+      QFileInfo(schPath).absolutePath() + QLatin1Char('/') +
+      QFileInfo(schPath).completeBaseName() +
+      QStringLiteral(".altawr-session.json");
+  const QString manifestPath = QFileDialog::getSaveFileName(
+      this, tr("Save the AltAWR session bundle"),
+      defaultManifest,
+      tr("AltAWR session manifests") + QStringLiteral(" (*.altawr-session.json)"));
+  if(manifestPath.isEmpty()) {
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
+
+  // The current schematic text (the staleness re-check runs against the
+  // saved state; unsaved edits would mismatch the checkpoint).
+  QFile file(schPath);
+  if(!file.open(QIODevice::ReadOnly)) {
+    QMessageBox::warning(this, title,
+                         tr("Cannot re-read the saved schematic: %1")
+                             .arg(schPath));
+    return;
+  }
+  const QString schText = QString::fromUtf8(file.readAll());
+  file.close();
+
+  AltawrAwrSessionExportRequest request;
+  request.schematicPath = schPath;
+  request.schematicText = schText;
+  request.sourceEmpPath = sourceEmp;
+  request.manifestPath = manifestPath;
+  AltawrAwrSessionExportResult result;
+  QString error;
+  if(!altawrExportAwrSession(request, &result, &error)) {
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+  QString message = tr("AltAWR session exported for AWR:\n");
+  message += QDir::toNativeSeparators(result.checkpointPath) + QLatin1Char('\n');
+  message += QDir::toNativeSeparators(result.patchedEmpPath) + QLatin1Char('\n');
+  message += QDir::toNativeSeparators(result.manifestPath);
+  if(!result.patchLines.isEmpty()) {
+    message += QLatin1Char('\n') + result.patchLines.join(QLatin1Char('\n'));
+  }
+  QMessageBox::information(this, title, message);
 #endif
 }
 

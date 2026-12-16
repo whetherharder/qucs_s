@@ -1,18 +1,14 @@
-branch: altawr/solver-backend-combo  head: dfe76eda
-This plugin does not support propagateSizeHints()
-  happy path: evaluations=5, cost 0.55588 -> 0.532593, termination=grid_exhausted, changes=2
-  multi-goal: evaluations=5, cost 8.93552e+11 -> 9.05932e+09, goal costs |S(1,1)|=0.532593 VSWR(1)=9.05932e+09 DB(|S(2,1)|)=4.63794
-altawr_runopt_test: 1/523 checks FAILED
-
-    Start 4: GeometryTest
-4/4 Test #4: GeometryTest .....................   Passed    0.00 sec
-
-75% tests passed, 1 tests failed out of 4
-
-Total Test time (real) =   0.47 sec
-
-The following tests FAILED:
-	  3 - altawr_runopt_test (Failed)
-Errors while running CTest
-fork solver-combo build exit=8
-fork gate rc=8
+branch: altawr/wb-dialog-remote-export  head: e2e6bffd  gate: 2026-12-16 16:03 MSK
+core: altawr nb/wave-composable-algos @ be8a376 (mounted /altawr; the algo_chain compile dependency — merge this fork PR after the W-A core PR)
+image: altawr-qucs-s-linux-deps:26.1.1-ccache-git-pagmo  JOBS=3  NLOPT=ON PAGMO=ON
+1/5 Test #1: altawr_bridge_test ...............   Passed    0.02 sec
+2/5 Test #2: altawr_opt_e2e_test ..............   Passed    0.02 sec
+3/5 Test #3: altawr_runopt_test ...............   Passed    0.44 sec
+4/5 Test #4: altawr_export_test ...............   Passed    0.08 sec
+5/5 Test #5: GeometryTest .....................   Passed    0.00 sec
+100% tests passed, 0 tests failed out of 5
+FORK_BUILD_OK
+notes: altawr_runopt_test OK — 617 checks (remote-worker persistence/probe/factory-binding sections
+       + algo_chain resume seeding); altawr_export_test OK — 43 checks (G5 golden: the ind-l
+       session exports a patched .emp byte-identical to the certified ind-l.opt.emp,
+       sha256 4c05f51a..., + manifest/checkpoint/fail-fast checks).

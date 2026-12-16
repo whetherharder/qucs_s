@@ -82,6 +82,11 @@ class AltawrRunDialog : public QDialog {
 
  private slots:
   void slotRun();
+  // The per-run connect probe ("Check"): every endpoint row gets a protocol
+  // v1 GREETING handshake attempt on a worker thread (the RemoteBackend
+  // constructor path: connect + greeting verify, named failure otherwise)
+  // and the per-endpoint OK/FAIL line lands in the table's status column.
+  void slotProbeRemoteWorkers();
 
  private:
   bool parseGrid(double* startHz, double* stopHz, quint64* points,
@@ -94,6 +99,13 @@ class AltawrRunDialog : public QDialog {
   // *freqThreads and the seeds only on success.
   bool parseParallel(AltawrRunoptRequest* request, QString* error) const;
   bool parseMonitor(AltawrMonitorSetup* setup, QString* error) const;
+  // Collects the endpoint rows in table order. Enabled: every row must be a
+  // non-empty host:port spelling (the named error cites the one-based row);
+  // the empty-list rule lives in altawrValidateParallelConfig. Disabled:
+  // the non-empty rows are collected as-is and never validated (the section
+  // is inert while disabled). Pure; shared by the validation and the
+  // collection paths.
+  QStringList collectRemoteEndpoints(bool enabled, QString* error) const;
   // Removes every goal row and appends one editable row per settings.goals.
   void rebuildGoalRows(const QList<AltawrRunoptGoal>& goals);
   // Shows only the algorithm-specific parameter rows of the current
@@ -131,6 +143,16 @@ class AltawrRunDialog : public QDialog {
   QLineEdit* maxEvalsEdit;
   QSpinBox* workersSpin;
   QSpinBox* freqThreadsSpin;
+  // The remote-worker section (parallel-remote GUI slice, inside the
+  // Parallel execution group): off by default — local execution exactly as
+  // before. Enabled, the multistart/archipelago dispatch binds onto the
+  // RemoteBackend factory over the endpoint rows (the CLI --remote path).
+  QCheckBox* remoteCheck;
+  QTableWidget* remoteEndpointsTable;
+  QPushButton* addEndpointButton;
+  QPushButton* removeEndpointButton;
+  QPushButton* probeEndpointsButton;
+  bool remoteProbeRunning = false;
   QSpinBox* multistartKSpin;
   QComboBox* multistartLocalCombo;
   QLineEdit* multistartSeedEdit;
