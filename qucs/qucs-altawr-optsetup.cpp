@@ -581,7 +581,8 @@ const SetupJson* requireMemberIfPresent(const SetupJson& object,
 // of the row's measurement (+ ports), with the row/col/db members derived
 // from the spelling (the spelling is the single source of truth — the
 // canonical row_port/column_port/db values it parses to are exactly what
-// the writer records, so writer output round-trips byte-stably).
+// the writer records, so writer output round-trips byte-stably), plus the
+// W-G-2 per-goal members (window, exponent, slope, normalized difference).
 struct CanonicalGoal {
   std::string measurement;
   std::string rule;
@@ -590,6 +591,13 @@ struct CanonicalGoal {
   std::uint32_t row_port = 1;
   std::uint32_t column_port = 1;
   bool db = false;
+  bool has_range = false;
+  double range_start_hz = 0.0;
+  double range_stop_hz = 0.0;
+  int norm = 2;
+  bool sloped = false;
+  double target_stop = 0.0;
+  bool normalized_difference = false;
 };
 
 CanonicalGoal canonicalGoal(const AltawrRunoptGoal& goal)
@@ -630,6 +638,17 @@ CanonicalGoal canonicalGoal(const AltawrRunoptGoal& goal)
   }
   entry.target = goal.target;
   entry.weight = goal.weight;
+  // The W-G-2 per-goal members: the explicit window travels verbatim (an
+  // implicit whole-grid window stays implicit — the parse-side default),
+  // the exponent is always recorded (fresh files carry it like the core's
+  // checkpoint encoding), the ramp stop value only matters when sloped.
+  entry.has_range = goal.hasFrequencyRange;
+  entry.range_start_hz = goal.rangeStartHz;
+  entry.range_stop_hz = goal.rangeStopHz;
+  entry.norm = goal.norm;
+  entry.sloped = goal.slopedTarget;
+  entry.target_stop = goal.targetStop;
+  entry.normalized_difference = goal.normalizedDifference;
   return entry;
 }
 
@@ -698,6 +717,99 @@ AltawrRunoptGoal parseGoal(const SetupJson& object)
     throw setupError("goal 'db' does not match the measurement spelling '" +
                      measurement + "'");
   }
+
+  // The additive W-G-2 per-goal members (goal-ranges wave): every member is
+  // OPTIONAL — an absent member keeps the certified default (the whole run
+  // grid window, the squared exponent, the flat unnormalized goal), so
+  // pre-slice setup files load unchanged. A present member carries the same
+  // named strictness as the run gate: the window bounds arrive as a pair,
+  // finite, in start <= stop order (the core's objective-validation
+  // wording); the exponent is a plain integer of either sign (L <= 0 = the
+  // minimax aggregation); the ramp stop value is required when
+  // 'sloped_target' is true and must be finite.
+  if(const SetupJson* norm = object.find("norm");
+      norm != nullptr && norm->kind != SetupJson::Kind::null) {
+    if(norm->kind != SetupJson::Kind::number) {
+      throw setupError("goal 'norm' must be a number");
+    }
+    if(norm->number_token.find('.') != std::string::npos ||
+       norm->number_token.find('e') != std::string::npos ||
+       norm->number_token.find('E') != std::string::npos) {
+      throw setupError("goal 'norm' must be a plain integer");
+    }
+    const double number = parseNumberToken(norm->number_token);
+    if(!std::isfinite(number) ||
+       number < static_cast<double>(std::numeric_limits<int>::min()) ||
+       number > static_cast<double>(std::numeric_limits<int>::max())) {
+      throw setupError("goal 'norm' is out of the integer range");
+    }
+    goal.norm = static_cast<int>(number);
+  }
+  const SetupJson* rangeStart =
+      object.find("range_start_hz") != nullptr &&
+          object.find("range_start_hz")->kind != SetupJson::Kind::null
+          ? object.find("range_start_hz")
+          : nullptr;
+  const SetupJson* rangeStop =
+      object.find("range_stop_hz") != nullptr &&
+          object.find("range_stop_hz")->kind != SetupJson::Kind::null
+          ? object.find("range_stop_hz")
+          : nullptr;
+  if(rangeStart != nullptr || rangeStop != nullptr) {
+    if(rangeStart == nullptr || rangeStop == nullptr) {
+      throw setupError(
+          "goal 'range_start_hz' and 'range_stop_hz' must arrive as a pair");
+    }
+    if(rangeStart->kind != SetupJson::Kind::number) {
+      throw setupError("goal 'range_start_hz' must be a number");
+    }
+    if(rangeStop->kind != SetupJson::Kind::number) {
+      throw setupError("goal 'range_stop_hz' must be a number");
+    }
+    goal.rangeStartHz = parseNumberToken(rangeStart->number_token);
+    goal.rangeStopHz = parseNumberToken(rangeStop->number_token);
+    if(!std::isfinite(goal.rangeStartHz) || !std::isfinite(goal.rangeStopHz)) {
+      throw setupError(
+          "goal frequency range start and stop must be finite numbers");
+    }
+    if(goal.rangeStopHz < goal.rangeStartHz) {
+      throw setupError(
+          "goal frequency range requires finite start <= stop");
+    }
+    goal.hasFrequencyRange = true;
+  }
+  bool sloped = false;
+  if(const SetupJson* slopedMember = object.find("sloped_target");
+      slopedMember != nullptr && slopedMember->kind != SetupJson::Kind::null) {
+    if(slopedMember->kind != SetupJson::Kind::boolean) {
+      throw setupError("goal 'sloped_target' must be a boolean");
+    }
+    sloped = slopedMember->boolean;
+  }
+  if(sloped) {
+    const SetupJson* stop = object.find("target_stop");
+    if(stop == nullptr || stop->kind == SetupJson::Kind::null) {
+      throw setupError(
+          "goal 'sloped_target' is true but the 'target_stop' member is "
+          "missing");
+    }
+    if(stop->kind != SetupJson::Kind::number) {
+      throw setupError("goal 'target_stop' must be a number");
+    }
+    goal.targetStop = parseNumberToken(stop->number_token);
+    if(!std::isfinite(goal.targetStop)) {
+      throw setupError("goal 'target_stop' is not a finite number");
+    }
+  }
+  goal.slopedTarget = sloped;
+  if(const SetupJson* normalized = object.find("normalized_difference");
+      normalized != nullptr &&
+      normalized->kind != SetupJson::Kind::null) {
+    if(normalized->kind != SetupJson::Kind::boolean) {
+      throw setupError("goal 'normalized_difference' must be a boolean");
+    }
+    goal.normalizedDifference = normalized->boolean;
+  }
   return goal;
 }
 
@@ -739,6 +851,16 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
   }
   if(!altawrValidateRunoptGoals(state.goals, error)) {
     return false;
+  }
+  // The W-G-2 goal-window gate (the setup always describes a runnable
+  // configuration): every goal window must select at least one point of
+  // this grid.
+  for(int index = 0; index < state.goals.size(); ++index) {
+    if(!altawrGoalWindowSelectsGridPoints(state.goals.at(index), index,
+                                          state.gridStartHz,
+                                          state.gridStopHz, error)) {
+      return false;
+    }
   }
   // The remote-worker section (parallel-remote slice): the setup always
   // describes a runnable configuration, so an enabled section must carry
@@ -846,7 +968,25 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
           << ", \"weight\": " << formatNumber(goal.weight)
           << ", \"row_port\": " << goal.row_port
           << ", \"column_port\": " << goal.column_port
-          << ", \"db\": " << (goal.db ? "true" : "false") << "}";
+          << ", \"db\": " << (goal.db ? "true" : "false");
+      // The additive W-G-2 per-goal members. The exponent is always
+      // recorded (fresh files carry it, like the core's checkpoint
+      // encoding); the explicit window and the ramp stop value travel only
+      // when set — an absent member keeps the parse-side default, so
+      // pre-slice files and default goals keep their exact member set.
+      out << ", \"norm\": " << goal.norm;
+      if(goal.has_range) {
+        out << ", \"range_start_hz\": " << formatNumber(goal.range_start_hz)
+            << ", \"range_stop_hz\": " << formatNumber(goal.range_stop_hz);
+      }
+      if(goal.sloped) {
+        out << ", \"sloped_target\": true, \"target_stop\": "
+            << formatNumber(goal.target_stop);
+      }
+      if(goal.normalized_difference) {
+        out << ", \"normalized_difference\": true";
+      }
+      out << "}";
     }
     out << "\n  ]\n";
     out << "}\n";
@@ -1105,6 +1245,18 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
       } catch(const std::exception& e) {
         throw setupError(
             "goal " + std::to_string(index + 1) + ": " + e.what());
+      }
+    }
+    // The W-G-2 goal-window gate (the setup always describes a runnable
+    // configuration): every goal window must select at least one run-grid
+    // point of THIS file's grid, with the core's named message.
+    for(int index = 0; index < settings.goals.size(); ++index) {
+      QString windowError;
+      if(!altawrGoalWindowSelectsGridPoints(settings.goals.at(index), index,
+                                            settings.gridStartHz,
+                                            settings.gridStopHz,
+                                            &windowError)) {
+        throw setupError(windowError.toStdString());
       }
     }
   } catch(const std::exception& e) {

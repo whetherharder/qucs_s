@@ -34,10 +34,10 @@
 class QSettings;
 
 // Everything the run dialog persists between opens: the frequency grid, the
-// goal rows (in table order, weights included), the algorithm selection, the
-// budget, and the parallel-execution + live-monitoring configuration of the
-// run-monitor configuration slice (additive members with the certified e2e
-// defaults).
+// goal rows (in table order, weights included, plus the W-G-2 per-goal
+// window/exponent/slope members), the algorithm selection, the budget, and
+// the parallel-execution + live-monitoring configuration of the run-monitor
+// configuration slice (additive members with the certified e2e defaults).
 struct AltawrRunSettings {
   double gridStartHz = 0.0;
   double gridStopHz = 0.0;

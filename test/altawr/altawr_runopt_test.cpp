@@ -27,6 +27,13 @@
 //                less_than + DB(|S(2,1)|) greater_than) runs headless and
 //                the report lists the per-goal costs summing into the
 //                total;
+//   goal ranges  the W-G-2 per-goal members: the window gate + named
+//                fail-fasts (mirroring the core's wording), the restricted
+//                window / minimax / sloped / normalized cost divergence on
+//                real runs, the defaults equivalence (explicit full-grid
+//                window == the implicit default; degenerate slope == flat),
+//                the checkpoint members + Continue restore, the QSettings
+//                and optsetup round trips with legacy defaults;
 //   budget       a one-evaluation budget terminates cleanly with
 //                budget_exhausted;
 //   fail-fasts   no Opt markings, no .SP analysis, non-linear sweep, too few
@@ -91,6 +98,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -135,6 +143,14 @@ AltawrRunoptGoal defaultGoal()
 {
   return AltawrRunoptGoal();
 }
+
+// Forward declarations of the shared helpers defined further below (the
+// W-G-2 sections use them ahead of their definitions).
+AltawrRunSettings richSetupState();
+void checkSameGoal(const AltawrRunoptGoal& expected,
+                   const AltawrRunoptGoal& actual,
+                   const std::string& what);
+std::function<bool()> cancelAfterEvaluations(std::size_t evaluations);
 
 // The certified objective of the happy-path run: the single |S(1,1)| linear
 // equal-at-zero goal over the whole run grid, norm 2, weight 1 (exactly what
@@ -552,12 +568,13 @@ void runGoalsDialogSmoke(AltawrRunDialog& dialog)
   }
 
   // Kind-dependent enablement: VSWR kills the column port, Angle kills the
-  // dB checkbox.
+  // dB checkbox. (Column indexes per the W-G-2 goal table: 0 kind, 2 column
+  // port, 8 dB.)
   auto* kindCombo =
       qobject_cast<QComboBox*>(table->cellWidget(0, 0));
   auto* columnPort =
       qobject_cast<QSpinBox*>(table->cellWidget(0, 2));
-  auto* dbCheck = qobject_cast<QCheckBox*>(table->cellWidget(0, 6));
+  auto* dbCheck = qobject_cast<QCheckBox*>(table->cellWidget(0, 8));
   check(kindCombo != nullptr && columnPort != nullptr && dbCheck != nullptr,
         "the goal row carries the kind/port/dB editors");
   if(kindCombo && columnPort && dbCheck) {
@@ -931,6 +948,605 @@ void runGoalValidationFailFasts()
   error.clear();
   check(altawrValidateRunoptGoals({defaultGoal()}, &error),
         "the default goal row validates: " + error.toStdString());
+}
+
+// The W-G-2 goal-ranges fail-fasts of the shared row validation: the
+// explicit window ordering/finiteness rules mirroring the core's objective
+// validation wording, and the sloped stop-target finiteness.
+void runGoalWindowValidationFailFasts()
+{
+  QString error;
+
+  AltawrRunoptGoal reversed;
+  reversed.hasFrequencyRange = true;
+  reversed.rangeStartHz = 500.0e6;
+  reversed.rangeStopHz = 100.0e6;
+  error.clear();
+  check(!altawrValidateRunoptGoals({defaultGoal(), reversed}, &error),
+        "a reversed goal window fails validation");
+  checkContains(error, "goal 2 (row 2)",
+                "the window error names the second row");
+  checkContains(error, "frequency range requires finite start <= stop",
+                "the window error mirrors the core's wording");
+
+  AltawrRunoptGoal nanStart;
+  nanStart.hasFrequencyRange = true;
+  nanStart.rangeStartHz = std::nan("");
+  nanStart.rangeStopHz = 500.0e6;
+  error.clear();
+  check(!altawrValidateRunoptGoals({nanStart}, &error),
+        "a non-finite window start fails validation");
+  checkContains(error, "frequency range start must be finite",
+                "the start finiteness error mirrors the core's wording");
+
+  AltawrRunoptGoal nanStop;
+  nanStop.hasFrequencyRange = true;
+  nanStop.rangeStartHz = 100.0e6;
+  nanStop.rangeStopHz = std::nan("");
+  error.clear();
+  check(!altawrValidateRunoptGoals({nanStop}, &error),
+        "a non-finite window stop fails validation");
+  checkContains(error, "frequency range stop must be finite",
+                "the stop finiteness error mirrors the core's wording");
+
+  AltawrRunoptGoal nanStopTarget;
+  nanStopTarget.targetStop = std::nan("");
+  error.clear();
+  check(!altawrValidateRunoptGoals({nanStopTarget}, &error),
+        "a non-finite ramp stop target fails validation");
+  checkContains(error, "target stop must be a finite number",
+                "the ramp stop error names the field");
+
+  // An explicit window equal to the run grid and a degenerate single-point
+  // window (start == stop, the core's golden single-point goal shape) both
+  // validate.
+  AltawrRunoptGoal fullWindow;
+  fullWindow.hasFrequencyRange = true;
+  fullWindow.rangeStartHz = 100.0e6;
+  fullWindow.rangeStopHz = 1000.0e6;
+  AltawrRunoptGoal singlePoint;
+  singlePoint.hasFrequencyRange = true;
+  singlePoint.rangeStartHz = 250.0e6;
+  singlePoint.rangeStopHz = 250.0e6;
+  error.clear();
+  check(altawrValidateRunoptGoals({fullWindow, singlePoint}, &error),
+        "full-grid and single-point windows validate: " +
+            error.toStdString());
+
+  // The window-vs-grid gate: a window beyond the run grid selects no grid
+  // points; the gate mirrors the core's message naming the goal.
+  AltawrRunoptGoal emptyWindow;
+  emptyWindow.hasFrequencyRange = true;
+  emptyWindow.rangeStartHz = 1.2e9;
+  emptyWindow.rangeStopHz = 1.3e9;
+  error.clear();
+  check(!altawrGoalWindowSelectsGridPoints(emptyWindow, 0, 100.0e6, 1000.0e6,
+                                           &error),
+        "a window beyond the run grid fails the window gate");
+  checkContains(error, "goal 1: frequency range contains no result points",
+                "the window gate error mirrors the core's message");
+  // The same window over ITS OWN covering grid passes the gate (the gate is
+  // window-vs-grid, not the window alone).
+  error.clear();
+  check(altawrGoalWindowSelectsGridPoints(emptyWindow, 0, 1.0e9, 1.5e9,
+                                          &error),
+        "the same window passes the gate over a covering grid");
+}
+
+// The W-G-2 goal members through the dialog: applying a stored state with an
+// explicit window/exponent/ramp prefills the new cells and collectSettings
+// reads exactly that state back (the F cells round-trip through the SI
+// quantity spelling; an implicit whole-grid row keeps its empty cells).
+void runGoalRangesDialog(const AltawrRunoptPreflight& preflight)
+{
+  AltawrRunDialog dialog(preflight);
+  AltawrRunSettings stored;
+  stored.gridStartHz = preflight.gridStartHz;
+  stored.gridStopHz = preflight.gridStopHz;
+  stored.gridPoints = preflight.gridPoints;
+  AltawrRunoptGoal ranged;
+  ranged.hasFrequencyRange = true;
+  ranged.rangeStartHz = 200.0e6;
+  ranged.rangeStopHz = 800.0e6;
+  ranged.norm = -1;
+  ranged.slopedTarget = true;
+  ranged.targetStop = -3.5;
+  ranged.normalizedDifference = true;
+  ranged.rule = AltawrRunoptRule::LessThan;
+  ranged.target = -10.0;
+  ranged.weight = 2.0;
+  stored.goals = {defaultGoal(), ranged};
+  dialog.applySettings(stored);
+  const AltawrRunSettings collected = dialog.collectSettings();
+  check(collected.goals.size() == 2,
+        "ranges dialog: both rows rebuild");
+  if(collected.goals.size() == 2) {
+    checkSameGoal(stored.goals.at(0), collected.goals.at(0),
+                  "ranges dialog: the implicit row keeps its defaults");
+    checkSameGoal(stored.goals.at(1), collected.goals.at(1),
+                  "ranges dialog: the explicit window/exponent/ramp row "
+                  "round-trips through the cells");
+  }
+
+  // The cells of the second row: the F bounds carry the SI spelling, the
+  // sloped checkbox is on and enables the stop-value edit, the norm cell
+  // carries the integer.
+  auto* table = dialog.findChild<QTableWidget*>(QStringLiteral("altawrGoalsTable"));
+  check(table != nullptr && table->rowCount() == 2,
+        "ranges dialog: the table carries both rows");
+  if(table && table->rowCount() == 2) {
+    const auto* fStart =
+        qobject_cast<const QLineEdit*>(table->cellWidget(1, 9));
+    const auto* fStop =
+        qobject_cast<const QLineEdit*>(table->cellWidget(1, 10));
+    const auto* norm =
+        qobject_cast<const QLineEdit*>(table->cellWidget(1, 11));
+    const auto* sloped =
+        qobject_cast<const QCheckBox*>(table->cellWidget(1, 6));
+    const auto* targetStop =
+        qobject_cast<const QLineEdit*>(table->cellWidget(1, 5));
+    check(fStart != nullptr && fStop != nullptr && norm != nullptr &&
+              sloped != nullptr && targetStop != nullptr,
+          "ranges dialog: the new cells exist");
+    if(fStart && fStop && norm && sloped && targetStop) {
+      bool ok = false;
+      check(altawrParseQucsQuantity(fStart->text(), &ok) == 200.0e6 && ok,
+            "ranges dialog: the F start cell spells 200 MHz");
+      check(altawrParseQucsQuantity(fStop->text(), &ok) == 800.0e6 && ok,
+            "ranges dialog: the F stop cell spells 800 MHz");
+      check(norm->text().toInt() == -1,
+            "ranges dialog: the norm cell carries the minimax exponent");
+      check(sloped->isChecked(),
+            "ranges dialog: the sloped checkbox is on");
+      check(targetStop->isEnabled(),
+            "ranges dialog: the sloped checkbox enables the stop value");
+    }
+    // The first row keeps the empty-grid placeholder cells.
+    const auto* plainStart =
+        qobject_cast<const QLineEdit*>(table->cellWidget(0, 9));
+    check(plainStart != nullptr && plainStart->text().isEmpty(),
+          "ranges dialog: the implicit row's F start cell stays empty");
+  }
+}
+
+// The W-G-2 checkpoint path: a stopped run whose goal carries an explicit
+// window, the minimax exponent and a sloped ramp writes all of them into
+// the checkpoint (the core's additive members), and the Continue
+// reconstruction restores the exact goal row.
+void runGoalRangesCheckpoint(const QString& schPath)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "ranges checkpoint: the temp directory is valid");
+  const QString workPath =
+      directory.filePath(QFileInfo(schPath).fileName());
+  check(QFile::copy(schPath, workPath),
+        "ranges checkpoint: the fixture copies into the workspace");
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  const QString schText = readText(workPath);
+  check(altawrPreflightRunopt(schText, QFileInfo(workPath).fileName(),
+                              &preflight, &error),
+        "ranges checkpoint: pre-flight succeeds");
+
+  AltawrRunoptGoal ranged;
+  ranged.hasFrequencyRange = true;
+  ranged.rangeStartHz = 150.0e6;
+  ranged.rangeStopHz = 850.0e6;
+  ranged.norm = -1;
+  ranged.slopedTarget = true;
+  ranged.targetStop = 0.25;
+  AltawrRunoptRequest request;
+  request.schematicPath = workPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  request.goals.append(ranged);
+  request.algorithm = AltawrRunoptAlgorithm::Grid;
+  request.maxEvals = 40;
+
+  AltawrRunoptReport stopped;
+  check(altawrRunOptimization(request, &stopped, &error,
+                              cancelAfterEvaluations(3)),
+        "ranges checkpoint: the cancelled run returns cleanly: " +
+            error.toStdString());
+  check(stopped.termination == QLatin1String("cancelled"),
+        "ranges checkpoint: the termination reason is cancelled");
+  QString checkpointError;
+  check(altawrWriteRunCheckpoint(workPath, request, preflight, stopped, 0,
+                                 &checkpointError),
+        "ranges checkpoint: the checkpoint writes: " +
+            checkpointError.toStdString());
+
+  // The bytes carry the W-G-2 members verbatim.
+  QFile checkpointFile(altawrCheckpointPath(workPath));
+  check(checkpointFile.open(QIODevice::ReadOnly),
+        "ranges checkpoint: the checkpoint file opens");
+  const QString checkpointText =
+      QString::fromUtf8(checkpointFile.readAll());
+  check(checkpointText.contains(QLatin1String("\"range_start_hz\": 1.5e+08")),
+        "ranges checkpoint: the window start rides the checkpoint");
+  check(checkpointText.contains(QLatin1String("\"range_stop_hz\": 8.5e+08")),
+        "ranges checkpoint: the window stop rides the checkpoint");
+  check(checkpointText.contains(QLatin1String("\"norm\": -1")),
+        "ranges checkpoint: the minimax exponent rides the checkpoint");
+  check(checkpointText.contains(QLatin1String("\"sloped_target\": true")),
+        "ranges checkpoint: the sloped flag rides the checkpoint");
+  check(checkpointText.contains(QLatin1String("\"target_stop\": 0.25")),
+        "ranges checkpoint: the ramp stop rides the checkpoint");
+
+  altawr::tools::OptCheckpoint checkpoint;
+  check(altawrLoadRunCheckpoint(workPath, &checkpoint, &error),
+        "ranges checkpoint: the checkpoint parses: " + error.toStdString());
+  AltawrRunoptRequest continued;
+  continued.schematicPath = workPath;
+  continued.schematicText = schText;
+  check(altawrRequestFromCheckpoint(checkpoint, 200, &continued, &error),
+        "ranges checkpoint: the continue request reconstructs: " +
+            error.toStdString());
+  check(continued.goals.size() == 1,
+        "ranges checkpoint: the continue request carries the goal");
+  if(continued.goals.size() == 1) {
+    const AltawrRunoptGoal& restored = continued.goals.at(0);
+    check(restored.hasFrequencyRange &&
+              restored.rangeStartHz == 150.0e6 &&
+              restored.rangeStopHz == 850.0e6,
+          "ranges checkpoint: the window restores explicitly");
+    check(restored.norm == -1,
+          "ranges checkpoint: the minimax exponent restores");
+    check(restored.slopedTarget && restored.targetStop == 0.25,
+          "ranges checkpoint: the sloped ramp restores");
+  }
+}
+
+// The W-G-2 persistence round trips: the QSettings map (optional keys,
+// legacy states load with the defaults) and the optsetup text layer (the
+// explicit members serialize, parse back byte-stably, and a hand-written
+// pre-slice goal document parses with the certified defaults).
+void runGoalRangesPersistence()
+{
+  QString error;
+
+  // The QSettings map round trip with every member set.
+  AltawrRunSettings state;
+  state.gridStartHz = 100.0e6;
+  state.gridStopHz = 1000.0e6;
+  state.gridPoints = 91;
+  AltawrRunoptGoal ranged;
+  ranged.hasFrequencyRange = true;
+  ranged.rangeStartHz = 250.0e6;
+  ranged.rangeStopHz = 750.0e6;
+  ranged.norm = 0;
+  ranged.slopedTarget = true;
+  ranged.targetStop = 1.75;
+  ranged.normalizedDifference = true;
+  state.goals = {ranged};
+  state.algorithm = AltawrRunoptAlgorithm::Grid;
+  const QVariantMap map = altawrRunSettingsToMap(state);
+  AltawrRunSettings fromMap;
+  check(altawrRunSettingsFromMap(map, &fromMap, &error),
+        "ranges persistence: the map round trip parses: " +
+            error.toStdString());
+  if(fromMap.goals.size() == 1) {
+    checkSameGoal(state.goals.at(0), fromMap.goals.at(0),
+                  "ranges persistence: the map restores the goal members");
+  } else {
+    check(false, "ranges persistence: the map restores the goal row");
+  }
+
+  // The legacy QSettings map (no W-G-2 keys) loads with the defaults.
+  QVariantMap legacyGoal =
+      map.value(QStringLiteral("goals")).toList().at(0).toMap();
+  legacyGoal.remove(QStringLiteral("slopedTarget"));
+  legacyGoal.remove(QStringLiteral("targetStop"));
+  legacyGoal.remove(QStringLiteral("normalizedDifference"));
+  legacyGoal.remove(QStringLiteral("hasFrequencyRange"));
+  legacyGoal.remove(QStringLiteral("rangeStartHz"));
+  legacyGoal.remove(QStringLiteral("rangeStopHz"));
+  legacyGoal.remove(QStringLiteral("norm"));
+  QVariantMap legacyMap = map;
+  legacyMap.insert(QStringLiteral("goals"), QVariantList{legacyGoal});
+  AltawrRunSettings legacyState;
+  check(altawrRunSettingsFromMap(legacyMap, &legacyState, &error),
+        "ranges persistence: the legacy map parses: " +
+            error.toStdString());
+  if(legacyState.goals.size() == 1) {
+    const AltawrRunoptGoal& goal = legacyState.goals.at(0);
+    check(!goal.hasFrequencyRange && goal.norm == 2 &&
+              !goal.slopedTarget && goal.targetStop == 0.0 &&
+              !goal.normalizedDifference,
+          "ranges persistence: the legacy goal loads with the defaults");
+  } else {
+    check(false, "ranges persistence: the legacy map keeps the goal row");
+  }
+
+  // A half-stored row is a named error, never a silent default.
+  QVariantMap halfWindow = legacyMap;
+  legacyGoal.insert(QStringLiteral("hasFrequencyRange"), true);
+  halfWindow.insert(QStringLiteral("goals"), QVariantList{legacyGoal});
+  AltawrRunSettings halfState;
+  error.clear();
+  check(!altawrRunSettingsFromMap(halfWindow, &halfState, &error),
+        "ranges persistence: a window flag without bounds is rejected");
+  checkContains(error, "without both stored bounds",
+                "the half-window error names the missing bounds");
+
+  // The optsetup text layer: the explicit members serialize and parse back
+  // byte-stably (richSetupState's sixth row carries them).
+  const AltawrRunSettings rich = richSetupState();
+  std::string text;
+  check(altawrSerializeOptSetup(rich, &text, &error),
+        "ranges persistence: the rich setup serializes: " +
+            error.toStdString());
+  check(text.find("\"norm\": -1") != std::string::npos &&
+            text.find("\"range_start_hz\": 5e+07") != std::string::npos &&
+            text.find("\"range_stop_hz\": 5e+08") != std::string::npos &&
+            text.find("\"sloped_target\": true") != std::string::npos &&
+            text.find("\"target_stop\": -3") != std::string::npos &&
+            text.find("\"normalized_difference\": true") !=
+                std::string::npos,
+        "ranges persistence: the W-G-2 members reach the setup bytes");
+  AltawrRunSettings richParsed;
+  check(altawrParseOptSetup(text, &richParsed, &error),
+        "ranges persistence: the rich setup parses back: " +
+            error.toStdString());
+  check(richParsed.goals.size() == rich.goals.size(),
+        "ranges persistence: the parse restores the goal count");
+  for(int index = 0; index < rich.goals.size(); ++index) {
+    checkSameGoal(rich.goals.at(index), richParsed.goals.at(index),
+                  "ranges persistence: the parse restores goal row " +
+                      std::to_string(index + 1));
+  }
+  std::string reparsed;
+  check(altawrSerializeOptSetup(richParsed, &reparsed, &error),
+        "ranges persistence: the parsed state re-serializes");
+  check(reparsed == text,
+        "ranges persistence: the setup round trip stays byte-stable");
+
+  // A pre-slice goal document (no W-G-2 members) parses with the defaults.
+  const std::string legacyDoc =
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, "
+      "\"grid\": {\"start_hz\": 100000000, \"stop_hz\": 1000000000, "
+      "\"points\": 91}, \"algorithm\": \"grid\", \"goals\": ["
+      "{\"measurement\": \"|S(1,1)|\", \"rule\": \"equal\", \"target\": 0, "
+      "\"weight\": 1, \"row_port\": 1, \"column_port\": 1, \"db\": false}]}";
+  AltawrRunSettings legacyParsed;
+  check(altawrParseOptSetup(legacyDoc, &legacyParsed, &error),
+        "ranges persistence: the pre-slice goal document parses: " +
+            error.toStdString());
+  if(legacyParsed.goals.size() == 1) {
+    const AltawrRunoptGoal& goal = legacyParsed.goals.at(0);
+    check(!goal.hasFrequencyRange && goal.norm == 2 &&
+              !goal.slopedTarget && !goal.normalizedDifference &&
+              goal.targetStop == 0.0,
+          "ranges persistence: the pre-slice goal keeps the defaults");
+  } else {
+    check(false,
+          "ranges persistence: the pre-slice document keeps the goal row");
+  }
+}
+
+// The W-G-2 setup-file fail-fasts: the named rejections of the additive
+// per-goal members.
+void runGoalRangesOptSetupFailFasts()
+{
+  AltawrRunSettings parsed;
+  QString error;
+
+  const auto parseFails = [&](const std::string& doc,
+                              const std::string& needle,
+                              const std::string& what) {
+    error.clear();
+    const bool accepted = altawrParseOptSetup(doc, &parsed, &error);
+    ++checks;
+    if(accepted) {
+      ++failures;
+      std::fprintf(stderr, "FAIL: %s — the document was accepted\n",
+                   what.c_str());
+      return;
+    }
+    ++checks;
+    if(!error.contains(QLatin1String(needle.c_str()))) {
+      ++failures;
+      std::fprintf(stderr,
+                   "FAIL: %s — error \"%s\" does not mention \"%s\"\n",
+                   what.c_str(), error.toStdString().c_str(),
+                   needle.c_str());
+    }
+  };
+
+  const std::string head =
+      "{\"schema\": \"altawr-goals\", \"format_version\": 1, "
+      "\"grid\": {\"start_hz\": 100000000, \"stop_hz\": 1000000000, "
+      "\"points\": 91}, \"algorithm\": \"grid\", \"goals\": [";
+  const std::string tail =
+      "\"measurement\": \"|S(1,1)|\", \"rule\": \"equal\", \"target\": 0, "
+      "\"weight\": 1, \"row_port\": 1, \"column_port\": 1, \"db\": false";
+
+  parseFails(head + "{" + tail + ", \"range_start_hz\": 2e8}]}",
+             "'range_start_hz' and 'range_stop_hz' must arrive as a pair",
+             "a half window is rejected by name");
+  parseFails(head + "{" + tail + ", \"range_stop_hz\": 2e8}]}",
+             "'range_start_hz' and 'range_stop_hz' must arrive as a pair",
+             "the other half window is rejected by name");
+  parseFails(head + "{" + tail +
+                 ", \"range_start_hz\": 5e8, \"range_stop_hz\": 2e8}]}",
+             "frequency range requires finite start <= stop",
+             "a reversed window is rejected with the core's wording");
+  parseFails(head + "{" + tail +
+                 ", \"range_start_hz\": 2e8, \"range_stop_hz\": "
+                 "\"eight hundred\"}]}",
+             "'range_stop_hz' must be a number",
+             "a non-number window bound is rejected by name");
+  parseFails(head + "{" + tail + ", \"norm\": 2.5}]}",
+             "'norm' must be a plain integer",
+             "a fractional norm is rejected by name");
+  parseFails(head + "{" + tail + ", \"norm\": \"squared\"}]}",
+             "'norm' must be a number",
+             "a non-number norm is rejected by name");
+  parseFails(head + "{" + tail + ", \"sloped_target\": true}]}",
+             "'sloped_target' is true but the 'target_stop' member is "
+             "missing",
+             "a slope without its stop value is rejected by name");
+  parseFails(head + "{" + tail +
+                 ", \"sloped_target\": true, \"target_stop\": \"high\"}]}",
+             "'target_stop' must be a number",
+             "a non-number stop value is rejected by name");
+  parseFails(head + "{" + tail + ", \"normalized_difference\": \"yes\"}]}",
+             "'normalized_difference' must be a boolean",
+             "a non-boolean normalized flag is rejected by name");
+  parseFails(head + "{" + tail +
+                 ", \"range_start_hz\": 1.2e9, \"range_stop_hz\": 1.3e9}]}",
+             "frequency range contains no result points",
+             "a window beyond the setup grid is rejected by the gate");
+}
+
+// The W-G-2 headless proof: the per-goal window actually restricts the
+// evaluation window (a restricted window MUST change the deterministic
+// initial cost), the minimax exponent diverges from the squared default,
+// the sloped 2-point ramp and the normalized difference both move the cost
+// while a degenerate slope reproduces the flat cost exactly, and an
+// explicit window equal to the run grid is byte-equivalent to the implicit
+// default (backward compatibility of the request shape).
+void runGoalRangesCostDivergence(const QString& schPath)
+{
+  const QString schText = readText(schPath);
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightRunopt(schText, QStringLiteral("lpf_runopt.sch"),
+                              &preflight, &error),
+        "ranges: pre-flight succeeds: " + error.toStdString());
+  if(failures != 0) return;
+
+  const auto run = [&](const AltawrRunoptGoal& goal, QString* runError) {
+    AltawrRunoptRequest request;
+    request.schematicPath = schPath;
+    request.schematicText = schText;
+    request.gridStartHz = preflight.gridStartHz;   // 100 MHz .. 1 GHz
+    request.gridStopHz = preflight.gridStopHz;
+    request.gridPoints = preflight.gridPoints;     // 91 points
+    request.goals.append(goal);
+    request.algorithm = AltawrRunoptAlgorithm::Grid; // deterministic
+    request.maxEvals = 8; // the initial cost is the comparison target
+    AltawrRunoptReport report;
+    if(!altawrRunOptimization(request, &report, runError)) {
+      return AltawrRunoptReport();
+    }
+    return report;
+  };
+
+  // Baseline: the implicit whole-grid squared flat goal.
+  const AltawrRunoptReport baseline = run(defaultGoal(), &error);
+  check(error.isEmpty(),
+        "ranges: the baseline run succeeds: " + error.toStdString());
+  if(!error.isEmpty()) return;
+  check(baseline.initialCost > 0.0,
+        "ranges: the baseline initial cost is positive");
+
+  // An explicit window equal to the run grid reproduces the implicit
+  // default exactly (the defaults-equivalence contract).
+  AltawrRunoptGoal fullWindow = defaultGoal();
+  fullWindow.hasFrequencyRange = true;
+  fullWindow.rangeStartHz = preflight.gridStartHz;
+  fullWindow.rangeStopHz = preflight.gridStopHz;
+  error.clear();
+  const AltawrRunoptReport fullWindowReport = run(fullWindow, &error);
+  check(error.isEmpty(),
+        "ranges: the full-grid explicit window run succeeds: " +
+            error.toStdString());
+  check(fullWindowReport.initialCost == baseline.initialCost &&
+            fullWindowReport.bestCost == baseline.bestCost,
+        "ranges: an explicit window equal to the run grid equals the "
+        "implicit default");
+
+  // A restricted window MUST change the cost: the goal evaluates only the
+  // grid points inside 100..300 MHz instead of all 91.
+  AltawrRunoptGoal restricted = defaultGoal();
+  restricted.hasFrequencyRange = true;
+  restricted.rangeStartHz = 100.0e6;
+  restricted.rangeStopHz = 300.0e6;
+  error.clear();
+  const AltawrRunoptReport restrictedReport = run(restricted, &error);
+  check(error.isEmpty(),
+        "ranges: the restricted-window run succeeds: " +
+            error.toStdString());
+  check(restrictedReport.initialCost != baseline.initialCost,
+        "ranges: the restricted window changes the initial cost");
+  check(restrictedReport.goalCosts.size() == 1,
+        "ranges: the restricted run reports its single goal");
+
+  // Minimax vs L2: the same goal differing only in the exponent aggregates
+  // differently (mean of squared errors vs the maximum error).
+  AltawrRunoptGoal minimax = defaultGoal();
+  minimax.norm = -1;
+  error.clear();
+  const AltawrRunoptReport minimaxReport = run(minimax, &error);
+  check(error.isEmpty(),
+        "ranges: the minimax run succeeds: " + error.toStdString());
+  check(minimaxReport.initialCost != baseline.initialCost,
+        "ranges: the minimax exponent diverges from the squared default");
+  check(minimaxReport.goalCosts.size() == 1 &&
+            minimaxReport.goalCosts.at(0).cost != baseline.goalCosts.at(0).cost,
+        "ranges: the per-goal cost diverges between minimax and L2");
+
+  // The sloped 2-point ramp: the target rises 0 -> 0.5 over the whole grid.
+  AltawrRunoptGoal sloped = defaultGoal();
+  sloped.slopedTarget = true;
+  sloped.targetStop = 0.5;
+  error.clear();
+  const AltawrRunoptReport slopedReport = run(sloped, &error);
+  check(error.isEmpty(),
+        "ranges: the sloped run succeeds: " + error.toStdString());
+  check(slopedReport.initialCost != baseline.initialCost,
+        "ranges: the sloped ramp changes the initial cost");
+
+  // The degenerate slope (sloped flag on, stop == target) reproduces the
+  // flat goal exactly — the documented degeneration.
+  AltawrRunoptGoal degenerate = defaultGoal();
+  degenerate.slopedTarget = true;
+  degenerate.targetStop = 0.0;
+  error.clear();
+  const AltawrRunoptReport degenerateReport = run(degenerate, &error);
+  check(error.isEmpty(),
+        "ranges: the degenerate-slope run succeeds: " + error.toStdString());
+  check(degenerateReport.initialCost == baseline.initialCost,
+        "ranges: the degenerate slope equals the flat goal");
+
+  // The normalized difference moves the cost too.
+  AltawrRunoptGoal normalized = defaultGoal();
+  normalized.normalizedDifference = true;
+  error.clear();
+  const AltawrRunoptReport normalizedReport = run(normalized, &error);
+  check(error.isEmpty(),
+        "ranges: the normalized run succeeds: " + error.toStdString());
+  check(normalizedReport.initialCost != baseline.initialCost,
+        "ranges: the normalized difference changes the initial cost");
+
+  // A window beyond the run grid selects no grid points: the named run
+  // fail-fast mirrors the core's evaluation-time message.
+  AltawrRunoptGoal emptyWindow = defaultGoal();
+  emptyWindow.hasFrequencyRange = true;
+  emptyWindow.rangeStartHz = 1.2e9;
+  emptyWindow.rangeStopHz = 1.3e9;
+  error.clear();
+  AltawrRunoptReport rejected;
+  check(!altawrRunOptimization(
+              [&]() {
+                AltawrRunoptRequest request;
+                request.schematicPath = schPath;
+                request.schematicText = schText;
+                request.gridStartHz = preflight.gridStartHz;
+                request.gridStopHz = preflight.gridStopHz;
+                request.gridPoints = preflight.gridPoints;
+                request.goals.append(emptyWindow);
+                request.algorithm = AltawrRunoptAlgorithm::Grid;
+                return request;
+              }(),
+              &rejected, &error),
+        "ranges: an empty window fails the run");
+  checkContains(error, "frequency range contains no result points",
+                "the empty-window error mirrors the core's message");
 }
 
 // A synthetic two-point before/after curve set for the dataset writer tests.
@@ -1704,7 +2320,15 @@ AltawrRunSettings richSetupState()
   angle.rowPort = 1;
   angle.columnPort = 2;
   angle.weight = 4.0;
-  state.goals = {linear, dbMagnitude, vswr, dbVswr, angle};
+  AltawrRunoptGoal ranged; // W-G-2: window + minimax + ramp + normalized
+  ranged.hasFrequencyRange = true;
+  ranged.rangeStartHz = 50.0e6;
+  ranged.rangeStopHz = 500.0e6;
+  ranged.norm = -1;
+  ranged.slopedTarget = true;
+  ranged.targetStop = -3.0;
+  ranged.normalizedDifference = true;
+  state.goals = {linear, dbMagnitude, vswr, dbVswr, angle, ranged};
   state.algorithm = AltawrRunoptAlgorithm::Random;
   return state;
 }
@@ -1718,7 +2342,15 @@ void checkSameGoal(const AltawrRunoptGoal& expected,
             actual.columnPort == expected.columnPort &&
             actual.rule == expected.rule &&
             actual.target == expected.target &&
-            actual.weight == expected.weight,
+            actual.weight == expected.weight &&
+            actual.slopedTarget == expected.slopedTarget &&
+            actual.targetStop == expected.targetStop &&
+            actual.normalizedDifference == expected.normalizedDifference &&
+            actual.hasFrequencyRange == expected.hasFrequencyRange &&
+            (!expected.hasFrequencyRange ||
+                (actual.rangeStartHz == expected.rangeStartHz &&
+                 actual.rangeStopHz == expected.rangeStopHz)) &&
+            actual.norm == expected.norm,
         what);
 }
 
@@ -2977,6 +3609,20 @@ void runGoalVisMapping()
   check(degenerateLine.y1 == degenerateLine.y2,
         "goalvis: a degenerate slope (stop == target) is horizontal");
 
+  // An explicit per-goal window (W-G-2): the line spans the goal's own
+  // window, not the run grid.
+  AltawrRunoptGoal windowed = sloped;
+  windowed.hasFrequencyRange = true;
+  windowed.rangeStartHz = 2.0e8;
+  windowed.rangeStopHz = 3.0e8;
+  const AltawrGoalTargetLine windowedLine =
+      altawrGoalTargetLine(windowed, 1.0e8, 5.0e8);
+  check(windowedLine.x1 == 2.0e8 && windowedLine.x2 == 3.0e8 &&
+            windowedLine.y1 == windowed.target &&
+            windowedLine.y2 == windowed.targetStop,
+        "goalvis: an explicit window draws the line over the goal's own "
+        "window");
+
   // The panel-unit target conversion: dB panels spell 10^(target/20),
   // every other panel takes the base-unit target verbatim.
   check(std::abs(altawrGoalTargetDatasetValue(dbGoal, -40.0) - 0.01) < 1e-18,
@@ -3930,6 +4576,7 @@ int main(int argc, char* argv[])
     if(failures == 0) {
       runDialogSmoke(preflight);
       runSolverBackendCombo(preflight);
+      runGoalRangesDialog(preflight);
     }
   }
   runHappyPath(runoptPath);
@@ -3938,6 +4585,11 @@ int main(int argc, char* argv[])
   runEditedGrid(runoptPath);
   runFailFasts(optPath, badPath, unmarkedPath, runoptPath);
   runGoalValidationFailFasts();
+  runGoalWindowValidationFailFasts();
+  runGoalRangesCostDivergence(runoptPath);
+  runGoalRangesCheckpoint(runoptPath);
+  runGoalRangesPersistence();
+  runGoalRangesOptSetupFailFasts();
   runStopMidwayCheckpointResume(runoptPath);
   runStaleCheckpointFailFasts(runoptPath);
   runSettingsPersistenceRoundTrip();
@@ -3981,15 +4633,19 @@ int main(int argc, char* argv[])
               "measurement kinds, strict fail-fasts, atomic store, prefill "
               "precedence project > QSettings > defaults, corrupt-file "
               "warning, save -> reopen -> identical-plan chain), fail-fasts "
-              "incl. per-row goal validation, before/after S curves vs the "
-              "engine, dB conversion, dataset writer, results-view smoke "
-              "with goal visualization, algorithm list, G1 goal->visual "
-              "mapping (kind->panel, rule->style, legend labels, target "
-              "lines incl. sloped, panel-unit conversion, clamped VSWR/"
-              "angle samples, panel dataset builder), acceptance dry-run "
-              "(cost curve vs committed evaluations, goal target "
-              "coordinates on the run's goal panels, live window with goal "
-              "chips))\n",
+              "incl. per-row goal validation, W-G-2 per-goal windows/"
+              "exponent/slope (window gate + named fail-fasts, restricted-"
+              "window and minimax/slope/normalized cost divergence, "
+              "defaults equivalence, checkpoint members + Continue restore, "
+              "QSettings/optsetup round trips + legacy defaults), before/"
+              "after S curves vs the engine, dB conversion, dataset writer, "
+              "results-view smoke with goal visualization, algorithm list, "
+              "G1 goal->visual mapping (kind->panel, rule->style, legend "
+              "labels, target lines incl. sloped and explicit windows, "
+              "panel-unit conversion, clamped VSWR/angle samples, panel "
+              "dataset builder), acceptance dry-run (cost curve vs "
+              "committed evaluations, goal target coordinates on the run's "
+              "goal panels, live window with goal chips))\n",
               checks);
   return 0;
 }

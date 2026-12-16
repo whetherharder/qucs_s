@@ -39,6 +39,15 @@ QVariantMap goalToMap(const AltawrRunoptGoal& goal)
   map.insert(QStringLiteral("rule"), static_cast<int>(goal.rule));
   map.insert(QStringLiteral("target"), goal.target);
   map.insert(QStringLiteral("weight"), goal.weight);
+  // The W-G-2 per-goal members (additive; every load treats them as
+  // optional keys absent from pre-slice stored states).
+  map.insert(QStringLiteral("slopedTarget"), goal.slopedTarget);
+  map.insert(QStringLiteral("targetStop"), goal.targetStop);
+  map.insert(QStringLiteral("normalizedDifference"), goal.normalizedDifference);
+  map.insert(QStringLiteral("hasFrequencyRange"), goal.hasFrequencyRange);
+  map.insert(QStringLiteral("rangeStartHz"), goal.rangeStartHz);
+  map.insert(QStringLiteral("rangeStopHz"), goal.rangeStopHz);
+  map.insert(QStringLiteral("norm"), goal.norm);
   return map;
 }
 
@@ -68,6 +77,40 @@ bool goalFromMap(const QVariant& value, AltawrRunoptGoal* out, QString* error)
       map.value(QStringLiteral("columnPort")).toInt());
   out->target = map.value(QStringLiteral("target")).toDouble();
   out->weight = map.value(QStringLiteral("weight")).toDouble();
+  // The W-G-2 per-goal members: OPTIONAL (absent keeps the certified
+  // defaults, so pre-slice stored states load unchanged). The ramp stop
+  // value and the explicit window bounds must be present when their flags
+  // are on (a half-stored row is a named error, never a silent default).
+  out->slopedTarget =
+      map.value(QStringLiteral("slopedTarget"), false).toBool();
+  out->targetStop = map.value(QStringLiteral("targetStop"), 0.0).toDouble();
+  if(out->slopedTarget && !map.contains(QStringLiteral("targetStop"))) {
+    *error = QStringLiteral(
+        "the goal row carries a sloped target without a stored target stop");
+    return false;
+  }
+  out->normalizedDifference =
+      map.value(QStringLiteral("normalizedDifference"), false).toBool();
+  out->hasFrequencyRange =
+      map.value(QStringLiteral("hasFrequencyRange"), false).toBool();
+  out->rangeStartHz =
+      map.value(QStringLiteral("rangeStartHz"), 0.0).toDouble();
+  out->rangeStopHz = map.value(QStringLiteral("rangeStopHz"), 0.0).toDouble();
+  if(out->hasFrequencyRange &&
+     (!map.contains(QStringLiteral("rangeStartHz")) ||
+      !map.contains(QStringLiteral("rangeStopHz")))) {
+    *error = QStringLiteral(
+        "the goal row carries an explicit frequency window without both "
+        "stored bounds");
+    return false;
+  }
+  bool normOk = false;
+  const int norm = map.value(QStringLiteral("norm"), 2).toInt(&normOk);
+  if(!normOk) {
+    *error = QStringLiteral("the goal row norm must be an integer");
+    return false;
+  }
+  out->norm = norm;
   return true;
 }
 

@@ -112,13 +112,11 @@ class AltawrRunDialog : public QDialog {
   // algorithmCombo selection (multistart/archipelago/pagmo-seed groups).
   void updateAlgorithmVisibility();
 
-  // Appends one editable goal row (the historical |S(1,1)| equal / target 0
-  // default when no arguments are given) and wires the row's kind combo to
+  // Appends one editable goal row from the given definition (the
+  // historical |S(1,1)| equal / target 0 whole-grid squared default for a
+  // default-constructed AltawrRunoptGoal) and wires the row's kind combo to
   // the dB checkbox and the column-port editor enablement.
-  void addGoalRow(AltawrRunoptGoalKind kind = AltawrRunoptGoalKind::SMagnitude,
-                  bool db = false, quint32 rowPort = 1, quint32 columnPort = 1,
-                  AltawrRunoptRule rule = AltawrRunoptRule::Equal,
-                  double target = 0.0, double weight = 1.0);
+  void addGoalRow(const AltawrRunoptGoal& goal = AltawrRunoptGoal());
 
   AltawrRunoptPreflight preflight;
   QString schematicPath;
