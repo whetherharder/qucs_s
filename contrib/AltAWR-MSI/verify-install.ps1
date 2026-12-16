@@ -1,4 +1,4 @@
-# verify-install.ps1 — automated install/uninstall verification of the
+﻿# verify-install.ps1 — automated install/uninstall verification of the
 # Qucs-S AltAWR MSI on altawr-win-dev (quiet mode; the interactive wizard
 # pass and GUI screenshots are driven by the VM agent's desktop tools).
 #

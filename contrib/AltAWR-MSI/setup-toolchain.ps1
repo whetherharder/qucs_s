@@ -1,4 +1,4 @@
-# setup-toolchain.ps1 — native Windows toolchain bootstrap for the AltAWR
+﻿# setup-toolchain.ps1 — native Windows toolchain bootstrap for the AltAWR
 # MSI build on altawr-win-dev (Windows Server 2019).
 #
 # NO MSYS2/pacman/bash anywhere in this chain: this VM's virtual CPUID is
