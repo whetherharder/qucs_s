@@ -271,6 +271,22 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
     settings.archPopSizes.append(parsed);
   }
   settings.archSeed = map.value(QStringLiteral("archSeed")).toULongLong();
+  // The solver backend (sparse-default REV 2): an optional stored key —
+  // absent keeps the runtime default chain ("default") so pre-slice stored
+  // states load unchanged. The spelling set is the registry's ("default" +
+  // own/eigen/openblas/klu; "mkl" is a documented extension point the core
+  // never compiles); availability against this build is the named request
+  // validation's job (altawrValidateParallelConfig).
+  if(!optionalStringChoice(map, "solverBackend",
+                           {QStringLiteral("default"),
+                            QStringLiteral("own"),
+                            QStringLiteral("eigen"),
+                            QStringLiteral("openblas"),
+                            QStringLiteral("klu")},
+                           QStringLiteral("default"),
+                           &settings.solverBackend, error)) {
+    return false;
+  }
   settings.pagmoSeed = map.value(QStringLiteral("pagmoSeed")).toULongLong();
   if(settings.pagmoSeed > quint64(0xffffffffULL)) {
     *error = QStringLiteral(

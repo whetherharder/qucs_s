@@ -18,6 +18,9 @@
 
 #include "qucs-altawr-optsetup.hpp"
 
+#include "engine/detail/solver_backend.hpp"
+#include "engine/solver_backend.hpp"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -179,6 +182,37 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   }
   algorithmCombo->setCurrentIndex(defaultIndex);
   algorithmForm->addRow(tr("Algorithm"), algorithmCombo);
+  // The MNA solver backend of the run (sparse-default REV 2, results/
+  // sparse-default-20261216/REVIEW.md): the "default" entry is the runtime
+  // default chain klu > openblas > eigen > own over the compiled-in
+  // backends (the label names what it resolves to in THIS build); the
+  // explicit entries are the compiled-in registry (own first = the
+  // certified golden carrier for certification runs). One backend is bound
+  // per run and the run's provenance carries its solver=<token>.
+  solverBackendCombo = new QComboBox(algorithmGroup);
+  solverBackendCombo->setObjectName(
+      QStringLiteral("altawrSolverBackendCombo"));
+  const QString defaultBackendName =
+      altawr::engine::solverBackendName(
+          altawr::engine::SolverBackend::compiled_default);
+  solverBackendCombo->addItem(
+      tr("Default (%1 — sparse)").arg(defaultBackendName),
+      QStringLiteral("default"));
+  for (const altawr::engine::SolverBackend backend :
+       altawr::engine::detail::availableSolverBackends()) {
+    solverBackendCombo->addItem(
+        QLatin1String(altawr::engine::solverBackendName(backend)),
+        QLatin1String(altawr::engine::solverBackendName(backend)));
+  }
+  solverBackendCombo->setCurrentIndex(0);
+  solverBackendCombo->setToolTip(tr(
+      "The MNA solver backend bound to this run (one backend per run). "
+      "\u201cDefault\u201d resolves to the runtime default chain "
+      "(KLU > OpenBLAS > Eigen > own over the backends compiled into this "
+      "build) — sparse first per the approved AltAWR direction; \u201cown\u201d "
+      "is the certified golden carrier. The run report carries the bound "
+      "backend as solver=<token> in the provenance."));
+  algorithmForm->addRow(tr("MNA solver backend"), solverBackendCombo);
   maxEvalsEdit = new QLineEdit(algorithmGroup);
   maxEvalsEdit->setObjectName(QStringLiteral("altawrMaxEvalsEdit"));
   maxEvalsEdit->setText(QString::number(200)); // the certified e2e default
@@ -364,6 +398,8 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   const qulonglong maxEvals =
       maxEvalsEdit->text().trimmed().toULongLong(&maxEvalsOk);
   settings.maxEvals = (maxEvalsOk && maxEvals >= 1) ? maxEvals : 200;
+  settings.solverBackend =
+      solverBackendCombo->currentData().toString();
   AltawrRunoptRequest parallelRequest;
   parseParallel(&parallelRequest, &ignored);
   settings.workers = parallelRequest.workers;
@@ -397,6 +433,14 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
     algorithmCombo->setCurrentIndex(algorithmIndex);
   }
   maxEvalsEdit->setText(QString::number(settings.maxEvals));
+  const int solverBackendIndex =
+      solverBackendCombo->findData(settings.solverBackend);
+  // A stored name this build does not compile (settings migrate between
+  // machines) keeps the "default" entry — the request validation names the
+  // unavailability if the stored explicit name is ever picked up by a
+  // non-dialog path; the combo itself can only emit compiled-in names.
+  solverBackendCombo->setCurrentIndex(
+      solverBackendIndex >= 0 ? solverBackendIndex : 0);
   workersSpin->setValue(static_cast<int>(settings.workers));
   freqThreadsSpin->setValue(static_cast<int>(settings.freqThreads));
   multistartKSpin->setValue(static_cast<int>(settings.multistartK));
@@ -777,6 +821,8 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
   const qulonglong budget =
       maxEvalsEdit->text().trimmed().toULongLong(&budgetOk);
   request->maxEvals = (budgetOk && budget >= 1) ? budget : 200;
+  request->solverBackend =
+      solverBackendCombo->currentData().toString();
   parseParallel(request, &ignored);
   AltawrMonitorSetup monitorSetup;
   parseMonitor(&monitorSetup, &ignored);

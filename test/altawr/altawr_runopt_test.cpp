@@ -68,6 +68,9 @@
 #include "qucs-altawr-rundialog.hpp"
 #include "qucs-altawr-runopt.hpp"
 
+#include "engine/detail/solver_backend.hpp"
+#include "engine/solver_backend.hpp"
+
 #include "qucs-altawr-runsettings.hpp"
 
 #include <QApplication>
@@ -651,6 +654,79 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
         "applySettings rebuilds the goal rows");
   check(collected.algorithm == stored.algorithm,
         "applySettings selects the stored algorithm");
+}
+
+// The solver-backend combo + per-run binding pins (sparse-default REV 2):
+// the compiled-in registry in the combo with the runtime-default entry,
+// the selection mapped onto the request, and the named validation against
+// the registry (mkl is the deterministic not-compiled-in name in every
+// build).
+void runSolverBackendCombo(const AltawrRunoptPreflight& preflight)
+{
+  AltawrRunDialog dialog(preflight);
+  QString errorText;
+  auto* combo = dialog.findChild<QComboBox*>(
+      QStringLiteral("altawrSolverBackendCombo"));
+  check(combo != nullptr, "the dialog has the solver-backend combo");
+  if(!combo) {
+    return;
+  }
+  const std::size_t registrySize =
+      altawr::engine::detail::availableSolverBackends().size();
+  check(static_cast<std::size_t>(combo->count()) == registrySize + 1,
+        "the combo lists the runtime-default entry + the compiled-in "
+        "registry");
+  check(combo->itemData(0).toString() == QStringLiteral("default"),
+        "the combo's first entry is the runtime default");
+  const QString defaultName =
+      altawr::engine::solverBackendName(
+          altawr::engine::SolverBackend::compiled_default);
+  check(combo->itemText(0).contains(defaultName),
+        "the default entry's label names what the chain resolves to (" +
+            defaultName.toStdString() + ")");
+
+  // The default selection maps onto the request as "default" (the empty-
+  // handed runtime chain, klu in the full build).
+  AltawrRunoptRequest defaultRequest;
+  dialog.fillRequest(&defaultRequest);
+  check(defaultRequest.solverBackend == QStringLiteral("default"),
+        "the default selection fills the request with 'default'");
+  check(altawrValidateParallelConfig(defaultRequest, &errorText),
+        "the default request passes the validation");
+
+  // An explicit compiled-in selection maps onto the request and passes the
+  // validation (own = the certified carrier; the full registry is
+  // exercised per backend by the core's solver_default_policy_tests).
+  const int ownIndex = combo->findData(QStringLiteral("own"));
+  check(ownIndex >= 0, "the combo lists the certified own backend");
+  if(ownIndex >= 0) {
+    combo->setCurrentIndex(ownIndex);
+    AltawrRunoptRequest ownRequest;
+    dialog.fillRequest(&ownRequest);
+    check(ownRequest.solverBackend == QStringLiteral("own"),
+          "the own selection fills the request");
+    check(altawrValidateParallelConfig(ownRequest, &errorText),
+          "the own request passes the validation");
+    const AltawrRunSettings collected = dialog.collectSettings();
+    check(collected.solverBackend == QStringLiteral("own"),
+          "collectSettings reads the solver-backend selection back");
+    combo->setCurrentIndex(0);
+  }
+
+  // The named fail-fasts: a not-compiled-in backend (mkl — never compiled)
+  // names the build's registry; a non-registry spelling is rejected.
+  AltawrRunoptRequest mklRequest;
+  mklRequest.solverBackend = QStringLiteral("mkl");
+  check(!altawrValidateParallelConfig(mklRequest, &errorText),
+        "the mkl request fails the validation");
+  checkContains(errorText, "not compiled into this build",
+                "the mkl error names the unavailability");
+  AltawrRunoptRequest bogusRequest;
+  bogusRequest.solverBackend = QStringLiteral("perkus");
+  check(!altawrValidateParallelConfig(bogusRequest, &errorText),
+        "a non-registry spelling fails the validation");
+  checkContains(errorText, "not a registry name",
+                "the bogus error names the registry");
 }
 
 // The algorithm list of this build: NLopt only when compiled in.
@@ -1485,6 +1561,34 @@ void runSettingsPersistenceRoundTrip()
   }
   check(fromMap.algorithm == stored.algorithm,
         "the map round trip restores the algorithm");
+
+  // The solver backend (sparse-default REV 2): the default struct stores
+  // "default" (the runtime default chain); an explicit registry name round
+  // trips; an absent key loads the default (pre-slice states); an unknown
+  // spelling fails with a named error.
+  check(fromMap.solverBackend == stored.solverBackend,
+        "the map round trip restores the solver backend");
+  AltawrRunSettings kluState = stored;
+  kluState.solverBackend = QStringLiteral("klu");
+  AltawrRunSettings kluLoaded;
+  check(altawrRunSettingsFromMap(altawrRunSettingsToMap(kluState),
+                                 &kluLoaded, &error) &&
+            kluLoaded.solverBackend == QStringLiteral("klu"),
+        "an explicit solver backend round trips");
+  QVariantMap legacyState = altawrRunSettingsToMap(stored);
+  legacyState.remove(QStringLiteral("solverBackend"));
+  AltawrRunSettings legacyLoaded;
+  check(altawrRunSettingsFromMap(legacyState, &legacyLoaded, &error) &&
+            legacyLoaded.solverBackend == QStringLiteral("default"),
+        "a pre-slice state without the solver-backend key loads the "
+        "runtime default");
+  QVariantMap bogusBackend = altawrRunSettingsToMap(stored);
+  bogusBackend.insert(QStringLiteral("solverBackend"),
+                      QStringLiteral("perkus"));
+  check(!altawrRunSettingsFromMap(bogusBackend, &loaded, &error),
+        "an unknown solver-backend spelling fails the map parse");
+  checkContains(error, "solverBackend",
+                "the unknown solver-backend error names the key");
 
   // The QSettings round trip.
   altawrStoreRunSettings(settings, stored);
@@ -3335,6 +3439,7 @@ int main(int argc, char* argv[])
           "dialog smoke: pre-flight succeeds");
     if(failures == 0) {
       runDialogSmoke(preflight);
+      runSolverBackendCombo(preflight);
     }
   }
   runHappyPath(runoptPath);

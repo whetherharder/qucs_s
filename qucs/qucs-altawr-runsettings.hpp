@@ -55,6 +55,13 @@ struct AltawrRunSettings {
   QList<quint64> archPopSizes;
   quint64 archSeed = 0;
   quint64 pagmoSeed = 0;
+  // The MNA solver backend of the run (sparse-default REV 2): the registry
+  // spelling "own"/"eigen"/"openblas"/"klu", or "default" = the runtime
+  // default chain (klu > openblas > eigen > own over the compiled-in
+  // backends — sparse first per the approved direction). Stored in the
+  // application state; a stored explicit name that this build does not
+  // compile fails the named request validation (never silently swapped).
+  QString solverBackend = QStringLiteral("default");
   AltawrMonitorSetup monitor;
 };
 
