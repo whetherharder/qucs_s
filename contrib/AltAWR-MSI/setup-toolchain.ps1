@@ -335,7 +335,7 @@ if (-not (Test-Path "$SSPrefix\lib\libklu.a")) {
 } else { Step "SuiteSparse KLU prefix already present ($SSPrefix)" }
 
 # ---- PATH (Machine, persisted for build-msi.ps1 and future shells) ------------
-$entries = @("$CmakeRoot\bin", $NinjaDir, $CcacheDirTools, $QtBin, $MingwBin,
+$entries = @("$CmakeRoot\bin", $NinjaDir, $CcacheDirTools, "$QtBin\bin", $MingwBin,
              $DotnetDir, "$env:USERPROFILE\.dotnet\tools",
              $WfbDir, $GperfDir, $D2uDir)
 $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
@@ -358,7 +358,7 @@ Write-Host "`n===== toolchain versions ====="
 & "$CcacheDirTools\ccache.exe" --version | Select-Object -First 1
 Write-Host "ccache dir: $CcacheDir"
 Write-Host "SuiteSparse KLU prefix: $SSPrefix"
-& "$QtBin\windeployqt.exe" --version
+& "$QtBin\bin\windeployqt.exe" --version
 & "$DotnetDir\dotnet.exe" --version
 & $wix --version
 & "$WfbDir\win_flex.exe" --version
