@@ -325,7 +325,7 @@ if (-not (Test-Path "$SSPrefix\lib\libklu.a")) {
     & "$CmakeRoot\bin\cmake.exe" -S $SSSrc -B $SSBuild -G Ninja `
         -DCMAKE_MAKE_PROGRAM="$NinjaDir\ninja.exe" `
         -DCMAKE_BUILD_TYPE=Release `
-        -DCMAKE_INSTALL_PREFIX=$SSPrefix
+        -DCMAKE_INSTALL_PREFIX="$SSPrefix"
     if ($LASTEXITCODE -ne 0) { throw "suitesparse configure failed" }
     & "$CmakeRoot\bin\cmake.exe" --build $SSBuild
     if ($LASTEXITCODE -ne 0) { throw "suitesparse build failed" }
