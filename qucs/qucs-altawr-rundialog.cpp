@@ -685,18 +685,14 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
   monitorScatterCheck->setChecked(settings.monitor.plotScatter);
   monitorSCheck->setChecked(settings.monitor.plotSCurves);
   // The registry-driven parameter rows of the stored algorithm, rebuilt
-  // LAST (the combo selection was set above with blocked signals): each
-  // row fills from the stored settings (empty = the certified descriptor
-  // default), and the executor rule (no live S curves on the
-  // multistart/archipelago master commits) wins over a stored S-curve
-  // preference — the same order the pre-overhaul constructor applied.
+  // LAST (the combo selection was set above with blocked signals): the
+  // stored values win over any in-session edits (the map clears), the
+  // executor rule (no live S curves on the multistart/archipelago master
+  // commits) wins over a stored S-curve preference — the same order the
+  // pre-overhaul constructor applied.
+  lastParamValues_.clear();
+  appliedSettings_ = settings;
   rebuildAlgorithmParams();
-  if (const AltawrRunoptAlgorithmEntry* entry = currentAlgorithmEntry(
-          algorithmEntries, algorithmCombo)) {
-    for (const AltawrRunoptAlgorithmParam& param : entry->params) {
-      applyParamRow(param, storedParamText(settings, param.key));
-    }
-  }
 }
 
 void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
@@ -1054,6 +1050,24 @@ void AltawrRunDialog::rebuildAlgorithmParams()
   if (algorithmParamsForm == nullptr) {
     return;
   }
+  // The in-session per-algorithm edit memory: snapshot the current rows
+  // before clearing, so switching algorithms away and back restores the
+  // values the user typed (a stored-state apply clears the map first —
+  // the stored values win there).
+  for (QWidget* child :
+       algorithmParamsForm->parentWidget()->findChildren<QWidget*>()) {
+    const QString objectName = child->objectName();
+    if (!objectName.startsWith(QLatin1String(ParamObjectNamePrefix))) {
+      continue;
+    }
+    const QString key = objectName.mid(
+        static_cast<int>(qstrlen(ParamObjectNamePrefix)));
+    if (auto* edit = qobject_cast<QLineEdit*>(child)) {
+      lastParamValues_.insert(key, edit->text().trimmed());
+    } else if (auto* combo = qobject_cast<QComboBox*>(child)) {
+      lastParamValues_.insert(key, combo->currentText());
+    }
+  }
   // Clear the previous algorithm's rows: takeRow transfers ownership of
   // the row's label and field items; the widgets stay parented to the
   // group, so they are deleted explicitly.
@@ -1130,11 +1144,15 @@ void AltawrRunDialog::rebuildAlgorithmParams()
       break;
     }
     }
-    // Fresh rows carry the certified descriptor default (scalar rows spell
-    // it, the list row stays empty = the default list, the choice row
-    // selects its first certified spelling).
-    applyParamRow(param, QString());
+    // The row value: the in-session edit memory wins, then the last
+    // applied stored state, then the certified descriptor default (the
+    // empty spelling each editor starts with).
+    const QString value =
+        lastParamValues_.contains(param.key)
+            ? lastParamValues_.value(param.key)
+            : storedParamText(appliedSettings_, param.key);
     algorithmParamsForm->addRow(param.label, editor);
+    applyParamRow(param, value);
   }
 }
 

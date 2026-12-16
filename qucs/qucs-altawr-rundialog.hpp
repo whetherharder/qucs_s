@@ -42,6 +42,7 @@
 
 #include <QDialog>
 #include <QList>
+#include <QMap>
 
 class QCheckBox;
 class QComboBox;
@@ -164,6 +165,14 @@ class AltawrRunDialog : public QDialog {
   // change (one row per tunable: seed, population sizes, mbh inner
   // gens/stop/perturb, multistart k, archipelago topology, ...).
   QFormLayout* algorithmParamsForm = nullptr;
+  // The in-session per-algorithm edit memory: switching algorithms away
+  // and back restores the values the user typed (key -> row spelling).
+  // Cleared when a stored state is applied (the stored values win).
+  QMap<QString, QString> lastParamValues_;
+  // The last applied stored state (applySettings): the per-algorithm
+  // defaults a mid-dialog rebuild falls back to when no in-session edit
+  // exists (a fresh dialog carries the certified defaults).
+  AltawrRunSettings appliedSettings_;
   // The MNA solver backend of the run (sparse-default REV 2; one backend
   // per run): the compiled-in registry plus the "default" entry (the
   // runtime default chain klu > openblas > eigen > own — sparse first per
