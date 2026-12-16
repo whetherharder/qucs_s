@@ -1,0 +1,20 @@
+{
+  "schema": "altawr-optstate",
+  "format_version": 1,
+  "altawr_version": "altawr-2026.12.14",
+  "algorithm": "nlopt_ln_sbplx",
+  "grid": {"start_hz": 1e+08, "stop_hz": 1e+09, "points": 91},
+  "goals": [
+    {"measurement": "|S(1,1)|", "rule": "equal", "target": 0, "weight": 1, "row_port": 1, "column_port": 1, "range_start_hz": 1e+08, "range_stop_hz": 1e+09},
+    {"measurement": "DB(|S(2,1)|)", "rule": "greater_than", "target": -3, "weight": 2, "row_port": 2, "column_port": 1, "range_start_hz": 1e+08, "range_stop_hz": 1e+09},
+    {"measurement": "VSWR(1)", "rule": "less_than", "target": 1.5, "weight": 1, "row_port": 1, "column_port": 1, "range_start_hz": 1e+08, "range_stop_hz": 1e+09}
+  ],
+  "variables": [
+    {"element": "L1", "parameter": "L", "minimum": 1e-09, "maximum": 2e-08, "minimum_display": "1 nH", "maximum_display": "20 nH"}
+  ],
+  "best_point": {"values": [1e-09], "cost": 0.04097947540090522},
+  "evaluations_consumed": 10,
+  "engine": "AwrClosedFormEngine",
+  "provenance": {"engine": "AwrClosedFormEngine", "version": "altawr-2026.12.14", "options": ""},
+  "run_id": "qucs-s-runopt"
+}

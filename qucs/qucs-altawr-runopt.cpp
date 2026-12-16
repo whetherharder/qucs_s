@@ -34,6 +34,8 @@
 #include <QtGlobal>
 
 #include <engine/detail/solver_backend.hpp>
+#include <remote/remote_backend.hpp>
+#include <remote/socket.hpp>
 #include <tools/e2e_core.hpp>
 #include <tools/opt_checkpoint.hpp>
 
@@ -573,9 +575,41 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   return altawrRunOptimization(request, report, error, {}, {});
 }
 
+bool altawrValidateRemoteEndpoints(const QStringList& endpoints,
+                                   QString* error)
+{
+  for(const QString& text : endpoints) {
+    try {
+      altawr::remote::Endpoint::parse(text.toStdString());
+    } catch(const std::exception& e) {
+      *error = QStringLiteral("the remote worker endpoint '%1' is not a "
+                              "host:port spelling (%2)")
+                   .arg(text, QString::fromUtf8(e.what()));
+      return false;
+    }
+  }
+  return true;
+}
+
 bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
                                   QString* error)
 {
+  // The remote-worker section (parallel-remote GUI slice): enabled implies
+  // at least one endpoint, and every endpoint must parse. A disabled
+  // section is never consumed, so stored endpoints there stay inert (the
+  // QSettings list can carry work-in-progress rows without failing the
+  // whole stored state).
+  if(request.remoteEnabled) {
+    if(request.remoteEndpoints.isEmpty()) {
+      *error = QStringLiteral(
+          "remote workers are enabled but no worker endpoint is configured; "
+          "add at least one host:port endpoint or switch remote workers off");
+      return false;
+    }
+    if(!altawrValidateRemoteEndpoints(request.remoteEndpoints, error)) {
+      return false;
+    }
+  }
   if(request.workers < 1) {
     *error = QStringLiteral("the worker count must be at least one");
     return false;
@@ -870,6 +904,44 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   config.arch_seed = request.archSeed;
   config.pagmo_seed = request.pagmoSeed;
   config.run_id = "qucs-s-runopt";
+  // Resume provenance chain (algorithm-composable Continue): only the
+  // checkpoint-resumed requests carry it (altawrRequestFromCheckpoint
+  // mirrors the core applyResumeCheckpoint seeding — the recorded chain
+  // when present, else the single recorded algorithm); fresh runs leave it
+  // empty, so the core field stays unset and the summary/checkpoint bytes
+  // stay identical to the pre-chain behavior.
+  for(const QString& step : request.resumeAlgoChain) {
+    config.algo_chain.push_back(step.toStdString());
+  }
+  // Remote worker dispatch (parallel-remote GUI slice): enabled with a
+  // non-empty endpoint list binds the run onto the RemoteBackend factory,
+  // mirroring the refbench CLI --remote path exactly (the factory, the run
+  // token convention — the run id — and the eager handshakes: the factory
+  // invokes RemoteBackend's constructor per executor worker at executor
+  // construction time, so a dead or incompatible worker fails the run at
+  // construction, before any evaluation). The e2e core honors the factory
+  // for the multistart/archipelago executor algorithms; every other
+  // algorithm ignores it and keeps its local path. Disabled (or empty)
+  // leaves the factory unset: the core runs the byte-identical legacy path.
+  if(request.remoteEnabled && !request.remoteEndpoints.isEmpty()) {
+    std::vector<altawr::remote::Endpoint> endpoints;
+    endpoints.reserve(static_cast<std::size_t>(request.remoteEndpoints.size()));
+    try {
+      for(const QString& text : request.remoteEndpoints) {
+        endpoints.push_back(
+            altawr::remote::Endpoint::parse(text.toStdString()));
+      }
+    } catch(const std::exception& e) {
+      *error = QStringLiteral("cannot bind the remote workers: %1")
+                   .arg(QString::fromUtf8(e.what()));
+      return false;
+    }
+    altawr::remote::RemoteBackend::Options remoteOptions;
+    // The run token follows the refbench CLI convention: the run id.
+    remoteOptions.run_token = config.run_id;
+    config.remote_backend_factory =
+        altawr::remote::makeRemoteBackendFactory(endpoints, remoteOptions);
+  }
   // Cooperative cancellation (Stop + checkpoint extension): only a set hook
   // reaches the core, so a plain run is unchanged.
   if(cancelled) {
@@ -1058,18 +1130,17 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
                               quint64 priorEvaluations, QString* error)
 {
   altawr::tools::OptCheckpoint checkpoint;
-  // The report stores the e2e algorithm name verbatim; accept only the
-  // certified names so the stored value always round-trips (the certified
-  // parallel algorithms of the run-monitor configuration slice included).
+  // The report stores the e2e algorithm name verbatim; accept exactly the
+  // names the core's checkpoint layer knows (checkpointAlgorithmFromName —
+  // the single source of truth, so every algorithm the core certifies
+  // checkpoints without this list going stale; an unknown name still fails
+  // the named write-off below).
   {
     const std::string name = report.algorithm.toStdString();
-    if(name == "grid" || name == "random" || name == "nlopt_ln_sbplx" ||
-       name == "multistart" || name == "archipelago" ||
-       name == "nlopt_GN_MLSL_LDS" || name == "nlopt_LD_CCSAQ" ||
-       name == "pagmo_sga" || name == "pagmo_sade" ||
-       name == "pagmo_de1220") {
+    try {
+      (void)altawr::tools::checkpointAlgorithmFromName(name);
       checkpoint.algorithm = name;
-    } else {
+    } catch (const std::exception&) {
       *error = QStringLiteral(
           "the run report names the unknown algorithm '%1'; no checkpoint "
           "written").arg(report.algorithm);
@@ -1213,6 +1284,18 @@ bool altawrRequestFromCheckpoint(
   } catch (const std::exception& e) {
     *error = QString::fromUtf8(e.what());
     return false;
+  }
+  // The resume provenance chain (mirrors the core applyResumeCheckpoint
+  // seeding): the recorded chain when present, else the single recorded
+  // algorithm — runE2e appends the resumed run's algorithm onto it.
+  request.resumeAlgoChain = QStringList();
+  if(!checkpoint.algo_chain.empty()) {
+    for(const std::string& step : checkpoint.algo_chain) {
+      request.resumeAlgoChain.append(QString::fromStdString(step));
+    }
+  } else {
+    request.resumeAlgoChain.append(
+        QString::fromStdString(checkpoint.algorithm));
   }
   if (!(checkpoint.fstart_hz >= 0.0) ||
       checkpoint.fstop_hz <= checkpoint.fstart_hz || checkpoint.points < 2) {

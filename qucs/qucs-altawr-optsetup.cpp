@@ -740,6 +740,22 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
   if(!altawrValidateRunoptGoals(state.goals, error)) {
     return false;
   }
+  // The remote-worker section (parallel-remote slice): the setup always
+  // describes a runnable configuration, so an enabled section must carry
+  // at least one well-formed endpoint (the same named rules the run
+  // applies; a disabled section is inert and stays unvalidated).
+  if(state.remoteEnabled) {
+    if(state.remoteEndpoints.isEmpty()) {
+      *error = QStringLiteral(
+          "remote workers are enabled but no worker endpoint is configured; "
+          "add at least one host:port endpoint or switch remote workers "
+          "off");
+      return false;
+    }
+    if(!altawrValidateRemoteEndpoints(state.remoteEndpoints, error)) {
+      return false;
+    }
+  }
 
   std::string algorithmName;
   try {
@@ -801,6 +817,16 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     }
     out << ", \"seed\": " << state.archSeed << "},\n";
     out << "  \"pagmo_seed\": " << state.pagmoSeed << ",\n";
+    // The additive parallel-remote slice (format 1 extension): the remote
+    // worker section. OPTIONAL on parse (an absent member keeps the
+    // disabled/local defaults, so pre-slice setup files load unchanged).
+    out << "  \"remote_workers\": {\"enabled\": "
+        << (state.remoteEnabled ? "true" : "false") << ", \"endpoints\": [";
+    for(int index = 0; index < state.remoteEndpoints.size(); ++index) {
+      out << (index == 0 ? "" : ", ")
+          << jsonEscape(state.remoteEndpoints.at(index).toStdString());
+    }
+    out << "]},\n";
     out << "  \"monitoring\": {\"enabled\": "
         << (state.monitor.enabled ? "true" : "false")
         << ", \"every_evaluations\": " << state.monitor.everyEvaluations
@@ -905,6 +931,14 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
       case altawr::tools::E2eAlgorithm::pagmo_de1220:
         settings.algorithm = AltawrRunoptAlgorithm::PagmoDe1220;
         break;
+      // Core algorithms this bridge does not represent yet (the W-A
+      // extensions: nlopt_ld_lbfgs/ld_var1/ld_var2, pagmo_mbh): named
+      // parse-level rejection — the setup file cannot describe a run the
+      // Run dialog cannot configure; the checkpoint resume path keeps its
+      // own authoritative mapping.
+      default:
+        throw setupError("setup 'algorithm' '" + algorithm +
+                         "' is not supported by this build");
       }
     } catch(const std::exception& e) {
       throw setupError(std::string(e.what()));
@@ -1001,6 +1035,40 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
     if(settings.pagmoSeed > quint64(0xffffffffULL)) {
       throw setupError(
           "setup 'pagmo_seed' must fit the 32-bit pagmo seed range");
+    }
+    // The additive parallel-remote slice (format 1 extension): absent keeps
+    // the disabled/local defaults. The endpoint format is validated only
+    // when the section is enabled (a disabled section is never consumed).
+    if(const SetupJson* const remote =
+           requireMemberIfPresent(root, "remote_workers")) {
+      settings.remoteEnabled =
+          optionalBoolean(*remote, "enabled", false, "remote_workers");
+      if(const SetupJson* const endpoints = remote->find("endpoints");
+          endpoints != nullptr && endpoints->kind != SetupJson::Kind::null) {
+        if(endpoints->kind != SetupJson::Kind::array) {
+          throw setupError("remote_workers 'endpoints' must be an array");
+        }
+        for(std::size_t index = 0; index < endpoints->items.size(); ++index) {
+          const SetupJson& entry = endpoints->items.at(index);
+          if(entry.kind != SetupJson::Kind::string) {
+            throw setupError(
+                "remote_workers 'endpoints' must carry host:port strings");
+          }
+          settings.remoteEndpoints.append(
+              QString::fromStdString(entry.text));
+        }
+      }
+      if(settings.remoteEnabled) {
+        if(settings.remoteEndpoints.isEmpty()) {
+          throw setupError(
+              "remote_workers is enabled but carries no endpoint");
+        }
+        QString endpointError;
+        if(!altawrValidateRemoteEndpoints(settings.remoteEndpoints,
+                                          &endpointError)) {
+          throw setupError(endpointError.toStdString());
+        }
+      }
     }
     if(const SetupJson* const monitoring =
            requireMemberIfPresent(root, "monitoring")) {

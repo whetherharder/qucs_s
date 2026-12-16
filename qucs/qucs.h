@@ -115,6 +115,7 @@ public:
   void slotAltawrRunOptimization();     // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrContinueOptimization(); // AltAWR bridge; resumes a stopped run's checkpoint (only built when ALTAWR_CORE_DIR is set)
   void slotAltawrShowResults();         // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
+  void slotAltawrExportAwrSession();    // AltAWR bridge; the Save as -> AltAWR session... export variant (the G5 bundle)
   QString altawrResultsStoreKey();      // AltAWR bridge; the per-project key of the in-memory results store
   void altawrUpdateContinueAction();    // AltAWR bridge; enables File -> Continue... when the open schematic has a valid checkpoint
 #if ALTAWR_BRIDGE
@@ -314,6 +315,9 @@ public:
   QAction *fileAltawrRun;    // File -> Run AltAWR optimization... (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrContinue; // File -> Continue AltAWR optimization... (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrResults; // File -> Show last AltAWR optimization results (only built with ALTAWR_CORE_DIR)
+  // File -> Save as -> AltAWR session... (the export as a Save As variant,
+  // not a standalone button; only built with ALTAWR_CORE_DIR)
+  QAction *fileAltawrSessionExport;
 
   QAction *activeAction; // pointer to the action selected by the user
   bool TuningMode;

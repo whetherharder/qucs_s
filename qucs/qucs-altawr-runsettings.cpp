@@ -119,6 +119,16 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
   map.insert(QStringLiteral("pagmoSeed"),
              static_cast<qulonglong>(settings.pagmoSeed));
   map.insert(QStringLiteral("solverBackend"), settings.solverBackend);
+  // The additive parallel-remote slice keys. Every store writes them; loads
+  // of pre-slice states fall back to the disabled/local defaults (the keys
+  // are optional on load).
+  map.insert(QStringLiteral("remoteEnabled"), settings.remoteEnabled);
+  QVariantList remoteEndpoints;
+  remoteEndpoints.reserve(settings.remoteEndpoints.size());
+  for(const QString& endpoint : settings.remoteEndpoints) {
+    remoteEndpoints.append(endpoint);
+  }
+  map.insert(QStringLiteral("remoteEndpoints"), remoteEndpoints);
   map.insert(QStringLiteral("monitorEnabled"), settings.monitor.enabled);
   map.insert(QStringLiteral("monitorEveryEvaluations"),
              settings.monitor.everyEvaluations);
@@ -293,6 +303,35 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
     *error = QStringLiteral(
         "the stored pagmo seed must fit the 32-bit pagmo seed range");
     return false;
+  }
+  // The parallel-remote slice (all keys optional: a pre-slice stored state
+  // keeps the disabled/local defaults). The endpoint format is validated
+  // only when the section is enabled — a disabled section is never
+  // consumed, so its stored rows stay inert.
+  const QVariant remoteEnabled = map.value(QStringLiteral("remoteEnabled"));
+  if(remoteEnabled.isValid() && !remoteEnabled.isNull()) {
+    settings.remoteEnabled = remoteEnabled.toBool();
+  }
+  const QVariantList storedRemoteEndpoints =
+      map.value(QStringLiteral("remoteEndpoints")).toList();
+  for(const QVariant& entry : storedRemoteEndpoints) {
+    if(!entry.isValid() || entry.isNull() || entry.toString().isEmpty()) {
+      *error = QStringLiteral(
+          "the stored remote worker endpoints must be non-empty host:port "
+          "strings");
+      return false;
+    }
+    settings.remoteEndpoints.append(entry.toString());
+  }
+  if(settings.remoteEnabled) {
+    if(settings.remoteEndpoints.isEmpty()) {
+      *error = QStringLiteral(
+          "the stored state enables remote workers but carries no endpoint");
+      return false;
+    }
+    if(!altawrValidateRemoteEndpoints(settings.remoteEndpoints, error)) {
+      return false;
+    }
   }
   const QVariant enabled = map.value(QStringLiteral("monitorEnabled"));
   if(enabled.isValid() && !enabled.isNull()) {

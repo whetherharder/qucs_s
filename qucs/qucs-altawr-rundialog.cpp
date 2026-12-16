@@ -20,6 +20,8 @@
 
 #include "engine/detail/solver_backend.hpp"
 #include "engine/solver_backend.hpp"
+#include "remote/remote_backend.hpp"
+#include "remote/socket.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -37,6 +39,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtGlobal>
@@ -54,6 +57,12 @@ enum GoalColumn {
   GoalTargetColumn,
   GoalWeightColumn,
   GoalDbColumn,
+};
+
+// The column order of the Remote workers endpoint table.
+enum RemoteEndpointColumn {
+  RemoteEndpointColumn = 0,
+  RemoteStatusColumn,
 };
 
 // The certified measurement kinds of a goal row, in combo order.
@@ -238,6 +247,85 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   freqThreadsSpin->setRange(1, 999);
   freqThreadsSpin->setValue(1);
   parallelForm->addRow(tr("Frequency threads per evaluation"), freqThreadsSpin);
+  // The remote-worker section (parallel-remote GUI slice): the full
+  // parallel-optimization configuration lives in the GUI (the user
+  // requirement). Off by default — every algorithm keeps its byte-identical
+  // local path. Enabled, the multistart/archipelago dispatch binds onto the
+  // RemoteBackend worker factory over the endpoint rows (exactly the
+  // refbench CLI --remote path; grid/random/NLopt/pagmo-serial keep their
+  // local engines). The probe reuses the RemoteBackend greeting path.
+  remoteCheck = new QCheckBox(
+      tr("Use remote workers (multistart / archipelago)"), parallelGroup);
+  remoteCheck->setObjectName(QStringLiteral("altawrRemoteCheck"));
+  remoteCheck->setToolTip(tr(
+      "Dispatch the executor algorithms (Multistart, Archipelago) onto "
+      "remote worker daemons over host:port endpoints. Off = every run "
+      "stays local, exactly as before. Grid, Random, NLopt and the serial "
+      "pagmo kernels always stay local. The run connects to every worker "
+      "up front — an unreachable endpoint fails the run before any "
+      "evaluation."));
+  parallelForm->addRow(remoteCheck);
+  remoteEndpointsTable = new QTableWidget(0, 2, parallelGroup);
+  remoteEndpointsTable->setObjectName(
+      QStringLiteral("altawrRemoteEndpointsTable"));
+  remoteEndpointsTable->setHorizontalHeaderLabels(QStringList{
+      tr("Worker endpoint (host:port)"), tr("Status")});
+  remoteEndpointsTable->horizontalHeader()->setStretchLastSection(true);
+  remoteEndpointsTable->verticalHeader()->setVisible(false);
+  remoteEndpointsTable->setMinimumHeight(64);
+  remoteEndpointsTable->setMaximumHeight(120);
+  parallelForm->addRow(tr("Worker endpoints"), remoteEndpointsTable);
+  QHBoxLayout* remoteButtons = new QHBoxLayout;
+  addEndpointButton = new QPushButton(tr("Add endpoint"), parallelGroup);
+  addEndpointButton->setObjectName(QStringLiteral("altawrRemoteEndpointAdd"));
+  removeEndpointButton = new QPushButton(tr("Remove endpoint"), parallelGroup);
+  removeEndpointButton->setObjectName(
+      QStringLiteral("altawrRemoteEndpointRemove"));
+  probeEndpointsButton = new QPushButton(tr("Check"), parallelGroup);
+  probeEndpointsButton->setObjectName(QStringLiteral("altawrRemoteProbe"));
+  probeEndpointsButton->setToolTip(tr(
+      "Connect to every endpoint and verify the protocol v1 greeting "
+      "(protocol + engine version) without starting a run. Reports "
+      "OK/FAIL per endpoint inline."));
+  remoteButtons->addWidget(addEndpointButton);
+  remoteButtons->addWidget(removeEndpointButton);
+  remoteButtons->addWidget(probeEndpointsButton);
+  remoteButtons->addStretch(1);
+  parallelForm->addRow(QStringLiteral(""), remoteButtons);
+  const auto updateRemoteEnablement = [this]() {
+    const bool enabled = remoteCheck->isChecked();
+    remoteEndpointsTable->setEnabled(enabled);
+    addEndpointButton->setEnabled(enabled);
+    removeEndpointButton->setEnabled(enabled);
+    probeEndpointsButton->setEnabled(enabled && !remoteProbeRunning);
+  };
+  connect(remoteCheck, &QCheckBox::toggled, this, updateRemoteEnablement);
+  connect(addEndpointButton, &QPushButton::clicked, this, [this]() {
+    const int row = remoteEndpointsTable->rowCount();
+    remoteEndpointsTable->insertRow(row);
+    remoteEndpointsTable->setItem(row, RemoteEndpointColumn,
+                                  new QTableWidgetItem());
+    remoteEndpointsTable->setItem(row, RemoteStatusColumn,
+                                  new QTableWidgetItem());
+    remoteEndpointsTable->editItem(
+        remoteEndpointsTable->item(row, RemoteEndpointColumn));
+  });
+  connect(removeEndpointButton, &QPushButton::clicked, this, [this]() {
+    const int row = remoteEndpointsTable->currentRow();
+    if(remoteEndpointsTable->rowCount() > 0 && row >= 0) {
+      remoteEndpointsTable->removeRow(row);
+    }
+  });
+  connect(probeEndpointsButton, &QPushButton::clicked, this,
+          &AltawrRunDialog::slotProbeRemoteWorkers);
+  // The default section: one empty editable endpoint row (disabled until
+  // the toggle switches on).
+  remoteEndpointsTable->insertRow(0);
+  remoteEndpointsTable->setItem(0, RemoteEndpointColumn,
+                                new QTableWidgetItem());
+  remoteEndpointsTable->setItem(0, RemoteStatusColumn,
+                                new QTableWidgetItem());
+  updateRemoteEnablement();
   multistartKSpin = new QSpinBox(parallelGroup);
   multistartKSpin->setObjectName(QStringLiteral("altawrMultistartKSpin"));
   multistartKSpin->setRange(1, 999);
@@ -404,6 +492,8 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   parseParallel(&parallelRequest, &ignored);
   settings.workers = parallelRequest.workers;
   settings.freqThreads = parallelRequest.freqThreads;
+  settings.remoteEnabled = parallelRequest.remoteEnabled;
+  settings.remoteEndpoints = parallelRequest.remoteEndpoints;
   settings.multistartK = parallelRequest.multistartK;
   settings.multistartLocalAlgorithm = parallelRequest.multistartLocalAlgorithm;
   settings.multistartSeed = parallelRequest.multistartSeed;
@@ -443,6 +533,25 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
       solverBackendIndex >= 0 ? solverBackendIndex : 0);
   workersSpin->setValue(static_cast<int>(settings.workers));
   freqThreadsSpin->setValue(static_cast<int>(settings.freqThreads));
+  remoteCheck->setChecked(settings.remoteEnabled);
+  {
+    QSignalBlocker blocker(remoteEndpointsTable);
+    while(remoteEndpointsTable->rowCount() > 0) {
+      remoteEndpointsTable->removeRow(0);
+    }
+    QStringList rows = settings.remoteEndpoints;
+    if(rows.isEmpty()) {
+      rows.append(QString()); // never leave the table without an edit row
+    }
+    for(const QString& endpoint : rows) {
+      const int row = remoteEndpointsTable->rowCount();
+      remoteEndpointsTable->insertRow(row);
+      remoteEndpointsTable->setItem(row, RemoteEndpointColumn,
+                                    new QTableWidgetItem(endpoint));
+      remoteEndpointsTable->setItem(row, RemoteStatusColumn,
+                                    new QTableWidgetItem());
+    }
+  }
   multistartKSpin->setValue(static_cast<int>(settings.multistartK));
   const int multistartLocalIndex = multistartLocalCombo->findText(
       settings.multistartLocalAlgorithm);
@@ -639,9 +748,41 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
   return altawrValidateRunoptGoals(*goals, error);
 }
 
+QStringList AltawrRunDialog::collectRemoteEndpoints(bool enabled,
+                                                    QString* error) const
+{
+  QStringList endpoints;
+  for(int row = 0; row < remoteEndpointsTable->rowCount(); ++row) {
+    const QTableWidgetItem* const item =
+        remoteEndpointsTable->item(row, RemoteEndpointColumn);
+    const QString text = item != nullptr
+                             ? item->text().trimmed()
+                             : QString();
+    if(text.isEmpty()) {
+      // An empty row is a formality while the section is disabled (the
+      // stored list stays clean) and a named input error when enabled.
+      if(enabled) {
+        *error = tr("Remote worker endpoint (row %1): enter a host:port "
+                    "endpoint or remove the empty row.")
+                     .arg(row + 1);
+        return QStringList();
+      }
+      continue;
+    }
+    endpoints.append(text);
+  }
+  return endpoints;
+}
+
 bool AltawrRunDialog::parseParallel(AltawrRunoptRequest* request,
                                     QString* error) const
 {
+  request->remoteEnabled = remoteCheck->isChecked();
+  request->remoteEndpoints =
+      collectRemoteEndpoints(request->remoteEnabled, error);
+  if(!error->isEmpty()) {
+    return false;
+  }
   request->workers = static_cast<quint64>(workersSpin->value());
   request->freqThreads = static_cast<quint64>(freqThreadsSpin->value());
   request->multistartK = static_cast<quint64>(multistartKSpin->value());
@@ -827,4 +968,108 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
   AltawrMonitorSetup monitorSetup;
   parseMonitor(&monitorSetup, &ignored);
   request->monitor = monitorSetup;
+}
+
+void AltawrRunDialog::slotProbeRemoteWorkers()
+{
+  // One probe flight at a time; the button re-enables when it lands.
+  if(remoteProbeRunning || !remoteCheck->isChecked()) {
+    return;
+  }
+  QString error;
+  const QStringList endpoints = collectRemoteEndpoints(true, &error);
+  if(!error.isEmpty()) {
+    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    return;
+  }
+  if(endpoints.isEmpty()) {
+    QMessageBox::warning(
+        this, tr("Run AltAWR optimization"),
+        tr("Add at least one host:port endpoint before checking."));
+    return;
+  }
+  remoteProbeRunning = true;
+  probeEndpointsButton->setEnabled(false);
+  probeEndpointsButton->setText(tr("Checking..."));
+  const int rows = remoteEndpointsTable->rowCount();
+  for(int row = 0; row < rows; ++row) {
+    QTableWidgetItem* const status =
+        remoteEndpointsTable->item(row, RemoteStatusColumn);
+    if(status != nullptr) {
+      status->setText(tr("checking..."));
+    }
+  }
+  // The flight runs on a worker thread (an unreachable endpoint may take
+  // the OS connect timeout). Each result lands via a queued invocation —
+  // a queued metacall to a destroyed dialog is dropped by Qt's event
+  // cleanup, so a dialog closed mid-probe is safe. The probe itself is the
+  // RemoteBackend greeting path: construct (connect + GREETING verify,
+  // named failure), report, destroy. batch_size = 0 keeps the pure v1
+  // shape; the bounded frame timeout bounds the greeting wait.
+  struct ProbeOutcome {
+    QString endpoint;
+    bool ok;
+    QString engineVersion;
+    QString workerLabel;
+    QString failure;
+  };
+  const QStringList flight = endpoints;
+  QThread* thread = QThread::create([this, flight]() {
+    for(int index = 0; index < flight.size(); ++index) {
+      const QString& text = flight.at(index);
+      ProbeOutcome outcome;
+      outcome.endpoint = text;
+      outcome.ok = true;
+      try {
+        altawr::remote::RemoteBackend::Options options;
+        options.frame_timeout_ms = 3000;
+        options.batch_size = 0; // the pure v1 greeting shape
+        altawr::remote::RemoteBackend backend(
+            altawr::remote::Endpoint::parse(text.toStdString()), options);
+        outcome.engineVersion =
+            QLatin1String(backend.greeting().engine_version.c_str());
+        outcome.workerLabel =
+            QLatin1String(backend.greeting().worker_label.c_str());
+      } catch(const std::exception& e) {
+        outcome.ok = false;
+        outcome.failure = QString::fromUtf8(e.what());
+      }
+      QMetaObject::invokeMethod(
+          this,
+          [this, outcome]() {
+            // Map the outcome back onto the current table row by the
+            // endpoint text (rows can be removed while probing); a
+            // surviving match updates its status cell.
+            for(int row = 0; row < remoteEndpointsTable->rowCount(); ++row) {
+              const QTableWidgetItem* const item = remoteEndpointsTable->item(
+                  row, RemoteEndpointColumn);
+              if(item != nullptr && item->text().trimmed() == outcome.endpoint) {
+                QTableWidgetItem* const status = remoteEndpointsTable->item(
+                    row, RemoteStatusColumn);
+                if(status != nullptr) {
+                  status->setText(
+                      outcome.ok
+                          ? tr("OK — protocol v%1, engine %2, worker '%3'")
+                                .arg(altawr::remote::kProtocolVersion)
+                                .arg(outcome.engineVersion,
+                                     outcome.workerLabel)
+                          : tr("FAIL — %1").arg(outcome.failure));
+                }
+                break;
+              }
+            }
+          },
+          Qt::QueuedConnection);
+    }
+  });
+  connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+  connect(thread, &QThread::finished, this, [this]() {
+    // The queued outcome posts deliver before this queued finish reset
+    // (same-target posted events keep order); the reset also recovers the
+    // button when the flight aborted mid-way with an exception.
+    remoteProbeRunning = false;
+    probeEndpointsButton->setText(tr("Check"));
+    probeEndpointsButton->setEnabled(remoteCheck->isChecked());
+  });
+  thread->start();
 }
