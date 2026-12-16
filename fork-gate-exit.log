@@ -1,14 +1,22 @@
-branch: altawr/wb-dialog-remote-export  head: e2e6bffd  gate: 2026-12-16 16:03 MSK
-core: altawr nb/wave-composable-algos @ be8a376 (mounted /altawr; the algo_chain compile dependency — merge this fork PR after the W-A core PR)
-image: altawr-qucs-s-linux-deps:26.1.1-ccache-git-pagmo  JOBS=3  NLOPT=ON PAGMO=ON
-1/5 Test #1: altawr_bridge_test ...............   Passed    0.02 sec
-2/5 Test #2: altawr_opt_e2e_test ..............   Passed    0.02 sec
-3/5 Test #3: altawr_runopt_test ...............   Passed    0.44 sec
-4/5 Test #4: altawr_export_test ...............   Passed    0.08 sec
-5/5 Test #5: GeometryTest .....................   Passed    0.00 sec
-100% tests passed, 0 tests failed out of 5
+# W-F certified gate (altawr/wf-qtcharts @ 0816be5e) — altawr core main cbad307, image altawr-qucs-s-linux-deps:26.1.1(-ccache-git-pagmo), JOBS=3
+
+-- AltAWR Qt Charts: the Qt6 Charts module is available (the AltAWR panels default to it when the bridge is enabled)
+-- AltAWR bridge solver backends: own (always) + TRUE,FALSE,FALSE (eigen,openblas,klu included)
+-- AltAWR canonical JSON bridge: enabled (core: /altawr)
+
+1/7 Test #1: altawr_bridge_test ...............   Passed    0.02 sec
+2/7 Test #2: altawr_opt_e2e_test ..............   Passed    0.02 sec
+3/7 Test #3: altawr_runopt_test ...............   Passed    0.51 sec
+4/7 Test #4: altawr_export_test ...............   Passed    0.12 sec
+5/7 Test #5: altawr_qtcharts_test .............   Passed    0.06 sec
+6/7 Test #6: altawr_diagram_marker_test .......   Passed    0.05 sec
+7/7 Test #7: GeometryTest .....................   Passed    0.00 sec
+100% tests passed, 0 tests failed out of 7
+
+-- Up-to-date: /out/install/share/qucs-s/lang/qucs_zh_CN.qm
 FORK_BUILD_OK
-notes: altawr_runopt_test OK — 617 checks (remote-worker persistence/probe/factory-binding sections
-       + algo_chain resume seeding); altawr_export_test OK — 43 checks (G5 golden: the ind-l
-       session exports a patched .emp byte-identical to the certified ind-l.opt.emp,
-       sha256 4c05f51a..., + manifest/checkpoint/fail-fast checks).
+
+# no-bridge configuration (upstream-like, no ALTAWR_CORE_DIR):
+# 100% tests passed, 0 tests failed out of 2 (altawr_diagram_marker_test, GeometryTest); NO_ALTAWR_BUILD_OK
+# (the no-bridge run predates the shot-polish test amendment, which only touches
+#  altawr_qtcharts_test.cpp — compiled in the bridge configuration only)
