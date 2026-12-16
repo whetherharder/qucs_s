@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QDebug>
 #include <QPainterPath>
+#include <QPolygonF>
 #include <QtAlgorithms>
 
 class Diagram;
@@ -32,6 +33,7 @@ class Diagram;
 Graph::Graph(Diagram const* d, const QString& _Line) :
   Element(),
   Style(GRAPHSTYLE_SOLID),
+  MarkerStyle(GRAPHMARKER_NONE),
   diagram(d)
 {
   Type = isGraph;
@@ -77,6 +79,7 @@ void Graph::paint(QPainter* painter) {
 
     painter->setPen(QPen(Qt::white, Thick, Qt::SolidLine));
     paintLines(painter);
+    drawMarkerSymbols(painter);
     painter->restore();
     return;
   }
@@ -84,6 +87,7 @@ void Graph::paint(QPainter* painter) {
   // **** not selected ****
   painter->setPen(QPen(QColor(Color), Thick, Qt::SolidLine));
   paintLines(painter);
+  drawMarkerSymbols(painter);
   painter->restore();
 }
 
@@ -104,12 +108,120 @@ void Graph::paintLines(QPainter* painter) {
 }
 
 // ---------------------------------------------------------------------
+// One marker shape of a trace point marker, in the painter's current
+// pen/brush. See the comment in graph.h for the 'painterFlipY' contract.
+void drawGraphMarkerShape(QPainter* painter, const QPointF& center,
+                          double radius, graphmarker_t marker,
+                          bool painterFlipY) {
+  // +1 in the Y-up diagram coordinates, -1 in normal screen coordinates:
+  // either way the triangle points up on the screen.
+  const double ySign = painterFlipY ? 1.0 : -1.0;
+  switch (marker) {
+    case GRAPHMARKER_CIRCLE:
+      painter->drawEllipse(center, radius, radius);
+      break;
+    case GRAPHMARKER_SQUARE:
+      painter->drawRect(QRectF(center.x() - radius, center.y() - radius,
+                               2.0 * radius, 2.0 * radius));
+      break;
+    case GRAPHMARKER_DIAMOND: {
+      QPolygonF diamond;
+      diamond << QPointF(center.x(), center.y() - radius)
+              << QPointF(center.x() + radius, center.y())
+              << QPointF(center.x(), center.y() + radius)
+              << QPointF(center.x() - radius, center.y());
+      painter->drawPolygon(diamond);
+      break;
+    }
+    case GRAPHMARKER_TRIANGLE: {
+      QPolygonF triangle;
+      triangle << QPointF(center.x(), center.y() + ySign * radius)
+               << QPointF(center.x() + radius * 0.866,
+                          center.y() - ySign * radius * 0.5)
+               << QPointF(center.x() - radius * 0.866,
+                          center.y() - ySign * radius * 0.5);
+      painter->drawPolygon(triangle);
+      break;
+    }
+    default:
+      break;  // GRAPHMARKER_NONE / invalid: nothing to draw
+  }
+}
+
+// ---------------------------------------------------------------------
+// The trace point markers (the AWR convention): a small filled symbol on
+// every (well, see the thinning below) measured dataset point, drawn on
+// top of the line style. The ScrPoints list contains exactly the measured
+// points (plus stroke/branch/graph control tokens), so a marker can never
+// land on an interpolated position. The symbol-only styles
+// (stars/circles/arrows) mark every point by themselves and don't get
+// markers on top.
+void Graph::drawMarkerSymbols(QPainter* painter) const {
+  if (MarkerStyle == GRAPHMARKER_NONE) {
+    return;
+  }
+  if (Style >= GRAPHSTYLE_STAR) {  // the symbol-only styles
+    return;
+  }
+
+  std::size_t dataPoints = 0;
+  for (const auto& point : *this) {
+    if (point.isPt()) {
+      dataPoints++;
+    }
+  }
+  if (dataPoints == 0) {
+    return;
+  }
+
+  // Auto-thinning (the AWR interval-marker look): with hundreds of sweep
+  // points a marker on every one of them is an unreadable smear, so only
+  // every Nth measured point carries a marker. N is chosen from the point
+  // density so the trace carries roughly one marker per 12 pixels of
+  // diagram span (201 points over a 400px diagram -> every 7th point).
+  const double span = std::max(parentDiagram()->boundingRect().width(),
+                               parentDiagram()->boundingRect().height());
+  int interval = 1;
+  if (span > 0.0) {
+    interval = int(std::ceil(dataPoints * 12.0 / span));
+  }
+  if (interval < 1) {
+    interval = 1;
+  }
+
+  painter->save();
+  painter->setPen(QPen(QColor(Color), 1));
+  painter->setBrush(QColor(Color));
+  constexpr double radius = 3.0;
+  int index = 0;  // per-branch counter: every branch starts with a marker
+  for (const auto& point : *this) {
+    if (point.isGraphEnd()) {
+      break;
+    }
+    if (!point.isPt()) {
+      // stroke and branch ends reset the count, so the interval stays
+      // aligned to the first point of each branch
+      if (point.isStrokeEnd()) {
+        index = 0;
+      }
+      continue;
+    }
+    if (index++ % interval == 0) {
+      drawGraphMarkerShape(painter, QPointF(point.getScrX(), point.getScrY()),
+                           radius, MarkerStyle, true);
+    }
+  }
+  painter->restore();
+}
+
+// ---------------------------------------------------------------------
 QString Graph::save()
 {
   QString s = "\t<\""+Var+"\" "+Color.name()+
 	      " "+QString::number(Thick)+" "+QString::number(Precision)+
 	      " "+QString::number(numMode)+" "+QString::number(Style)+
-	      " "+QString::number(yAxisNo)+">";
+	      " "+QString::number(yAxisNo)+
+	      " "+QString::number(MarkerStyle)+">";
 
   for (Marker *pm : Markers)
     s += "\n\t  "+pm->save();
@@ -156,6 +268,14 @@ bool Graph::load(const QString& _s)
   if(n.isEmpty()) return true;   // backward compatible
   yAxisNo = n.toInt(&ok);
   if(!ok) return false;
+
+  n  = s.section(' ',7,7);    // Marker (trace point markers)
+  if(n.isEmpty()) return true;   // backward compatible: pre-marker files,
+                                 // marker stays GRAPHMARKER_NONE
+  int mk = n.toInt(&ok);
+  if(!ok) return false;
+  MarkerStyle = toGraphMarker(mk);
+  if(MarkerStyle==GRAPHMARKER_INVALID) return false;
 
   return true;
 }
@@ -261,6 +381,7 @@ Graph* Graph::sameNewOne()
   pg->Color = Color;
   pg->Thick = Thick;
   pg->Style = Style;
+  pg->MarkerStyle = MarkerStyle;
 
   pg->Precision = Precision;
   pg->numMode   = numMode;

@@ -49,6 +49,36 @@ inline graphstyle_t toGraphStyle(int x){
   }
 }
 
+// Trace point markers (the AWR convention): small symbols drawn on the
+// measured dataset points of a trace, in addition to its line style.
+// The symbol-only graph styles (stars/circles/arrows) are a different,
+// pre-existing thing: they replace the line entirely.
+typedef enum{
+  GRAPHMARKER_INVALID = -1,
+  GRAPHMARKER_NONE = 0,  // no point markers (the default, like old files)
+  GRAPHMARKER_CIRCLE,
+  GRAPHMARKER_SQUARE,
+  GRAPHMARKER_DIAMOND,
+  GRAPHMARKER_TRIANGLE,
+  GRAPHMARKER_COUNT,
+} graphmarker_t;
+
+inline graphmarker_t toGraphMarker(int x){
+  if (x<GRAPHMARKER_NONE || x>=GRAPHMARKER_COUNT){
+    return GRAPHMARKER_INVALID;
+  }
+  return graphmarker_t(x);
+}
+
+// Draws one marker shape centered at 'center' with the painter's current
+// pen/brush. 'painterFlipY' tells whether the painter has the diagram's
+// Y-up flip applied (trace painting): the triangle then points up on the
+// screen in diagram coordinates. Pass false in normal top-down painter
+// coordinates (the legend line sample).
+void drawGraphMarkerShape(QPainter* painter, const QPointF& center,
+                          double radius, graphmarker_t marker,
+                          bool painterFlipY);
+
 class Diagram;
 
 
@@ -160,6 +190,7 @@ public:
   QColor  Color;
   int     Thick;
   graphstyle_t Style;
+  graphmarker_t MarkerStyle; // trace point markers drawn on the measured points
   QList<Marker *> Markers;
 
   // for tabular diagram
@@ -171,6 +202,7 @@ private: // painting
   void drawLines(QPainter* painter) const;
   void drawCircleSymbols(QPainter* painter) const;
   void drawArrowSymbols(QPainter* painter) const;
+  void drawMarkerSymbols(QPainter* painter) const;
 public: // marker related
   void createMarkerText() const;
   std::pair<double,double> findSample(std::vector<double>&) const;
