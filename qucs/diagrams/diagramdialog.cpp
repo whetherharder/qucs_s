@@ -506,6 +506,11 @@ DiagramDialog::DiagramDialog(Diagram *d, QWidget *parent, Graph *currentGraph)
       NotationBox = 0;
     }
 
+    LegendOn = new QCheckBox(tr("show Legend"), Tab2);
+    LegendOn->setChecked(Diag->showLegend);
+    gp->addWidget(LegendOn, Row, 0);
+    Row++;
+
     NotationLabel = new QLabel(tr("Number notation: "), Tab2);
     gp->addWidget(NotationLabel, Row, 0);
     NotationBox = new QComboBox(Tab2);
@@ -1473,6 +1478,12 @@ void DiagramDialog::slotApply() {
         changed = true;
       Diag->engineeringNotation = notation;
     }
+
+    if (LegendOn)
+      if (Diag->showLegend != LegendOn->isChecked()) {
+        Diag->showLegend = LegendOn->isChecked();
+        changed = true;
+      }
 
     if ((Diag->Name.left(4) == "Rect") || (Diag->Name == "Curve")) {
       auto yUnit = Diag->yAxis.Units;

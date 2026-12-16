@@ -49,7 +49,8 @@ void settingsManager::initDefaults()
     m_Defaults["font"] = QApplication::font();
     m_Defaults["appFont"] = QApplication::font();
     m_Defaults["LargeFontSize"] = static_cast<double>(16.0);
-    m_Defaults["GridColor"] = QColor(qRgb(25, 25, 25));
+    // Subtle grid dots on the white canvas (the AWR look); was qRgb(25,25,25).
+    m_Defaults["GridColor"] = QColor(qRgb(204, 204, 204));
     m_Defaults["DefaultGraphLineWidth"] = "1";
     m_Defaults["maxUndo"] = 20;
     m_Defaults["QucsHomeDir"] = QDir::homePath() + QDir::toNativeSeparators("/QucsWorkspace");
