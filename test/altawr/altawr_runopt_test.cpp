@@ -61,6 +61,10 @@
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-goalvis.hpp"
 #include "qucs-altawr-monitordialog.hpp"
+#if defined(ALTAWR_WITH_QTCHARTS)
+#include "qucs-altawr-monitorchart.hpp"
+#include <QtCharts/QLineSeries>
+#endif
 #include "qucs-altawr-monitor.hpp"
 #include "qucs-altawr-optsetup.hpp"
 #include "qucs-altawr-resultplot.hpp"
@@ -3416,6 +3420,32 @@ void runAcceptanceDryRun(const QString& runoptPath)
   dialog.showFinalResults(report);
   check(dialog.isVisible(),
         "acceptance: the window stays open as the results view");
+#if defined(ALTAWR_WITH_QTCHARTS)
+  // The Qt Charts panel (the W-F platform): the library QLegend replaces
+  // the G3 chip legend, and the completion folds the final costs into the
+  // goal target series' legend labels. Assert the renamed legend label.
+  auto* chartPlot =
+      dialog.findChild<AltawrMonitorChartWidget*>(
+          QStringLiteral("altawrMonitorPlot"));
+  check(chartPlot != nullptr,
+        "acceptance: the live plot is the Qt Charts widget");
+  bool costShown = false;
+  if(chartPlot != nullptr) {
+    const auto panels = chartPlot->goalChartsForTest();
+    for(const auto& panel : panels) {
+      for(QAbstractSeries* abstractSeries : panel.chart->series()) {
+        auto* series = qobject_cast<QLineSeries*>(abstractSeries);
+        if(series != nullptr &&
+           series->name().contains(QStringLiteral("cost"))) {
+          costShown = true;
+        }
+      }
+    }
+  }
+  check(costShown,
+        "acceptance: the completion folds the final costs into the goal "
+        "target series' legend labels (the QLegend replaces the chips)");
+#else
   auto* legend =
       dialog.findChild<QWidget*>(QStringLiteral("altawrObjectiveGoalLegend"));
   check(legend != nullptr, "acceptance: the Objective goal legend exists");
@@ -3430,6 +3460,7 @@ void runAcceptanceDryRun(const QString& runoptPath)
   check(costShown,
         "acceptance: the completion fills the goal chips with the final "
         "costs");
+#endif
 }
 
 // --------------------------------------------------------------

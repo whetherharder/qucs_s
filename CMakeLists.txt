@@ -57,6 +57,34 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_definitions(QT_NO_DEBUG_OUTPUT)
 endif()
 
+# The AltAWR plot platform (the W-F slice): Qt Charts is the adopted
+# plotting platform for the two AltAWR graph surfaces (the results view and
+# the live monitor) — every future graph feature lands on the library's
+# tested feature set. ON (the default) compiles the Qt Charts widgets and
+# makes them the default plot of both entry points; the native RectDiagram
+# widgets stay compiled either way as the built-in fallback, forced
+# wholesale at run time by the environment ALTAWR_USE_NATIVE_DIAGRAMS=1
+# (a rollback that needs no rebuild). When the Qt6 Charts module is not
+# found the option auto-disables: the fork builds exactly like before, on
+# the native plots. The find_package runs BEFORE add_subdirectory(qucs) on
+# purpose: imported targets are directory-scoped, and the qucs-s target
+# (defined in the qucs/ subdirectory) links Qt6::Charts when the AltAWR
+# bridge is enabled with the Qt Charts widgets.
+option(ALTAWR_QTCHARTS
+    "Use the Qt Charts widgets for the AltAWR results/monitor plots" ON)
+if(ALTAWR_QTCHARTS)
+    find_package(Qt6 COMPONENTS Charts QUIET)
+    if(TARGET Qt6::Charts)
+        message(STATUS "AltAWR Qt Charts: the Qt6 Charts module is "
+            "available (the AltAWR panels default to it when the bridge "
+            "is enabled)")
+    else()
+        message(STATUS "AltAWR Qt Charts: the Qt6 Charts module was not "
+            "found — the native RectDiagram plots stay (the built-in "
+            "fallback)")
+    endif()
+endif()
+
 enable_testing()
 
 add_subdirectory( qucs )
@@ -89,6 +117,15 @@ option(ALTAWR_ENABLE_PAGMO
 
 if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
   find_package(ZLIB REQUIRED)
+
+  # The Qt Charts module gate (see ALTAWR_QTCHARTS above; the find_package
+  # itself ran before add_subdirectory(qucs) — directory-scoped imported
+  # targets): ALTAWR_WITH_QTCHARTS is the compile-time switch the plot
+  # factories of qucs-altawr-plotwidgets read.
+  set(ALTAWR_WITH_QTCHARTS OFF)
+  if(ALTAWR_QTCHARTS AND TARGET Qt6::Charts)
+    set(ALTAWR_WITH_QTCHARTS ON)
+  endif()
 
   # The in-process e2e core (Run AltAWR optimization) links the full altawr
   # import chain, including the AWR netlist importer and its expression
@@ -380,16 +417,44 @@ inline constexpr std::string_view kAwrExprGrammar =
   # The results view hosts the native diagram classes of the qucs-s target
   # (RectDiagram/Graph/Diagram, compiled once into qucs-s), so its
   # translation unit lives in the qucs-s target, not in the bridge library.
+  # qucs-altawr-plotwidgets is the plot selection (the Qt Charts default,
+  # the native fallback — always compiled). The Qt Charts widgets compile
+  # in when ALTAWR_WITH_QTCHARTS; Qt6::Charts links into qucs-s then (the
+  # module is a build dependency of the AltAWR panels only, nothing
+  # upstream touches it).
+  target_compile_definitions(qucs_altawr_bridge PUBLIC
+      $<$<BOOL:${ALTAWR_WITH_QTCHARTS}>:ALTAWR_WITH_QTCHARTS=1>)
   target_sources(qucs-s PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp")
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-plotwidgets.cpp")
+  if(ALTAWR_WITH_QTCHARTS)
+    target_sources(qucs-s PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartview.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartpanels.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultchart.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitorchart.cpp")
+    find_package(Qt6 COMPONENTS Charts REQUIRED)
+    # plain signature: the qucs-s target links with the plain form (the
+    # qucs/CMakeLists.txt convention; mixing signatures is a CMake error)
+    target_link_libraries(qucs-s Qt6::Charts)
+  endif()
   if(NOT MSVC)
     # the qucs-s target builds with -w in Release; re-enable the altawr
     # warning level for these AltAWR-facing translation units
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-plotwidgets.cpp"
         PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+    if(ALTAWR_WITH_QTCHARTS)
+      set_source_files_properties(
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartview.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartpanels.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultchart.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitorchart.cpp"
+          PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+    endif()
   endif()
   if(NOT MSVC)
     # the AltAWR-facing code is held to the altawr repository's own
@@ -479,6 +544,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   target_sources(altawr_runopt_test PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-plotwidgets.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
@@ -487,6 +553,17 @@ inline constexpr std::string_view kAwrExprGrammar =
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_stubs.cpp")
+  if(ALTAWR_WITH_QTCHARTS)
+    # The Qt Charts widgets join the smoke binary (the plot factory the
+    # dialogs use selects them by default).
+    target_sources(altawr_runopt_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartview.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartpanels.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultchart.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitorchart.cpp")
+    find_package(Qt6 COMPONENTS Charts REQUIRED)
+    target_link_libraries(altawr_runopt_test PRIVATE Qt6::Charts)
+  endif()
   add_test(NAME altawr_runopt_test
       COMMAND altawr_runopt_test
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt.sch"
@@ -498,7 +575,16 @@ inline constexpr std::string_view kAwrExprGrammar =
         "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-plotwidgets.cpp"
         PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+    if(ALTAWR_WITH_QTCHARTS)
+      set_source_files_properties(
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartview.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartpanels.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultchart.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitorchart.cpp"
+          PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+    endif()
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
@@ -533,6 +619,70 @@ inline constexpr std::string_view kAwrExprGrammar =
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_export_test.cpp"
         PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Wpedantic")
+  endif()
+
+  # Headless proof of the Qt Charts plot platform (the W-F slice): chart
+  # construction from the fixture curves and goals (series counts, the dB
+  # transform values, the dash/color mapping, the goal panels), the monitor
+  # feed -> series growth on the K-th publish, the legend labels (the
+  # QLegend replacing the G3 chips), the per-goal final-cost rename and the
+  # zoom/pan surface of AltawrChartView. Offscreen platform (the runopt
+  # test's convention); the binary doubles as the zoom/pan screenshot
+  # source under Xvfb (ALTAWR_QTCHARTS_SHOT_DIR). Only built when the Qt
+  # Charts widgets are compiled in.
+  if(ALTAWR_WITH_QTCHARTS)
+    add_executable(altawr_qtcharts_test test/altawr/altawr_qtcharts_test.cpp)
+    target_include_directories(altawr_qtcharts_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/components"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/dialogs"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/geometry"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/paintings"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/extsimkernels"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/spicecomponents"
+        "${CMAKE_BINARY_DIR}/qucs"
+        "${ALTAWR_CORE_DIR}/src")
+    target_compile_features(altawr_qtcharts_test PUBLIC cxx_std_20)
+    set_target_properties(altawr_qtcharts_test PROPERTIES AUTOMOC ON)
+    # mirrors the qucs target: config.h (QUCS_NAME/PACKAGE_VERSION) is used
+    # by misc.cpp and the diagram classes when HAVE_CONFIG_H is set
+    target_compile_definitions(altawr_qtcharts_test PRIVATE HAVE_CONFIG_H)
+    target_link_libraries(altawr_qtcharts_test PRIVATE qucs_altawr_bridge
+        Qt6::Charts)
+    # The same widget set the runopt smoke compiles (both plot platforms —
+    # the factory selection is part of the proof).
+    target_sources(altawr_qtcharts_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultview.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitordialog.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-plotwidgets.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartview.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-chartpanels.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-resultchart.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/qucs-altawr-monitorchart.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/marker.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/element.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_stubs.cpp")
+    add_test(NAME altawr_qtcharts_test COMMAND altawr_qtcharts_test)
+    if(NOT MSVC)
+      target_compile_options(altawr_qtcharts_test PRIVATE
+          -Wall -Wextra -Wpedantic)
+      set_source_files_properties(
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/diagram.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/graph.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/rectdiagram.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/diagrams/marker.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/element.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/mnemo.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/qucs/misc.cpp"
+          "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_stubs.cpp"
+          PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
   endif()
   message(STATUS "AltAWR canonical JSON bridge: enabled (core: ${ALTAWR_CORE_DIR})")
 else()

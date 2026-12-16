@@ -26,11 +26,11 @@
 
 #include "diagrams/rectdiagram.h"
 #include "qucs-altawr-goalvis.hpp"
+#include "qucs-altawr-plotwidgets.hpp"
 #include "qucs-altawr-resultplot.hpp"
 #include "qucs-altawr-runopt.hpp"
 
 #include <QTemporaryDir>
-#include <QWidget>
 
 #include <memory>
 #include <vector>
@@ -43,18 +43,20 @@
 // before/after measured curves), styled by the rule and colored by the
 // goal palette of qucs-altawr-goalvis. The dataset files backing the
 // graphs live in a private temporary directory for this widget's lifetime.
-class AltawrResultPlotWidget : public QWidget {
+//
+// This is the NATIVE fallback implementation of AltawrResultPlotBase (the
+// Qt Charts default lives in qucs-altawr-resultchart); the Mode enum and
+// the widget surface are the base's, shared with the chart renderer.
+class AltawrResultPlotWidget : public AltawrResultPlotBase {
   Q_OBJECT
  public:
-  enum class Mode { Db, Linear };
-
   explicit AltawrResultPlotWidget(QWidget* parent = nullptr);
 
   // Builds the dataset from the run's before/after curves and loads it into
   // the diagram. Returns false with a named *error when the curves cannot be
   // plotted (the dialog shows the message instead of the plot).
   bool setCurves(const AltawrRunoptSCurves& before,
-                 const AltawrRunoptSCurves& after, QString* error);
+                 const AltawrRunoptSCurves& after, QString* error) override;
 
   // The G1 goal visualization: stores the run's goal definitions and the
   // run grid, appends the goal target lines onto the main panel per the
@@ -62,13 +64,13 @@ class AltawrResultPlotWidget : public QWidget {
   // after measured curves + target lines). Call after setCurves; a failure
   // names its panel-local error while the main panel keeps plotting.
   bool setGoals(const QList<AltawrRunoptGoal>& goals, double gridStartHz,
-                double gridStopHz, QString* error);
+                double gridStopHz, QString* error) override;
 
   // Switches the magnitude display: dB (logarithmic axis with dB tick
   // labels, the diagram layer's Axis::dbUnits) or linear (linear axis, |S|).
   // The main panel's goal target lines follow the mode: dB goals draw in
   // the dB display, linear goals in the linear display.
-  void setMode(Mode mode);
+  void setMode(Mode mode) override;
 
  protected:
   void paintEvent(QPaintEvent* event) override;

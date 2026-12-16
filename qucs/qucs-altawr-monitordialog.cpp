@@ -83,7 +83,7 @@ QString writeDataset(const QTemporaryDir& directory, const QString& fileName,
 AltawrMonitorPlotWidget::AltawrMonitorPlotWidget(
     const AltawrMonitorSetup& setup, const QList<AltawrRunoptGoal>& goals,
     double gridStartHz, double gridStopHz, QWidget* parent)
-  : QWidget(parent), setup_(setup), goals_(goals),
+  : AltawrMonitorPlotBase(parent), setup_(setup), goals_(goals),
     gridStartHz_(gridStartHz), gridStopHz_(gridStopHz),
     objectiveDiagram(PanelX, 260)
 {
@@ -340,21 +340,27 @@ AltawrMonitorDialog::AltawrMonitorDialog(const AltawrMonitorSetup& setup,
 
   // The plots stack vertically (Objective panel first, then the goal
   // panels) and scroll when the goal families exceed the window height.
+  // The plot host: the Qt Charts panels when compiled in (the W-F platform
+  // default), the native RectDiagrams otherwise or when the environment
+  // forces them back (ALTAWR_USE_NATIVE_DIAGRAMS=1).
   auto* scroll = new QScrollArea(this);
   scroll->setWidgetResizable(true);
   scroll->setFrameShape(QFrame::NoFrame);
   auto* content = new QWidget(scroll);
   plotsLayout = new QVBoxLayout(content);
   plotsLayout->setContentsMargins(0, 0, 0, 0);
-  plot = new AltawrMonitorPlotWidget(setup, goals, gridStartHz, gridStopHz,
-                                     content);
+  plot = altawrCreateMonitorPlotWidget(setup, goals, gridStartHz,
+                                       gridStopHz, content);
   plotsLayout->addWidget(plot);
 
   // The Objective panel's per-goal chips (the G1 per-goal legend): one
   // color chip + legend label per goal, in goal order. The monitoring feed
   // carries the total cost only, so the costs fill in at completion from
   // the run report's per-goal cost list (E2eSummary::goals consumed).
-  if(!goals_.isEmpty()) {
+  // Skipped when the plot renders its own legend (the Qt Charts QLegend
+  // replaces the chip legend; the costs fold into the target series'
+  // legend labels instead).
+  if(!goals_.isEmpty() && !plot->hasBuiltInLegend()) {
     auto* legend = new QWidget(content);
     legend->setObjectName(QStringLiteral("altawrObjectiveGoalLegend"));
     auto* legendGrid = new QGridLayout(legend);
@@ -419,6 +425,15 @@ void AltawrMonitorDialog::showFinalResults(const AltawrRunoptReport& report)
   // carried the total cost only; the report's per-goal cost list is the
   // certified per-goal surface).
   if(buttons != nullptr) buttons->setVisible(true);
+  // The per-goal final costs: the native path updates the chip labels; the
+  // Qt Charts path folds them into the goal target series' legend labels.
+  if(plot != nullptr && plot->hasBuiltInLegend()) {
+    for(int index = 0;
+        index < report.goals.size() && index < report.goalCosts.size();
+        ++index) {
+      plot->setGoalFinalCost(index, report.goalCosts.at(index).cost);
+    }
+  }
   for(int index = 0;
       index < goalChipLabels.size() && index < report.goalCosts.size();
       ++index) {
@@ -442,11 +457,14 @@ void AltawrMonitorDialog::showFinalResults(const AltawrRunoptReport& report)
   finalPanel = new QWidget(this);
   auto* panelLayout = new QVBoxLayout(finalPanel);
   panelLayout->setContentsMargins(0, 0, 0, 0);
-  // The plot widget of the results view: the eight before/after curves.
-  auto* resultPlot = new AltawrResultPlotWidget(finalPanel);
+  // The plot widget of the results view (the same factory the results
+  // dialog uses — the live window stays the results view): the eight
+  // before/after curves.
+  auto* resultPlot = altawrCreateResultPlotWidget(finalPanel);
   QString error;
   if(!resultPlot->setCurves(report.curvesBefore, report.curvesAfter,
                             &error)) {
+    delete resultPlot;
     delete finalPanel;
     finalPanel = nullptr;
     statusLabel->setText(statusLabel->text() + QLatin1Char('\n') + error);

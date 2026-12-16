@@ -56,6 +56,7 @@
 #include "diagrams/rectdiagram.h"
 #include "qucs-altawr-goalvis.hpp"
 #include "qucs-altawr-monitor.hpp"
+#include "qucs-altawr-plotwidgets.hpp"
 #include "qucs-altawr-runopt.hpp"
 
 #include <QDialog>
@@ -77,7 +78,10 @@ class QVBoxLayout;
 // directory for this widget's lifetime. applySnapshot must be called on
 // the GUI thread (the queued marshalling of altawrMonitorPublish
 // guarantees it).
-class AltawrMonitorPlotWidget : public QWidget {
+//
+// This is the NATIVE fallback implementation of AltawrMonitorPlotBase (the
+// Qt Charts default lives in qucs-altawr-monitorchart).
+class AltawrMonitorPlotWidget : public AltawrMonitorPlotBase {
   Q_OBJECT
  public:
   explicit AltawrMonitorPlotWidget(const AltawrMonitorSetup& setup,
@@ -86,7 +90,7 @@ class AltawrMonitorPlotWidget : public QWidget {
                                    QWidget* parent = nullptr);
 
   // Rebuilds the datasets and the graphs from the snapshot and repaints.
-  void applySnapshot(const AltawrMonitorSnapshot& snapshot);
+  void applySnapshot(const AltawrMonitorSnapshot& snapshot) override;
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -142,7 +146,7 @@ class AltawrMonitorDialog : public QDialog {
   QList<AltawrRunoptGoal> goals_;
   double gridStartHz_ = 0.0;
   double gridStopHz_ = 0.0;
-  AltawrMonitorPlotWidget* plot = nullptr;
+  AltawrMonitorPlotBase* plot = nullptr;
   QLabel* statusLabel = nullptr;
   QVBoxLayout* plotsLayout = nullptr; // the scroll content: live plots +
                                       // final panel
