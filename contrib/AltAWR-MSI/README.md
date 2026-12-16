@@ -80,9 +80,13 @@ WiX v4 (dotnet tool) builds a hand-authored MSI from the same bundle tree.**
 * **CMake 4.5.1 + Ninja 1.13.2** official zips, .NET SDK 8.0.428 zip
   (xcopy), WiX v4 dotnet tool **pinned 4.0.6** + `WixToolset.UI.wixext`
   4.0.6 (the standard WixUI_InstallDir wizard).
-* **ccache 4.14.4** official Windows x86_64 zip (pinned GitHub release;
+* **ccache 3.7.12** official Windows 64-bit zip (pinned GitHub release;
   offline-bundle preferred) — the compile cache that makes the MSI rebuild
-  fast (see §8).
+  fast (see §8). PIN NOTE: 3.7.12 is the last pre-Rust build; the 4.x Rust
+  binaries crash with STATUS_ILLEGAL_INSTRUCTION on this VM when hashing
+  (blake3 SIMD dispatch against the broken virtual CPUID — the same class as
+  the msys2 XSAVE issue), VM-verified: the direct compiler passes, 4.14.4
+  faults, 3.7.12 compiles with a cold miss then a direct cache hit.
 * **Host tools for qucsator_rf**: winflexbison 2.5.26 (win_flex 2.6.4 /
   win_bison 3.8.2), GNU gperf 3.3 (MSYS2 ucrt64 package + the kit's own
   runtime DLLs app-local), dos2unix 7.5.8 — the same set upstream CI
@@ -272,7 +276,7 @@ offline-bundle\
   cmake\cmake-4.5.1-windows-x86_64.zip
   ninja\ninja-win.zip
   dotnet\dotnet-sdk-8.0.428-win-x64.zip
-  ccache\ccache-4.14.4-windows-x86_64.zip  (pinned GitHub release; the
+  ccache\ccache-3.7.12-windows-64.zip  (pinned GitHub release; the
                               offline-bundle-preferred zip of the compile
                               cache — nothing else is fetched for KLU: the
                               SuiteSparse sources are vendored in the fork)
@@ -304,8 +308,9 @@ The VM build must include all current changes AND stay fast. The mechanism
 is the same one the Linux gates use (altawr PR #91: ccache + shared
 FetchContent):
 
-* `setup-toolchain.ps1` installs **ccache 4.14.4** (official Windows
-  x86_64 zip, offline-bundle preferred, machine PATH) and persists
+* `setup-toolchain.ps1` installs **ccache 3.7.12** (official Windows
+  64-bit zip, offline-bundle preferred, machine PATH — see the PIN NOTE in
+  §2 for why not 4.x) and persists
   `CCACHE_DIR=C:\Work\AltAwr\.ccache` as machine env — the cache lives on
   persistent VM disk and is reused across builds, VM reboots and window
   cycles.

@@ -18,7 +18,7 @@
 #        cmake\cmake-4.5.1-windows-x86_64.zip
 #        ninja\ninja-win.zip
 #        dotnet\dotnet-sdk-8.0.428-win-x64.zip
-#        ccache\ccache-4.14.4-windows-x86_64.zip
+#        ccache\ccache-3.7.12-windows-64.zip
 #        nuget\wix.4.0.6.nupkg, nuget\wixtoolset.ui.wixext.4.0.6.nupkg
 #        ngspice-46_64.7z             consumed by build-msi.ps1
 #   2. DOWNLOAD (fallback): standalone aqt_x64.exe against a mirror LIST
@@ -44,7 +44,12 @@ $CMAKE_VER = "4.5.1"
 $NINJA_VER = "1.13.2"
 $DOTNET_VER = "8.0.428"
 $WIX_VER = "4.0.6"
-$CCACHE_VER = "4.14.4"
+# 3.7.12 = the last pre-Rust ccache build: the 4.x Rust binaries crash with
+# STATUS_ILLEGAL_INSTRUCTION on this VM when hashing (blake3 SIMD dispatch on
+# the broken virtual CPUID - the msys2 XSAVE class of problem), while the
+# direct compiler and the 3.7.12 C++ build (MD4 hashing) both pass the probe;
+# VM-verified: compile via 3.7.12, cold miss then a direct cache hit.
+$CCACHE_VER = "3.7.12"
 # The SuiteSparse KLU set is NOT downloaded: it is vendored into the fork
 # (third-party\suitesparse next to this script — VENDOR-NOTE.md has the
 # pin/provenance). This variable is only the install prefix.
@@ -130,18 +135,26 @@ if (-not (Test-Path "$NinjaDir\ninja.exe")) {
 } else { Step "Ninja already present" }
 
 # ---- 2c. ccache zip (the fast-rebuild compile cache) ------------------------
-# Native Windows binary — no msys2 runtime, nothing forks (broken-CPUID safe).
+# Native Windows binary — no msys2 runtime, nothing forks; the PIN (3.7.12,
+# the last pre-Rust build) exists because the 4.x Rust binaries crash on this
+# VM — see the note at $CCACHE_VER.
 $CcacheDirTools = Join-Path $ToolsDir "ccache"
-if (-not (Test-Path "$CcacheDirTools\ccache.exe")) {
-    Get-FileOrBundle "ccache\ccache-$CCACHE_VER-windows-x86_64.zip" `
-        "https://github.com/ccache/ccache/releases/download/v$CCACHE_VER/ccache-$CCACHE_VER-windows-x86_64.zip" `
-        (Join-Path $Tmp "ccache-$CCACHE_VER-windows-x86_64.zip")
+$ccacheOk = $false
+if (Test-Path "$CcacheDirTools\ccache.exe") {
+    $have = (& "$CcacheDirTools\ccache.exe" --version | Select-Object -First 1)
+    if ($have -eq "ccache version $CCACHE_VER") { $ccacheOk = $true }
+    else { Step "ccache present as \"$have\" but the pin is $CCACHE_VER - replacing" }
+}
+if (-not $ccacheOk) {
+    Get-FileOrBundle "ccache\ccache-$CCACHE_VER-windows-64.zip" `
+        "https://github.com/ccache/ccache/releases/download/v$CCACHE_VER/ccache-$CCACHE_VER-windows-64.zip" `
+        (Join-Path $Tmp "ccache-$CCACHE_VER-windows-64.zip")
     New-Item -ItemType Directory -Force -Path $CcacheDirTools | Out-Null
     Step "expanding ccache $CCACHE_VER"
     # the release zip nests everything under a versioned top-level dir
     Remove-Item "$ToolsDir\ccache-tmp" -Recurse -Force -ErrorAction SilentlyContinue
-    Expand-Archive (Join-Path $Tmp "ccache-$CCACHE_VER-windows-x86_64.zip") "$ToolsDir\ccache-tmp" -Force
-    Copy-Item "$ToolsDir\ccache-tmp\ccache-$CCACHE_VER-windows-x86_64\ccache.exe" $CcacheDirTools -Force
+    Expand-Archive (Join-Path $Tmp "ccache-$CCACHE_VER-windows-64.zip") "$ToolsDir\ccache-tmp" -Force
+    Copy-Item "$ToolsDir\ccache-tmp\ccache-$CCACHE_VER-windows-64\ccache.exe" $CcacheDirTools -Force
     Remove-Item "$ToolsDir\ccache-tmp" -Recurse -Force -ErrorAction SilentlyContinue
 } else { Step "ccache already present" }
 New-Item -ItemType Directory -Force -Path $CcacheDir | Out-Null
