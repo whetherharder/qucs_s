@@ -2863,13 +2863,36 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   check(refreshed.evaluations_consumed ==
             stopped.evaluations + continued.evaluations + 1,
         "the refreshed checkpoint accumulates all three runs");
-  // The resume provenance chain rides the refreshed checkpoint too: the
-  // continued request extended the recorded algorithm, so the GUI-written
-  // checkpoint records the same execution order (the composability chain
-  // survives Stop -> Continue -> Stop).
-  check(refreshed.algo_chain.size() == 1 &&
-            refreshed.algo_chain.at(0) == "grid",
-        "the refreshed checkpoint carries the resume chain");
+  // The resume provenance chain rides the refreshed checkpoint too. The
+  // core serializes the member only when it holds more than one entry (a
+  // single algorithm degenerates to the plain algorithm member — the
+  // legacy spelling), so the single-step continuation here must come back
+  // chain-free with the algorithm member intact; a SWITCHED continuation
+  // (two recorded steps) must serialize the whole chain.
+  check(refreshed.algo_chain.empty() &&
+            refreshed.algorithm == "grid",
+        "the refreshed single-step continuation keeps the plain algorithm "
+        "member (the chain degenerates)");
+  {
+    AltawrRunoptRequest switchedAgain = stoppedAgain;
+    switchedAgain.resumeAlgoChain = {QStringLiteral("grid"),
+                                     QStringLiteral("pagmo_mbh"),
+                                     QStringLiteral("nlopt_ln_sbplx")};
+    check(altawrWriteRunCheckpoint(workPath, switchedAgain, preflight,
+                                   stoppedAgainReport,
+                                   stoppedAgainReport.priorEvaluations,
+                                   &writeError),
+          "the switched refreshed checkpoint writes: " +
+              writeError.toStdString());
+    altawr::tools::OptCheckpoint switched;
+    check(altawrLoadRunCheckpoint(workPath, &switched, &error),
+          "the switched refreshed checkpoint parses");
+    check(switched.algo_chain.size() == 3 &&
+              switched.algo_chain.at(0) == "grid" &&
+              switched.algo_chain.at(1) == "pagmo_mbh" &&
+              switched.algo_chain.at(2) == "nlopt_ln_sbplx",
+          "the switched continuation's checkpoint carries the whole chain");
+  }
   QFile::remove(checkpointPath); // the completion branch of a finished run
   check(!altawrHasValidCheckpoint(workPath),
         "the completed run cleared the checkpoint");
