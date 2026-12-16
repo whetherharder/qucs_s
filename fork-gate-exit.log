@@ -1,0 +1,18 @@
+branch: altawr/solver-backend-combo  head: dfe76eda
+This plugin does not support propagateSizeHints()
+  happy path: evaluations=5, cost 0.55588 -> 0.532593, termination=grid_exhausted, changes=2
+  multi-goal: evaluations=5, cost 8.93552e+11 -> 9.05932e+09, goal costs |S(1,1)|=0.532593 VSWR(1)=9.05932e+09 DB(|S(2,1)|)=4.63794
+altawr_runopt_test: 1/523 checks FAILED
+
+    Start 4: GeometryTest
+4/4 Test #4: GeometryTest .....................   Passed    0.00 sec
+
+75% tests passed, 1 tests failed out of 4
+
+Total Test time (real) =   0.47 sec
+
+The following tests FAILED:
+	  3 - altawr_runopt_test (Failed)
+Errors while running CTest
+fork solver-combo build exit=8
+fork gate rc=8

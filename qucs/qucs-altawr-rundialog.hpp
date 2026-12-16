@@ -119,6 +119,12 @@ class AltawrRunDialog : public QDialog {
   QPushButton* addGoalButton;
   QPushButton* removeGoalButton;
   QComboBox* algorithmCombo;
+  // The MNA solver backend of the run (sparse-default REV 2; one backend
+  // per run): the compiled-in registry plus the "default" entry (the
+  // runtime default chain klu > openblas > eigen > own — sparse first per
+  // the approved direction, own = the certified fallback). Persisted in
+  // the run settings (QSettings + the project setup file).
+  QComboBox* solverBackendCombo;
   // The budget and the parallel-execution section (run-monitor
   // configuration slice). The algorithm-specific rows show/hide with the
   // algorithmCombo selection.

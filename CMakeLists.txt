@@ -169,14 +169,97 @@ inline constexpr std::string_view kAwrExprGrammar =
   target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
       "${ALTAWR_PEGLIB_DIR}")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
-  # S9 core (whetherharder/altawr main since b3dec13): the MNA solver is a
-  # pluggable backend; the bridge compiles detail/mna.cpp and
-  # detail/solver_backend.cpp directly, so the compiled-default backend
-  # selection must match the altawr build (backend "own" is the certified
-  # default and the carrier of the golden tables). PRIVATE mirrors the
-  # altawr repository (altawr_engine gets the backend define PRIVATE).
-  target_compile_definitions(qucs_altawr_bridge PRIVATE
-      ALTAWR_SOLVER_BACKEND_OWN=1)
+  # Sparse-default REV 2 core (results/sparse-default-20261216/REVIEW.md):
+  # ONE multi-backend binary — the bridge compiles detail/mna.cpp and
+  # detail/solver_backend.cpp directly, so the runtime registry (and the
+  # Run dialog's solver-backend combo) is whatever this fork build includes.
+  # own (the certified golden carrier) is always compiled in; the externals
+  # mirror the altawr repository's inclusion rules: eigen auto-when-vendored
+  # in ALTAWR_CORE_DIR, openblas/klu auto-when-found, with explicit
+  # ALTAWR_WITH_SOLVER_<NAME>=on/off overrides (auto default). The runtime
+  # default chain over the compiled-in set is klu > openblas > eigen > own
+  # (sparse first per the approved direction; own = the certified fallback).
+  set(ALTAWR_WITH_SOLVER_EIGEN "auto" CACHE STRING
+      "Eigen solver backend in the fork bridge: auto|on|off")
+  set(ALTAWR_WITH_SOLVER_OPENBLAS "auto" CACHE STRING
+      "OpenBLAS solver backend in the fork bridge: auto|on|off")
+  set(ALTAWR_WITH_SOLVER_KLU "auto" CACHE STRING
+      "SuiteSparse KLU solver backend in the fork bridge: auto|on|off")
+
+  string(TOLOWER "${ALTAWR_WITH_SOLVER_EIGEN}" ALTAWR_BRIDGE_EIGEN_MODE)
+  set(ALTAWR_BRIDGE_EIGEN_INCLUDE FALSE)
+  if(ALTAWR_BRIDGE_EIGEN_MODE MATCHES "^(off|false|0|no)$")
+  elseif(ALTAWR_BRIDGE_EIGEN_MODE MATCHES "^(on|true|1|yes)$")
+    if(NOT EXISTS "${ALTAWR_CORE_DIR}/vendor/source/eigen-3.4.0/Eigen/Dense")
+      message(FATAL_ERROR "ALTAWR_WITH_SOLVER_EIGEN=on: the vendored Eigen 3.4.0 is missing "
+          "at ${ALTAWR_CORE_DIR}/vendor/source/eigen-3.4.0")
+    endif()
+    set(ALTAWR_BRIDGE_EIGEN_INCLUDE TRUE)
+  elseif(EXISTS "${ALTAWR_CORE_DIR}/vendor/source/eigen-3.4.0/Eigen/Dense")
+    set(ALTAWR_BRIDGE_EIGEN_INCLUDE TRUE)
+  endif()
+  if(ALTAWR_BRIDGE_EIGEN_INCLUDE)
+    target_compile_definitions(qucs_altawr_bridge PRIVATE ALTAWR_WITH_SOLVER_EIGEN=1)
+    target_include_directories(qucs_altawr_bridge SYSTEM PRIVATE
+        "${ALTAWR_CORE_DIR}/vendor/source/eigen-3.4.0")
+    target_sources(qucs_altawr_bridge PRIVATE
+        "${ALTAWR_CORE_DIR}/src/engine/detail/solver_eigen.cpp")
+  endif()
+
+  string(TOLOWER "${ALTAWR_WITH_SOLVER_OPENBLAS}" ALTAWR_BRIDGE_OPENBLAS_MODE)
+  set(ALTAWR_BRIDGE_OPENBLAS_INCLUDE FALSE)
+  if(NOT ALTAWR_BRIDGE_OPENBLAS_MODE MATCHES "^(off|false|0|no)$")
+    find_path(ALTAWR_BRIDGE_OPENBLAS_INCLUDE_DIR NAMES cblas.h openblas_config.h
+        PATH_SUFFIXES openblas-pthread openblas)
+    find_library(ALTAWR_BRIDGE_OPENBLAS_LIBRARY NAMES openblas)
+    if(ALTAWR_BRIDGE_OPENBLAS_INCLUDE_DIR AND ALTAWR_BRIDGE_OPENBLAS_LIBRARY)
+      set(ALTAWR_BRIDGE_OPENBLAS_INCLUDE TRUE)
+    elseif(ALTAWR_BRIDGE_OPENBLAS_MODE MATCHES "^(on|true|1|yes)$")
+      message(FATAL_ERROR "ALTAWR_WITH_SOLVER_OPENBLAS=on: OpenBLAS not found")
+    endif()
+  endif()
+  if(ALTAWR_BRIDGE_OPENBLAS_INCLUDE)
+    target_compile_definitions(qucs_altawr_bridge PRIVATE ALTAWR_WITH_SOLVER_OPENBLAS=1)
+    target_include_directories(qucs_altawr_bridge SYSTEM PRIVATE
+        "${ALTAWR_BRIDGE_OPENBLAS_INCLUDE_DIR}")
+    target_link_libraries(qucs_altawr_bridge PUBLIC "${ALTAWR_BRIDGE_OPENBLAS_LIBRARY}")
+    target_sources(qucs_altawr_bridge PRIVATE
+        "${ALTAWR_CORE_DIR}/src/engine/detail/solver_openblas.cpp")
+  endif()
+
+  string(TOLOWER "${ALTAWR_WITH_SOLVER_KLU}" ALTAWR_BRIDGE_KLU_MODE)
+  set(ALTAWR_BRIDGE_KLU_INCLUDE FALSE)
+  if(NOT ALTAWR_BRIDGE_KLU_MODE MATCHES "^(off|false|0|no)$")
+    find_path(ALTAWR_BRIDGE_KLU_INCLUDE_DIR NAMES klu.h PATH_SUFFIXES suitesparse)
+    find_library(ALTAWR_BRIDGE_KLU_LIBRARY NAMES klu)
+    find_library(ALTAWR_BRIDGE_KLU_BTF_LIBRARY NAMES btf)
+    find_library(ALTAWR_BRIDGE_KLU_AMD_LIBRARY NAMES amd)
+    find_library(ALTAWR_BRIDGE_KLU_COLAMD_LIBRARY NAMES colamd)
+    find_library(ALTAWR_BRIDGE_KLU_SUITESPARSECONFIG_LIBRARY NAMES suitesparseconfig)
+    if(ALTAWR_BRIDGE_KLU_INCLUDE_DIR AND ALTAWR_BRIDGE_KLU_LIBRARY)
+      set(ALTAWR_BRIDGE_KLU_INCLUDE TRUE)
+    elseif(ALTAWR_BRIDGE_KLU_MODE MATCHES "^(on|true|1|yes)$")
+      message(FATAL_ERROR "ALTAWR_WITH_SOLVER_KLU=on: SuiteSparse KLU not found")
+    endif()
+  endif()
+  if(ALTAWR_BRIDGE_KLU_INCLUDE)
+    target_compile_definitions(qucs_altawr_bridge PRIVATE ALTAWR_WITH_SOLVER_KLU=1)
+    target_include_directories(qucs_altawr_bridge SYSTEM PRIVATE
+        "${ALTAWR_BRIDGE_KLU_INCLUDE_DIR}")
+    target_sources(qucs_altawr_bridge PRIVATE
+        "${ALTAWR_CORE_DIR}/src/engine/detail/solver_klu.cpp")
+    target_link_libraries(qucs_altawr_bridge PUBLIC "${ALTAWR_BRIDGE_KLU_LIBRARY}")
+    foreach(_altawr_klu_dep BTF AMD COLAMD SUITESPARSECONFIG)
+      if(ALTAWR_BRIDGE_KLU_${_altawr_klu_dep}_LIBRARY)
+        target_link_libraries(qucs_altawr_bridge PUBLIC
+            "${ALTAWR_BRIDGE_KLU_${_altawr_klu_dep}_LIBRARY}")
+      endif()
+    endforeach()
+  endif()
+
+  message(STATUS "AltAWR bridge solver backends: own (always) + "
+      "${ALTAWR_BRIDGE_EIGEN_INCLUDE},${ALTAWR_BRIDGE_OPENBLAS_INCLUDE},${ALTAWR_BRIDGE_KLU_INCLUDE}"
+      " (eigen,openblas,klu included)")
   target_compile_features(qucs_altawr_bridge PUBLIC cxx_std_17)
   set_target_properties(qucs_altawr_bridge PROPERTIES AUTOMOC ON)
   target_link_libraries(qucs_altawr_bridge PUBLIC

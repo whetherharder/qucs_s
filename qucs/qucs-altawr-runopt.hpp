@@ -192,6 +192,14 @@ struct AltawrRunoptRequest {
   // section runs byte-identically to the pre-slice behavior.
   quint64 workers = 1;          // multistart/archipelago ParallelExecutor P
   quint64 freqThreads = 1;      // engine frequency parallelism
+  // The MNA solver backend bound to the run (sparse-default REV 2, one
+  // backend per run): "" = the runtime default chain (klu > openblas >
+  // eigen > own over the compiled-in backends; sparse first per the
+  // approved direction), otherwise an exact registry name ("own",
+  // "eigen", "openblas", "klu"). A name that is not compiled into this
+  // build fails the named validation; the run's provenance carries
+  // solver=<token> of the bound backend.
+  QString solverBackend;
   quint64 multistartK = 4;      // multistart start count
   QString multistartLocalAlgorithm = QStringLiteral("LN_SBPLX");
   quint64 multistartSeed = 0;   // multistart master seed
