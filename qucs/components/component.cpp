@@ -686,7 +686,41 @@ bool Component::setNodePortCenter(Port* p) {
     return false;
 }
 
+// The netlist choke point: every component text reaches a simulator through
+// getNetlist(), so the "no AltAWR marking in a netlist" invariant is enforced
+// here as well. The base Component::netlist() filters the markings by
+// property; a subclass netlist() that walks Props itself is covered by
+// removing its own marking tokens (exact " Name=\"Value\"" spellings) from
+// the finished text.
+QString Component::stripOptMarkings(const QString& netlistText) const
+{
+    QString s = netlistText;
+    for (const Property* p2 : Props) {
+        if (!isOptMarking(p2, Props)) continue;
+        s.remove(" " + p2->Name + "=\"" + p2->Value + "\"");
+    }
+    return s;
+}
+
 // -------------------------------------------------------
+bool Component::isOptMarking(const Property* property,
+                             const QList<Property*>& props)
+{
+    if (property == nullptr) return false;
+    const QString& name = property->Name;
+    if (name == QLatin1String("Opt")) return true;
+    // "Opt<Property>": the suffix must name a real property of the same
+    // component, so an ordinary property that merely starts with "Opt"
+    // keeps its netlist place.
+    if (!name.startsWith(QLatin1String("Opt")) || name.size() <= 3)
+        return false;
+    const QString target = name.mid(3);
+    for (const Property* candidate : props) {
+        if (candidate != nullptr && candidate->Name == target) return true;
+    }
+    return false;
+}
+
 QString Component::netlist() {
     QString s = Model + ":" + Name;
 
@@ -694,11 +728,14 @@ QString Component::netlist() {
     for (Port *p1: Ports)
         s += " " + p1->Connection->Name;   // node names
 
-    // output all properties
+    // output all properties except the ones the simulator must not see:
+    // the presentation-only names and the AltAWR optimization markings
+    // ("Opt"/"Opt<Property>" — optimizer metadata, never a device
+    // parameter; see isOptMarking).
     QStringList no_sim_props;
     no_sim_props<<"Symbol"<<"UseGlobTemp"<<"LibName"<<"CompName";
     for (const auto &p2 : Props) {
-      if (!no_sim_props.contains(p2->Name)) {
+      if (!no_sim_props.contains(p2->Name) && !isOptMarking(p2, Props)) {
         s += " " + p2->Name + "=\"" + p2->Value + "\"";
       }
     }
@@ -747,7 +784,7 @@ QString Component::va_code() {
 QString Component::getNetlist() {
     switch (isActive) {
         case COMP_IS_ACTIVE:
-            return netlist();
+            return stripOptMarkings(netlist());
         case COMP_IS_OPEN:
             return QString();
     }

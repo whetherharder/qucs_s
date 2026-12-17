@@ -116,7 +116,20 @@ public:
   void paintIcon(QPixmap *pixmap);
   Property * getProperty(const QString&);
 
+  // True for a fork-native AltAWR optimization marking property: the plain
+  // "Opt" (the model's primary marked parameter) or "Opt<Property>", where
+  // <Property> names another property of the same component ("OptL" marks
+  // the property "L"). Markings are optimizer metadata (GUI/export only)
+  // and never belong in a simulator netlist: a marking that reaches qucsator
+  // is a syntax error ("unrecognized character: `#'"). Pure; props is the
+  // component's own property list.
+  static bool isOptMarking(const Property* property,
+                           const QList<Property*>& props);
+
 protected:
+  // Removes the component's own AltAWR marking tokens from a finished
+  // netlist text (the choke point of getNetlist; see isOptMarking).
+  QString stripOptMarkings(const QString& netlistText) const;
   virtual QString netlist();
   virtual QString spice_netlist(spicecompat::SpiceDialect dialect = spicecompat::SPICEDefault);
   virtual QString cdl_netlist();
