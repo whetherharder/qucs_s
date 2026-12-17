@@ -1,0 +1,33 @@
+branch: altawr/wj-defect-fixes  head: f3dd0f86
+core:  e53404a Merge pull request #99 from whetherharder/nb/manifest-wj-registry
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-strans" to "/out/install/lib"
+-- Installing: /out/install/share/qucs-s/tline/hp.trc
+-- Installing: /out/install/share/qucs-s/tline/ustrip50fr4.trc
+-- Installing: /out/install/share/qucs-s/tline/ustrip_jansen.trc
+-- Installing: /out/install/share/qucs-s/tline/cstrip_kj_1.trc
+-- Installing: /out/install/share/qucs-s/tline/cstrip_kj_2.trc
+-- Installing: /out/install/bin/qucs-spowercombining
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-spowercombining" to "/out/install/lib"
+-- Installing: /out/install/share/qucs-s/lang/qucs_ar.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ca.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_cs.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_de.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_en.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_es.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_fr.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_he.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_hu.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_it.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ja.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_kk.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_pl.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_pt_BR.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_pt_PT.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ro.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ru.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_sv.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_tr.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_uk.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_zh_CN.qm
+FORK_BUILD_OK
+fork wj-defect-fixes gate exit=0

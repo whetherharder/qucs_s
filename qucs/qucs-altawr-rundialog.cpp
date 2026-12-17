@@ -561,9 +561,17 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       applySettings(stored);
     }
   }
-  // The parameter panel of the default selection (applySettings already
-  // rebuilt it when it ran; idempotent otherwise).
-  rebuildAlgorithmParams();
+  // The parameter panel builds EXACTLY ONCE per dialog lifetime: the
+  // prefill path (applySettings above) already rebuilt it for the stored
+  // selection; this tail covers the no-prefill default selection. A second
+  // build here was the W-E MSI reopen defect's first half (the first
+  // editor set then lingered as a pending-deleteLater zombie that shadowed
+  // the visible one in objectName lookups); the guarded single build plus
+  // the synchronous teardown in rebuildAlgorithmParams remove the whole
+  // mechanism class.
+  if (!panelBuilt_) {
+    rebuildAlgorithmParams();
+  }
 }
 
 AltawrRunSettings AltawrRunDialog::collectSettings() const
@@ -686,13 +694,14 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
   monitorSCheck->setChecked(settings.monitor.plotSCurves);
   // The registry-driven parameter rows of the stored algorithm, rebuilt
   // LAST (the combo selection was set above with blocked signals): the
-  // stored values win over any in-session edits (the map clears), the
-  // executor rule (no live S curves on the multistart/archipelago master
-  // commits) wins over a stored S-curve preference — the same order the
+  // stored values win over any in-session edits (the memory clears and
+  // the rebuild does NOT re-capture the outgoing editors), the executor
+  // rule (no live S curves on the multistart/archipelago master commits)
+  // wins over a stored S-curve preference — the same order the
   // pre-overhaul constructor applied.
   lastParamValues_.clear();
   appliedSettings_ = settings;
-  rebuildAlgorithmParams();
+  rebuildAlgorithmParams(false);
 }
 
 void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
@@ -1045,32 +1054,37 @@ bool AltawrRunDialog::parseMonitor(AltawrMonitorSetup* setup,
   return altawrValidateMonitorSetup(*setup, error);
 }
 
-void AltawrRunDialog::rebuildAlgorithmParams()
+void AltawrRunDialog::rebuildAlgorithmParams(bool captureSessionEdits)
 {
   if (algorithmParamsForm == nullptr) {
     return;
   }
-  // The in-session per-algorithm edit memory: snapshot the current rows
+  // The in-session per-algorithm edit memory: snapshot the LIVE editor map
   // before clearing, so switching algorithms away and back restores the
-  // values the user typed (a stored-state apply clears the map first —
-  // the stored values win there).
-  for (QWidget* child :
-       algorithmParamsForm->parentWidget()->findChildren<QWidget*>()) {
-    const QString objectName = child->objectName();
-    if (!objectName.startsWith(QLatin1String(ParamObjectNamePrefix))) {
-      continue;
-    }
-    const QString key = objectName.mid(
-        static_cast<int>(qstrlen(ParamObjectNamePrefix)));
-    if (auto* edit = qobject_cast<QLineEdit*>(child)) {
-      lastParamValues_.insert(key, edit->text().trimmed());
-    } else if (auto* combo = qobject_cast<QComboBox*>(child)) {
-      lastParamValues_.insert(key, combo->currentText());
+  // values the user typed. applySettings passes false — its cleared
+  // memory must stay cleared, otherwise this snapshot would re-enter the
+  // old editor values and silently override the stored state being
+  // applied.
+  if (captureSessionEdits) {
+    for (auto it = paramEditors_.cbegin(); it != paramEditors_.cend(); ++it) {
+      const QString& key = it.key();
+      if (auto* edit = qobject_cast<QLineEdit*>(it.value())) {
+        lastParamValues_.insert(key, edit->text().trimmed());
+      } else if (auto* combo = qobject_cast<QComboBox*>(it.value())) {
+        lastParamValues_.insert(key, combo->currentText());
+      }
     }
   }
-  // Clear the previous algorithm's rows: takeRow transfers ownership of
-  // the row's label and field items; the widgets stay parented to the
-  // group, so they are deleted explicitly.
+  // Clear the previous algorithm's rows and DESTROY the old editors
+  // SYNCHRONOUSLY. deleteLater() is wrong here by construction: posted
+  // from the constructor (outside any event loop, or inside exec()'s
+  // nested level) the deletion fires only when that loop level returns —
+  // i.e. never during the dialog's lifetime — so the stale editor set
+  // stayed a live child the whole time, and a first-match objectName
+  // lookup picked it over the visible set (the W-E MSI reopen defect:
+  // typed islands 8, stale 6 ran). Plain delete is safe: nothing holds
+  // these pointers beyond this function and the layout rows were already
+  // taken (takeRow transferred ownership of the items, not the widgets).
   while (algorithmParamsForm->rowCount() > 0) {
     QFormLayout::TakeRowResult row = algorithmParamsForm->takeRow(0);
     for (QLayoutItem* item : {row.labelItem, row.fieldItem}) {
@@ -1078,11 +1092,12 @@ void AltawrRunDialog::rebuildAlgorithmParams()
         continue;
       }
       if (QWidget* widget = item->widget()) {
-        widget->deleteLater();
+        delete widget;
       }
       delete item;
     }
   }
+  paramEditors_.clear();
   const AltawrRunoptAlgorithmEntry* entry = currentAlgorithmEntry(
       algorithmEntries, algorithmCombo);
   // The live S-curve toggle needs the per-evaluation engine results of the
@@ -1101,6 +1116,7 @@ void AltawrRunDialog::rebuildAlgorithmParams()
         algorithmParamsForm->parentWidget());
     empty->setObjectName(QStringLiteral("altawrParamsEmptyLabel"));
     algorithmParamsForm->addRow(empty);
+    panelBuilt_ = true;
     return;
   }
   for (const AltawrRunoptAlgorithmParam& param : entry->params) {
@@ -1152,24 +1168,32 @@ void AltawrRunDialog::rebuildAlgorithmParams()
             ? lastParamValues_.value(param.key)
             : storedParamText(appliedSettings_, param.key);
     algorithmParamsForm->addRow(param.label, editor);
+    paramEditors_.insert(param.key, editor);
     applyParamRow(param, value);
   }
+  panelBuilt_ = true;
 }
 
 void AltawrRunDialog::applyParamRow(const AltawrRunoptAlgorithmParam& param,
                                     const QString& text)
 {
-  const QString objectName = paramObjectName(param.key);
+  // The LIVE editor of this row (the map the panel registered at build
+  // time); never a findChild lookup, whose first-match order could land
+  // on a stale editor set.
+  QWidget* const editor = paramEditors_.value(param.key);
+  if (editor == nullptr) {
+    return;
+  }
   switch (param.type) {
   case AltawrRunoptAlgorithmParam::Type::Choice: {
-    if (auto* combo = findChild<QComboBox*>(objectName)) {
+    if (auto* combo = qobject_cast<QComboBox*>(editor)) {
       const int index = combo->findText(text);
       combo->setCurrentIndex(index >= 0 ? index : 0);
     }
     break;
   }
   case AltawrRunoptAlgorithmParam::Type::Uinteger: {
-    if (auto* edit = findChild<QLineEdit*>(objectName)) {
+    if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
       // Empty = the certified descriptor default (the stored-value rule).
       edit->setText(text.isEmpty()
                         ? edit->property("altawrParamDefault").toString()
@@ -1178,7 +1202,7 @@ void AltawrRunDialog::applyParamRow(const AltawrRunoptAlgorithmParam& param,
     break;
   }
   case AltawrRunoptAlgorithmParam::Type::Real: {
-    if (auto* edit = findChild<QLineEdit*>(objectName)) {
+    if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
       edit->setText(text.isEmpty()
                         ? QString::number(param.defaultValue)
                         : text);
@@ -1186,7 +1210,7 @@ void AltawrRunDialog::applyParamRow(const AltawrRunoptAlgorithmParam& param,
     break;
   }
   case AltawrRunoptAlgorithmParam::Type::UintList: {
-    if (auto* edit = findChild<QLineEdit*>(objectName)) {
+    if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
       edit->setText(text); // empty = the documented default list
     }
     break;
@@ -1196,10 +1220,14 @@ void AltawrRunDialog::applyParamRow(const AltawrRunoptAlgorithmParam& param,
 
 QString AltawrRunDialog::paramRowText(const QString& key) const
 {
-  if (auto* edit = findChild<QLineEdit*>(paramObjectName(key))) {
+  QWidget* const editor = paramEditors_.value(key);
+  if (editor == nullptr) {
+    return QString();
+  }
+  if (auto* edit = qobject_cast<QLineEdit*>(editor)) {
     return edit->text().trimmed();
   }
-  if (auto* combo = findChild<QComboBox*>(paramObjectName(key))) {
+  if (auto* combo = qobject_cast<QComboBox*>(editor)) {
     return combo->currentText();
   }
   return QString();

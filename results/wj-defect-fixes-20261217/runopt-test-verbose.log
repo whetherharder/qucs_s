@@ -1,0 +1,13 @@
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-ubuntu'
+This plugin does not support propagateSizeHints()
+This plugin does not support raise()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+  multi-.SP selection covered
+  happy path: evaluations=5, cost 0.55588 -> 0.532593, termination=grid_exhausted, changes=2
+  multi-goal: evaluations=5, cost 8.93552e+11 -> 9.05932e+09, goal costs |S(1,1)|=0.532593 VSWR(1)=9.05932e+09 DB(|S(2,1)|)=4.63794
+altawr_runopt_test: OK — 910 checks passed (pre-flight .SP grid + Opt variables, in-process Grid run, multi-goal collection with per-goal costs, closed-loop import-back, budget termination, stop mid-way + checkpoint + warm-started continuation, stale-checkpoint fail-fasts, QSettings run-settings persistence, per-project optsetup persistence (byte-stable round trip, six certified measurement kinds, strict fail-fasts, atomic store, prefill precedence project > QSettings > defaults, corrupt-file warning, save -> reopen -> identical-plan chain), fail-fasts incl. per-row goal validation, W-G-2 per-goal windows/exponent/slope (window gate + named fail-fasts, restricted-window and minimax/slope/normalized cost divergence, defaults equivalence, checkpoint members + Continue restore, QSettings/optsetup round trips + legacy defaults), before/after S curves vs the engine, dB conversion, dataset writer, results-view smoke with goal visualization, registry-driven algorithm surface (combo == available registry entries, per-algorithm parameter panel + mbh round trip, legacy numeric/old-file loads, mbh/P_total/name fail-fasts, checkpoint resume + algorithm switch chain), G1 goal->visual mapping (kind->panel, rule->style, legend labels, target lines incl. sloped and explicit windows, panel-unit conversion, clamped VSWR/angle samples, panel dataset builder), acceptance dry-run (cost curve vs committed evaluations, goal target coordinates on the run's goal panels, live window with goal chips))
