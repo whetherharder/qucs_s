@@ -28,11 +28,14 @@
 # Usage (elevated PowerShell; *> redirect captures everything):
 #   powershell -ExecutionPolicy Bypass -File setup-toolchain.ps1 *> msi-evidence\setup-toolchain.log
 #
-# Full-functionality kit (opt-in, 17.12.2026 W-J window): the default run
-# provisions exactly the kit of the previous windows. With
-# -FullFunctionality (or the machine env ALTAWR_MSI_FULL=1) steps 6b-6e add
-# what build-msi.ps1's -DALTAWR_ENABLE_NLOPT=ON / -DALTAWR_ENABLE_PAGMO=ON /
-# -DALTAWR_WITH_SOLVER_OPENBLAS=ON configure needs (see build-msi.ps1):
+# Full-functionality kit (the DEFAULT since 17.12.2026 — user directive
+# "дефолтная сборка — полная"): steps 6b-6e always add what build-msi.ps1's
+# -DALTAWR_ENABLE_NLOPT=ON / -DALTAWR_ENABLE_PAGMO=ON /
+# -DALTAWR_WITH_SOLVER_OPENBLAS=ON configure needs (see build-msi.ps1).
+# -MinimalFunctionality (or the machine env ALTAWR_MSI_MINIMAL=1) opts out
+# and provisions exactly the kit of the previous windows; the legacy
+# -FullFunctionality switch / ALTAWR_MSI_FULL=1 are accepted and now just
+# mean the default.
 #   C:\tools\boost     Boost 1.86.0 headers + static Boost.Serialization (b2)
 #   C:\tools\tbb        oneTBB 2021.13.0, static (CMake)
 #   C:\tools\openblas   OpenBLAS 0.3.28, static single-thread C LAPACK (CMake)
@@ -44,8 +47,14 @@
 # is msvcrt + posix threads; today's MSYS2 packages are UCRT / GCC 15), so
 # the kit's own compiler builds everything. Every step is idempotent.
 param(
-    [switch]$FullFunctionality = ($env:ALTAWR_MSI_FULL -eq '1')
+    # FULL is the DEFAULT since 17.12.2026 (user directive: "дефолтная сборка —
+    # полная"); -MinimalFunctionality / ALTAWR_MSI_MINIMAL=1 opts out. The
+    # legacy -FullFunctionality switch / ALTAWR_MSI_FULL=1 are accepted and
+    # now just mean the default.
+    [switch]$MinimalFunctionality = ($env:ALTAWR_MSI_MINIMAL -eq '1'),
+    [switch]$FullFunctionality
 )
+$FullFunctionality = -not $MinimalFunctionality
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -377,7 +386,7 @@ if (-not (Test-Path "$SSPrefix\lib\libklu.a")) {
     Remove-Item $SSBuild -Recurse -Force -ErrorAction SilentlyContinue
 } else { Step "SuiteSparse KLU prefix already present ($SSPrefix)" }
 
-# ---- 6b-6e. Full-functionality prefixes (opt-in: -FullFunctionality) --------
+# ---- 6b-6e. Full-functionality prefixes (default ON; -MinimalFunctionality opts out) --------
 # See the header. Each step is skipped when its installed artifact exists.
 if ($FullFunctionality) {
     $env:PATH = "$MingwBin;$CmakeRoot\bin;$NinjaDir;$env:PATH"
@@ -607,7 +616,7 @@ $env:CMAKE_PREFIX_PATH = $QtBin
 Write-Host "`n===== toolchain versions ====="
 & "$MingwBin\gcc.exe" --version | Select-Object -First 1
 if ($FullFunctionality) {
-    Write-Host "full-functionality kit: -FullFunctionality"
+    Write-Host "full-functionality kit: ON by default (-MinimalFunctionality opts out)"
     foreach ($p in @("boost", "tbb", "openblas")) {
         $d = "$ToolsDir\$p"
         Write-Host ("  {0,-9} {1}" -f $p, $(if (Test-Path $d) { "present ($d)" } else { "NOT present" }))

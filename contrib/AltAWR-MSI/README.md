@@ -327,10 +327,10 @@ FetchContent):
   broken-CPUID safe by construction, like the whole native kit.
 
 
-## 9. Full-functionality build (opt-in)
+## 9. Full-functionality build (the default)
 
-The default mode of the chain is unchanged. With `-FullFunctionality` on
-either script (or the machine env `ALTAWR_MSI_FULL=1`) the MSI is built
+Since 17.12.2026 the FULL build is the default (user directive: «дефолтная
+сборка — полная»): running either script with no flags builds the MSI
 with ALL optional AltAWR backends compiled in:
 
 * `-DALTAWR_ENABLE_NLOPT=ON`, `-DALTAWR_ENABLE_PAGMO=ON` — the whole
@@ -338,7 +338,12 @@ with ALL optional AltAWR backends compiled in:
   Grid/Random);
 * the OpenBLAS solver backend (auto-detect by prefix; suite and worker).
 
-### What `setup-toolchain.ps1 -FullFunctionality` provisions
+`-MinimalFunctionality` on either script (or the machine env
+`ALTAWR_MSI_MINIMAL=1`) opts out and restores the previous minimal MSI.
+The legacy `-FullFunctionality` switch / `ALTAWR_MSI_FULL=1` are accepted
+and now just mean the default, so older command lines keep working.
+
+### What `setup-toolchain.ps1` provisions (full kit, the default)
 
 Idempotent, everything is built by the kit's own Qt MinGW-w64 13.1.0
 compiler (no prebuilt binaries exist for this ABI/CRT — today's MSYS2
@@ -368,7 +373,7 @@ packages are UCRT / GCC 15):
   `FETCHCONTENT_SOURCE_DIR_PAGMO_SOURCE` (no network FetchContent; the
   fork's CMake verifies the commits anyway).
 
-### What `build-msi.ps1 -FullFunctionality` adds
+### What `build-msi.ps1` adds (full kit, the default)
 
 * `-DPAGMO_BUILD_STATIC_LIBRARY=ON` (otherwise the GUI would import
   libpagmo.dll), `BOOST_ROOT`, `TBB_DIR`;
@@ -397,13 +402,15 @@ MSI 35,375,696 B, sha256
 
 ### Known limitation
 
-The fork's CMakeLists.txt (line 332) builds NLopt with
-`NLOPT_LUKSAN OFF ... FORCE`, so LD_LBFGS/LD_VAR1/LD_VAR2 appear in the
-combo but do not work ("altawr_e2e optimization produced no best
-evaluation"); it cannot be overridden from the chain (FORCE) — a fork
-CMake edit is required.
+None left. The former limitation — the fork's CMakeLists.txt built NLopt
+with `NLOPT_LUKSAN OFF ... FORCE`, so LD_LBFGS/LD_VAR1/LD_VAR2 appeared in
+the combo but did not work — was fixed in fork PR #28 (commit `8f2f1c23`):
+the line is now `set(NLOPT_LUKSAN ON CACHE BOOL "" FORCE)`, proven by the
+Luksan e2e run in the W-J fork gate (ctest 7/7, 910 checks).
 
 ### Stage orchestration
 
-In the VM-local `stage-runner.ps1` the flag is passed as
-`$FullFunctionality = $true`.
+In the VM-local `stage-runner.ps1` the flag was passed as
+`$FullFunctionality = $true`; with the default-full inversion that line is
+a harmless no-op (the switch is accepted, the default is already full) —
+no stage-runner edit is required.
