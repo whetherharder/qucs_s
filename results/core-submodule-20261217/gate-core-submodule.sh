@@ -30,10 +30,14 @@ docker run --rm \
     --volume "$OUT:/out" \
     --volume "$CCACHE_DIR_HOST:/ccache" \
     --env CCACHE_DIR=/ccache \
-    --tmpfs /work:rw,exec,mode=1777,size=1073741824 \
+    --tmpfs /work:rw,exec,mode=1777,size=2147483648 \
     "$IMAGE" bash -euo pipefail -c '
         mkdir /work/qucs_s
-        tar --exclude=./.git --exclude=./build-* -C /src -cf - . | tar -C /work/qucs_s -xf -
+        # The core results/ directory is evidence history (524M), not a
+        # build input — excluded from the build-tree copy; everything the
+        # CMake build reads (src/, vendor/, tests/, CMakeLists) is copied.
+        tar --exclude=./.git --exclude=./build-* --exclude=./altawr-core/results \
+            -C /src -cf - . | tar -C /work/qucs_s -xf -
         test -f /work/qucs_s/altawr-core/src/core/qucs_s_importer.hpp \
             || { echo "SUBMODULE NOT PRESENT IN TREE"; exit 9; }
         echo "submodule core pin inside the build tree: $(git -C /work/qucs_s/altawr-core log --oneline -1 2>/dev/null || cat /work/qucs_s/altawr-core/.git 2>/dev/null || echo gitlink-only)"
