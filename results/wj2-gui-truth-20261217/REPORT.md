@@ -2,6 +2,8 @@
 
 **Дата:** 17.12.2026. **Режим:** реализация (форк) по срезу W-J2-GUI. Отчёт о reopen-чеке W-J2 — `results/nlopt-scaled-domain-20261217/REPORT.md` (core, ветка `vm/nlopt-scaled-domain`, разделы 1.3 и 3): GUI показывал ВСЁ, кроме `cancelled`, как «Optimization finished … Applied K of M», включая прогон с `Termination: library_error` (NLopt result code −1) и результатом-углом.
 
+**VM altawr-win-dev:** не поднималась — вся работа локальная (docker-гейт на ноутбуке); по завершении задачи состояние — заморожена (не менялось).
+
 **Ветка форка:** `nb/wj2-gui-termination-truth` (база origin/altawr/base `bdc0b19b`).
 **Коммит:** 18c2beee — гейт правды в `qucs/qucs.cpp` (`altawrFinishRun`) + проверки причин завершения в headless-тесте `runLuksanRuns`; второй коммит — evidence (этот отчёт, лог гейта, скрипт).
 
