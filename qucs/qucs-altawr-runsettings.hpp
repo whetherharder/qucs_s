@@ -83,6 +83,13 @@ struct AltawrRunSettings {
   // application state; a stored explicit name that this build does not
   // compile fails the named request validation (never silently swapped).
   QString solverBackend = QStringLiteral("default");
+  // The circuit evaluation engine of the run (the switchable engine of the
+  // Run dialog): the core's E2eEngine spelling "awr_core" (default: the
+  // certified in-process AltAWR profile engines) or "qucsator" (the
+  // external qucsator process through a netlist template). Stored in the
+  // application state as the OPTIONAL key "engine" (absent keeps the
+  // default, so pre-switch stored states load unchanged).
+  QString engine = QStringLiteral("awr_core");
   // The .SP analysis binding (multi-.SP extension, the AWR binding model):
   // the exact .SP component name the run binds, "" = the default first
   // analysis. OPTIONAL stored key (absent keeps the default, so pre-slice

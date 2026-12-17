@@ -191,6 +191,9 @@ struct AltawrOptTarget {
   QString model;     // component Model in the schematic
   QString parameter; // canonical parameter name
   QString unitSuffix;
+  // False for the markings only the qucsator engine accepts (models
+  // outside the certified AltAWR core profile, e.g. COAX).
+  bool certified = true;
 };
 
 // The (model, parameter) pair identifies the marking target: MLIN carries two
@@ -198,6 +201,20 @@ struct AltawrOptTarget {
 // pairs the certified profile does not cover.
 const AltawrOptTarget* altawrOptTargetForMark(const QString& model,
                                               const QString& parameter);
+
+// The qucsator engine's lookup: every registered marking (the certified
+// ones plus the models only qucsator simulates, e.g. COAX: "Opt" marks the
+// length L, "OptD" the shield diameter D). Returns nullptr for unregistered
+// pairs.
+const AltawrOptTarget* altawrQucsatorOptTargetForMark(const QString& model,
+                                                       const QString& parameter);
+
+// The upstream property profile of an Opt-capable model in save order (the
+// positional "value display" pair order of its schematic record), or empty
+// for a model that carries no markings. The single registration table of
+// qucs-altawr-canonical.cpp is the source: L, C, R, MLIN (certified) and
+// COAX (qucsator engine) today.
+QStringList altawrOptProfilePropertyNames(const QString& model);
 
 // ---- AltAWR "Opt" optimization marking (export side) ----
 

@@ -306,6 +306,15 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/emp_patcher/emp_patcher.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/e2e_core.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/opt_checkpoint.cpp"
+    # The switchable qucsator evaluation engine (E2eEngine::qucsator) plus
+    # the baseline driver it shares the binary resolver and the dataset
+    # reader with, and the sha256 of the template provenance — the same
+    # sources the core's altawr_qucsator library / altawr_acceptance carry.
+    # A new core dependency must be mirrored here (see the history note
+    # below).
+    "${ALTAWR_CORE_DIR}/src/tools/qucsator_driver.cpp"
+    "${ALTAWR_CORE_DIR}/src/tools/qucsator_engine.cpp"
+    "${ALTAWR_CORE_DIR}/src/tools/acceptance/sha256.cpp"
     # The run-history sink (wave W-L, core PR #100): e2e_core and
     # optimization.cpp reference history::RunWriter, so the bridge compiles
     # the same three history sources (plus the vendored sqlite amalgamation)
@@ -739,7 +748,8 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt_dual.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt_dual.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_qwt_opt.sch")
   if(NOT MSVC)
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_test.cpp"

@@ -740,8 +740,10 @@ void ComponentDialog::updatePropertyTable(const Component* updateComponent)
 
       // AltAWR optimization marking: document the grammar in the status bar
       // (the Opt text itself stays a plain editable string; the export
-      // validates it and fails fast with a named error).
-      if (property->Name == QStringLiteral("Opt")) {
+      // validates it and fails fast with a named error). Every marking
+      // property of the component gets the tip: "Opt" and the per-property
+      // "Opt<Property>" spellings (Component::isOptMarking).
+      if (Component::isOptMarking(property, component->Props)) {
         const QString tip = tr(
             "AltAWR optimization marking: '#min nominal max' marks the "
             "parameter optimizable between min and max in this property's "

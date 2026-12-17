@@ -320,6 +320,27 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   }
   algorithmCombo->setCurrentIndex(defaultIndex);
   algorithmForm->addRow(tr("Algorithm"), algorithmCombo);
+  // The circuit evaluation engine (the switchable engine): the certified
+  // in-process AltAWR profile engines (default) or the external qucsator
+  // simulator through a netlist template (every model qucsator knows, e.g.
+  // COAX). The selection persists in the run settings ("engine") and
+  // reaches the core as E2eConfig::engine.
+  engineCombo = new QComboBox(algorithmGroup);
+  engineCombo->setObjectName(QStringLiteral("altawrEngineCombo"));
+  engineCombo->addItem(tr("AltAWR core (certified profile)"),
+                       altawrAwrCoreEngineName());
+  engineCombo->addItem(tr("qucsator (external process)"),
+                       altawrQucsatorEngineName());
+  engineCombo->setCurrentIndex(0);
+  engineCombo->setToolTip(tr(
+      "What evaluates the candidate circuits. \u201cAltAWR core\u201d runs "
+      "the certified in-process engines (ideal L/C/R, MLIN; a component "
+      "outside that profile is rejected). \u201cqucsator\u201d runs the "
+      "external qucsator simulator on a netlist template of the saved "
+      "schematic, so every model Qucs-S can netlist takes part; one "
+      "simulator process per evaluation, evaluated on the schematic's own "
+      ".SP sweep."));
+  algorithmForm->addRow(tr("Circuit evaluation engine"), engineCombo);
   // The MNA solver backend of the run (sparse-default REV 2, results/
   // sparse-default-20261216/REVIEW.md): the "default" entry is the runtime
   // default chain klu > openblas > eigen > own over the compiled-in
@@ -575,6 +596,27 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   if (!panelBuilt_) {
     rebuildAlgorithmParams();
   }
+  // The circuit evaluation engine decides which parallel controls apply:
+  // qucsator runs one external process per evaluation, so the frequency
+  // threads (fixed to 1), the MNA solver backend (the default) and the
+  // remote-worker section (off) are inert and disabled; the certified
+  // engines keep them. One sync now (the prefill above set the combo while
+  // the handler was not yet connected) and one on every change.
+  const auto syncEngineControls = [this]() {
+    const bool qucsator =
+        engineCombo->currentData().toString() == altawrQucsatorEngineName();
+    freqThreadsSpin->setEnabled(!qucsator);
+    solverBackendCombo->setEnabled(!qucsator);
+    remoteCheck->setEnabled(!qucsator);
+    if (qucsator) {
+      freqThreadsSpin->setValue(1);
+      solverBackendCombo->setCurrentIndex(0);
+      remoteCheck->setChecked(false);
+    }
+  };
+  connect(engineCombo, &QComboBox::currentIndexChanged, this,
+          [syncEngineControls]() { syncEngineControls(); });
+  syncEngineControls();
 }
 
 AltawrRunSettings AltawrRunDialog::collectSettings() const
@@ -603,6 +645,7 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   settings.maxEvals = (maxEvalsOk && maxEvals >= 1) ? maxEvals : 200;
   settings.solverBackend =
       solverBackendCombo->currentData().toString();
+  settings.engine = engineCombo->currentData().toString();
   AltawrRunoptRequest parallelRequest;
   parseParallel(&parallelRequest, &ignored);
   settings.workers = parallelRequest.workers;
@@ -670,6 +713,12 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
   // non-dialog path; the combo itself can only emit compiled-in names.
   solverBackendCombo->setCurrentIndex(
       solverBackendIndex >= 0 ? solverBackendIndex : 0);
+  // The circuit evaluation engine: a stored spelling this dialog does not
+  // know keeps the certified default entry.
+  {
+    const int engineIndex = engineCombo->findData(settings.engine);
+    engineCombo->setCurrentIndex(engineIndex >= 0 ? engineIndex : 0);
+  }
   workersSpin->setValue(static_cast<int>(settings.workers));
   freqThreadsSpin->setValue(static_cast<int>(settings.freqThreads));
   remoteCheck->setChecked(settings.remoteEnabled);
@@ -1406,6 +1455,19 @@ void AltawrRunDialog::slotRun()
         tr("The budget must be a positive integer (evaluations)."));
     return;
   }
+  // The circuit evaluation engine gate: the default AltAWR core cannot
+  // evaluate a variable on a model outside the certified profile — the
+  // dialog names the component and points at the qucsator engine instead
+  // of letting the run fail later.
+  {
+    QString engineError;
+    if (!altawrValidateEngineForVariables(
+            engineCombo->currentData().toString(), preflight.variables,
+            &engineError)) {
+      QMessageBox::warning(this, tr("Run AltAWR optimization"), engineError);
+      return;
+    }
+  }
   const AltawrRunSettings accepted = collectSettings();
   // The project setup file: what to optimize for THIS schematic, written
   // atomically next to it on every accepted run so the goals/grid/algorithm
@@ -1464,6 +1526,7 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
   request->maxEvals = (budgetOk && budget >= 1) ? budget : 200;
   request->solverBackend =
       solverBackendCombo->currentData().toString();
+  request->engine = engineCombo->currentData().toString();
   parseParallel(request, &ignored);
   AltawrMonitorSetup monitorSetup;
   parseMonitor(&monitorSetup, &ignored);

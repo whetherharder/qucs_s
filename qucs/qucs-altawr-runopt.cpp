@@ -39,9 +39,11 @@
 #include <remote/socket.hpp>
 #include <tools/e2e_core.hpp>
 #include <tools/opt_checkpoint.hpp>
+#include <tools/qucsator_engine.hpp>
 
 #include <cmath>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -249,8 +251,14 @@ bool splitBoundedOptText(const QString& optText, const QString& baseSuffix,
 // Enumerates the Opt-marked parameters of the current schematic text.
 // Returns false with *error naming the schematic and component on any
 // problem; *variables carries one entry per bounded marking, in order.
+// qucsatorEngine selects the marking table: the qucsator engine accepts
+// every registered marking (the certified models plus the models only
+// qucsator simulates, e.g. COAX); the default awr_core route keeps the
+// certified profile. Every variable records whether it lies inside the
+// certified profile (AltawrRunoptVariable::certifiedProfile).
 bool collectOptVariables(const QString& schText, const QString& schematicName,
-                         QList<AltawrRunoptVariable>* variables, QString* error)
+                         QList<AltawrRunoptVariable>* variables, QString* error,
+                         bool qucsatorEngine)
 {
   QString strippedText;
   QList<AltawrOptMark> marks;
@@ -269,7 +277,9 @@ bool collectOptVariables(const QString& schText, const QString& schematicName,
     const QString what = QStringLiteral(
         "schematic '%1': component %2").arg(schematicName, mark.componentName);
     const AltawrOptTarget* target =
-        altawrOptTargetForMark(mark.model, mark.parameterName);
+        qucsatorEngine
+            ? altawrQucsatorOptTargetForMark(mark.model, mark.parameterName)
+            : altawrOptTargetForMark(mark.model, mark.parameterName);
     if (!target) {
       *error = QStringLiteral(
                    "%1: the AltAWR Opt marking is not supported for model %2 "
@@ -282,6 +292,8 @@ bool collectOptVariables(const QString& schText, const QString& schematicName,
     variable.componentName = mark.componentName;
     variable.model = mark.model;
     variable.parameter = mark.parameterName;
+    variable.certifiedProfile =
+        altawrOptTargetForMark(mark.model, mark.parameterName) != nullptr;
     variable.unitSuffix = target->unitSuffix;
     variable.valueText = mark.propertyText;
     AltawrOptQuantity live;
@@ -472,6 +484,8 @@ bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
                            AltawrRunoptPreflight* out, QString* error,
                            const QString& preferredAnalysis)
 {
+  // The pre-flight itself is engine-independent (it collects through the
+  // marking table; see the tail of this function).
   QList<CollectedSpAnalysis> collected;
   if (!collectSpAnalyses(schText, schematicName, &collected, error)) {
     return false;
@@ -527,7 +541,229 @@ bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
   out->gridPoints = selected.gridPoints;
 
   out->schematicName = schematicName;
-  return collectOptVariables(schText, schematicName, &out->variables, error);
+  // The pre-flight runs BEFORE the dialog picks the engine: it collects
+  // through the qucsator table (a superset of the certified one) so the
+  // dialog can show every Opt-marked parameter; each variable records
+  // whether the certified awr_core engine accepts it, and the dialog/run
+  // gate (altawrValidateEngineForVariables) fails fast otherwise.
+  return collectOptVariables(schText, schematicName, &out->variables, error,
+                             true);
+}
+
+// ---- Switchable circuit evaluation engine ----
+
+QString altawrAwrCoreEngineName()
+{
+  return QStringLiteral("awr_core");
+}
+
+QString altawrQucsatorEngineName()
+{
+  return QStringLiteral("qucsator");
+}
+
+bool altawrIsRunoptEngineName(const QString& name)
+{
+  return name == altawrAwrCoreEngineName() ||
+         name == altawrQucsatorEngineName();
+}
+
+bool altawrValidateEngineForVariables(const QString& engine,
+                                      const QList<AltawrRunoptVariable>& variables,
+                                      QString* error)
+{
+  if (!altawrIsRunoptEngineName(engine)) {
+    *error = QStringLiteral(
+                 "unknown circuit evaluation engine '%1'; the certified "
+                 "spellings are %2 and %3")
+                 .arg(engine, altawrAwrCoreEngineName(),
+                      altawrQucsatorEngineName());
+    return false;
+  }
+  if (engine != altawrAwrCoreEngineName()) {
+    return true; // qucsator accepts every registered marking
+  }
+  for (const AltawrRunoptVariable& variable : variables) {
+    if (variable.certifiedProfile) continue;
+    *error = QStringLiteral(
+                 "component %1 (model %2, parameter %3) lies outside the "
+                 "certified AltAWR profile: the %4 engine cannot evaluate it. "
+                 "Switch the circuit evaluation engine to %5 (the external "
+                 "qucsator simulator) in the Run dialog")
+                 .arg(variable.componentName, variable.model, variable.parameter,
+                      altawrAwrCoreEngineName(), altawrQucsatorEngineName());
+    return false;
+  }
+  return true;
+}
+
+namespace {
+
+altawr::core::Unit coreUnitForSuffix(const QString& suffix)
+{
+  if (suffix == QLatin1String("H")) return altawr::core::Unit::henry;
+  if (suffix == QLatin1String("F")) return altawr::core::Unit::farad;
+  if (suffix == QLatin1String("Ohm")) return altawr::core::Unit::ohm;
+  if (suffix == QLatin1String("m")) return altawr::core::Unit::meter;
+  if (suffix == QLatin1String("Hz")) return altawr::core::Unit::hertz;
+  return altawr::core::Unit::none;
+}
+
+} // namespace
+
+bool altawrBuildQucsatorTemplate(
+    const QString& netlistText, const QList<AltawrRunoptVariable>& variables,
+    QString* templateText,
+    std::vector<altawr::tools::E2eQucsatorVariable>* coreVariables,
+    QString* error)
+{
+  coreVariables->clear();
+  if (variables.isEmpty()) {
+    *error = QStringLiteral(
+                 "the qucsator template needs at least one Opt-marked variable");
+    return false;
+  }
+  QStringList lines = netlistText.split(QLatin1Char('\n'));
+  for (int index = 0; index < variables.size(); ++index) {
+    const AltawrRunoptVariable& variable = variables.at(index);
+    const QString what =
+        QStringLiteral("component %1 (%2)")
+            .arg(variable.componentName, variable.model);
+    // Exactly one netlist record "<Model>:<Name> ..." (the netlister's
+    // component identity, the same the core's element ids use).
+    const QString record = variable.model + QLatin1Char(':') +
+                           variable.componentName;
+    int lineIndex = -1;
+    int matches = 0;
+    for (int line = 0; line < lines.size(); ++line) {
+      const QString& text = lines.at(line);
+      if (!text.startsWith(record)) continue;
+      if (text.size() == record.size() ||
+          text.at(record.size()).isSpace()) {
+        ++matches;
+        lineIndex = line;
+      }
+    }
+    if (matches != 1) {
+      *error = QStringLiteral(
+                   "the qucsator netlist carries %1 record(s) for %2; "
+                   "exactly one is required")
+                   .arg(matches)
+                   .arg(what);
+      return false;
+    }
+    // The property token ` <property>="` of that record.
+    const QString tokenHead = variable.parameter + QLatin1String("=\"");
+    QString& line = lines[lineIndex];
+    int position = 0;
+    int tokenStart = -1;
+    while (true) {
+      const int candidate = line.indexOf(tokenHead, position);
+      if (candidate < 0) break;
+      if (candidate > 0 && line.at(candidate - 1).isSpace()) {
+        if (tokenStart >= 0) {
+          *error = QStringLiteral(
+                       "the qucsator netlist record of %1 carries the "
+                       "property '%2' more than once")
+                       .arg(what, variable.parameter);
+          return false;
+        }
+        tokenStart = candidate;
+      }
+      position = candidate + tokenHead.size();
+    }
+    if (tokenStart < 0) {
+      *error = QStringLiteral(
+                   "the qucsator netlist record of %1 carries no property "
+                   "'%2' (the netlister does not emit it for this model)")
+                   .arg(what, variable.parameter);
+      return false;
+    }
+    // valueBegin: tokenStart + "<property>=\"" (the quote included).
+    const int valueBegin = tokenStart + variable.parameter.size() + 2;
+    const int valueEnd = line.indexOf(QLatin1Char('"'), valueBegin);
+    if (valueEnd < 0) {
+      *error = QStringLiteral(
+                   "the qucsator netlist record of %1 has an unterminated "
+                   "'%2' value")
+                   .arg(what, variable.parameter);
+      return false;
+    }
+    const QString netlistValue = line.mid(valueBegin, valueEnd - valueBegin);
+    if (!variable.valueSiValid ||
+        netlistValue.trimmed() != variable.valueText.trimmed()) {
+      *error = QStringLiteral(
+                   "the qucsator netlist spells %1.%2 as \"%3\" but the "
+                   "schematic's current value is \"%4\"; the netlist does "
+                   "not match the saved schematic")
+                   .arg(variable.componentName, variable.parameter,
+                        netlistValue, variable.valueText);
+      return false;
+    }
+    // The template keeps the value's unit affixes; the placeholder takes
+    // the number's place (the engine spells <si / scale> + suffix).
+    double number = 0.0;
+    double scale = 1.0;
+    std::string suffix;
+    if (!altawr::tools::parseQucsatorValue(
+            variable.valueText.toStdString(), &number, &scale, &suffix) ||
+        std::abs(number * scale - variable.valueSi) >
+            1.0e-9 * std::max(1.0, std::abs(variable.valueSi))) {
+      *error = QStringLiteral(
+                   "the value \"%1\" of %2.%3 does not spell %4 in SI (read "
+                   "%5); the qucsator template cannot bind it")
+                   .arg(variable.valueText, variable.componentName,
+                        variable.parameter)
+                   .arg(variable.valueSi, 0, 'g', 17)
+                   .arg(number * scale, 0, 'g', 17);
+      return false;
+    }
+    const AltawrOptTarget* target =
+        altawrQucsatorOptTargetForMark(variable.model, variable.parameter);
+    if (!target) {
+      *error = QStringLiteral(
+                   "%1: no Opt marking is registered for parameter %2")
+                   .arg(what, variable.parameter);
+      return false;
+    }
+    altawr::tools::E2eQucsatorVariable coreVariable;
+    coreVariable.component = variable.componentName.toStdString();
+    coreVariable.property = variable.parameter.toStdString();
+    coreVariable.nominal_si = variable.valueSi;
+    coreVariable.minimum_si = variable.minimumSi;
+    coreVariable.maximum_si = variable.maximumSi;
+    coreVariable.unit = coreUnitForSuffix(target->unitSuffix);
+    coreVariable.scale = scale;
+    coreVariable.suffix = suffix;
+    coreVariables->push_back(coreVariable);
+    const QString placeholder =
+        QLatin1String(altawr::tools::qucsatorPlaceholder(
+                          static_cast<std::size_t>(index)).c_str());
+    line = line.left(valueBegin) + placeholder + line.mid(valueEnd);
+  }
+  *templateText = lines.join(QLatin1Char('\n'));
+  // No placeholder outside the bound ones may remain (the core engine
+  // re-checks this before any process runs).
+  QString check = *templateText;
+  for (std::size_t index = 0; index < coreVariables->size(); ++index) {
+    const QString placeholder =
+        QLatin1String(altawr::tools::qucsatorPlaceholder(index).c_str());
+    if (!check.contains(QLatin1Char('"') + placeholder + QLatin1Char('"'))) {
+      *error = QStringLiteral(
+                   "internal: the placeholder of variable %1 is not a quoted "
+                   "value of the template")
+                   .arg(static_cast<qulonglong>(index));
+      return false;
+    }
+    check.replace(placeholder, QStringLiteral("x"));
+  }
+  if (check.contains(QStringLiteral("__ALTAWR_OPT_"))) {
+    *error = QStringLiteral(
+                 "the qucsator template carries a placeholder that no "
+                 "variable covers");
+    return false;
+  }
+  return true;
 }
 
 // The certified algorithm registry of this build (the W-J UI overhaul):
@@ -1009,6 +1245,44 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
       return false;
     }
   }
+  // The circuit evaluation engine's own rules (the core's named gates,
+  // mirrored here before any file is created): qucsator runs one external
+  // process per evaluation — no frequency threading, no MNA solver binding
+  // and no remote workers (they solve with the awr_core engines).
+  if(!altawrIsRunoptEngineName(request.engine)) {
+    *error = QStringLiteral(
+                 "unknown circuit evaluation engine '%1'; the certified "
+                 "spellings are %2 and %3")
+                 .arg(request.engine, altawrAwrCoreEngineName(),
+                      altawrQucsatorEngineName());
+    return false;
+  }
+  if(request.engine == altawrQucsatorEngineName()) {
+    if(request.freqThreads > 1) {
+      *error = QStringLiteral(
+                   "the qucsator engine runs one external process per "
+                   "evaluation and has no frequency threading; set the "
+                   "frequency threads to 1 (got %1)")
+                   .arg(request.freqThreads);
+      return false;
+    }
+    if(!request.solverBackend.isEmpty() &&
+       request.solverBackend != QLatin1String("default")) {
+      *error = QStringLiteral(
+                   "the qucsator engine binds no MNA solver backend; keep the "
+                   "default solver backend (got '%1')")
+                   .arg(request.solverBackend);
+      return false;
+    }
+    if(request.remoteEnabled) {
+      *error = QStringLiteral(
+                   "the qucsator engine cannot dispatch evaluations to remote "
+                   "workers (they solve with the %1 engine); disable the "
+                   "remote-worker section")
+                   .arg(altawrAwrCoreEngineName());
+      return false;
+    }
+  }
   if(!altawrValidateMonitorSetup(request.monitor, error)) {
     return false;
   }
@@ -1068,6 +1342,96 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   if(!altawrValidateParallelConfig(request, error)) {
     return false;
   }
+  // Clean gate before any file is created: the circuit evaluation engine
+  // (the core's E2eEngine) and its inputs. awr_core (the default) keeps
+  // every certified request shape byte-identical. qucsator needs the
+  // netlist of the saved schematic (the standard Qucs-S netlister through
+  // the request's producer) and evaluates through a TEMPLATE: every
+  // Opt-marked property value replaced by its placeholder.
+  const bool qucsatorRun = request.engine == altawrQucsatorEngineName();
+  if (!altawrIsRunoptEngineName(request.engine)) {
+    *error = QStringLiteral(
+                 "unknown circuit evaluation engine '%1'; the certified "
+                 "spellings are %2 and %3")
+                 .arg(request.engine, altawrAwrCoreEngineName(),
+                      altawrQucsatorEngineName());
+    return false;
+  }
+  QList<AltawrRunoptVariable> qucsatorVariables;
+  std::vector<altawr::tools::E2eQucsatorVariable> qucsatorCoreVariables;
+  QString qucsatorTemplate;
+  if (qucsatorRun) {
+    const QString schematicName =
+        QFileInfo(request.schematicPath).fileName();
+    if (!request.netlistProducer) {
+      *error = QStringLiteral(
+                   "the qucsator engine needs the netlist of the saved "
+                   "schematic; no netlist producer was supplied");
+      return false;
+    }
+    QString netlist;
+    QString netlistError;
+    if (!request.netlistProducer(&netlist, &netlistError)) {
+      *error = QStringLiteral(
+                   "cannot netlist the schematic for the qucsator engine: %1")
+                   .arg(netlistError);
+      return false;
+    }
+    if (!collectOptVariables(request.schematicText, schematicName,
+                             &qucsatorVariables, error, true)) {
+      return false;
+    }
+    if (!altawrValidateEngineForVariables(request.engine, qucsatorVariables,
+                                          error)) {
+      return false;
+    }
+    if (!altawrBuildQucsatorTemplate(netlist, qucsatorVariables,
+                                     &qucsatorTemplate,
+                                     &qucsatorCoreVariables, error)) {
+      return false;
+    }
+    // qucsator sweeps the saved schematic's own .SP record: the run grid IS
+    // the selected analysis's sweep (a dialog-edited grid cannot reach the
+    // netlist of the saved schematic).
+    QList<CollectedSpAnalysis> analyses;
+    if (!collectSpAnalyses(request.schematicText, schematicName, &analyses,
+                           error)) {
+      return false;
+    }
+    const CollectedSpAnalysis* selected = nullptr;
+    for (const CollectedSpAnalysis& analysis : analyses) {
+      if (analysis.name == request.spAnalysis) {
+        selected = &analysis;
+        break;
+      }
+    }
+    if (!selected && !analyses.isEmpty()) {
+      selected = &analyses.first();
+    }
+    if (selected) {
+      double startHz = 0.0;
+      double stopHz = 0.0;
+      quint64 points = 0;
+      if (!validateSpAnalysis(*selected, schematicName, &startHz, &stopHz,
+                              &points, error)) {
+        return false;
+      }
+      if (startHz != request.gridStartHz || stopHz != request.gridStopHz ||
+          points != request.gridPoints) {
+        *error = QStringLiteral(
+                     "the qucsator engine evaluates the saved schematic's own "
+                     ".SP sweep (%1 .. %2 Hz, %3 points); the run grid %4 .. "
+                     "%5 Hz, %6 points differs. Edit the .SP properties of "
+                     "the schematic instead of the dialog grid")
+                     .arg(startHz, 0, 'g', 17).arg(stopHz, 0, 'g', 17)
+                     .arg(points)
+                     .arg(request.gridStartHz, 0, 'g', 17)
+                     .arg(request.gridStopHz, 0, 'g', 17)
+                     .arg(request.gridPoints);
+        return false;
+      }
+    }
+  }
 
   QTemporaryDir directory;
   if (!directory.isValid()) {
@@ -1080,29 +1444,49 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
       directory.filePath(QStringLiteral("run.patched.altawr.json"));
 
   // 1) export the saved schematic as canonical JSON (the certified bridge
-  // export; fails fast naming the schematic or component).
-  const QString exportError =
-      altawrBridgeExportCanonicalJson(request.schematicPath, jsonIn);
-  if (!exportError.isEmpty()) {
-    *error = exportError;
-    return false;
+  // export; fails fast naming the schematic or component). The qucsator
+  // route has no export: its input of record is the template built above.
+  if (!qucsatorRun) {
+    const QString exportError =
+        altawrBridgeExportCanonicalJson(request.schematicPath, jsonIn);
+    if (!exportError.isEmpty()) {
+      *error = exportError;
+      return false;
+    }
   }
 
   // 2) honor an edited dialog grid: override the exported evaluation grid
   // (the canonical importer uses the embedded grid when present). The
   // selected analysis's entry is rewritten to the same grid, so the core's
   // rebinding of a multi-.SP run reproduces the dialog grid exactly.
-  if (!overrideCanonicalGrid(jsonIn, request.gridStartHz, request.gridStopHz,
+  if (!qucsatorRun &&
+      !overrideCanonicalGrid(jsonIn, request.gridStartHz, request.gridStopHz,
                              request.gridPoints, request.spAnalysis, error)) {
     return false;
   }
 
   // 3) run the e2e chain in-process: import canonical JSON -> optimize the
-  // marked parameters -> write the patched canonical JSON.
+  // marked parameters -> write the patched canonical JSON. The qucsator
+  // route hands the core its template and selects E2eEngine::qucsator (the
+  // saved schematic is then the run's recorded input path only).
   altawr::tools::E2eConfig config;
-  config.canonical = std::filesystem::path(jsonIn.toStdString());
-  config.patched_canonical_out =
-      std::filesystem::path(jsonPatched.toStdString());
+  if (qucsatorRun) {
+    config.engine = altawr::tools::E2eEngine::qucsator;
+    config.qucsator_template = qucsatorTemplate.toStdString();
+    config.qucsator_variables = qucsatorCoreVariables;
+    if (!request.qucsatorBinary.isEmpty()) {
+      config.qucsator_binary =
+          std::filesystem::path(request.qucsatorBinary.toStdString());
+    }
+    if (QFileInfo::exists(request.schematicPath)) {
+      config.canonical =
+          std::filesystem::path(request.schematicPath.toStdString());
+    }
+  } else {
+    config.canonical = std::filesystem::path(jsonIn.toStdString());
+    config.patched_canonical_out =
+        std::filesystem::path(jsonPatched.toStdString());
+  }
   // The .SP binding (multi-.SP extension, the AWR binding model): the
   // dialog's selected analysis feeds the core's sp_analysis verbatim; the
   // core rebinds the run grid to the selected analysis's grid and the
@@ -1302,6 +1686,69 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
     return false;
   }
 
+  AltawrImportPlan plan;
+  if (qucsatorRun) {
+    // 4) the qucsator twins of the result curves: the same template
+    // evaluated at the Opt nominals and at the best point (a collection
+    // failure never discards the run, curvesError names it).
+    try {
+      std::vector<double> nominal;
+      std::vector<double> best;
+      for (const auto& variable : qucsatorCoreVariables) {
+        nominal.push_back(variable.nominal_si);
+      }
+      for (const auto& cap : summary.caps) {
+        best.push_back(cap.optimized_si);
+      }
+      AltawrRunoptSCurves before;
+      AltawrRunoptSCurves after;
+      if (altawrMonitorSCurvesFromEvaluation(
+              altawr::tools::evaluateQucsatorTemplate(config, nominal),
+              &before) &&
+          altawrMonitorSCurvesFromEvaluation(
+              altawr::tools::evaluateQucsatorTemplate(config, best),
+              &after)) {
+        report->curvesBefore = before;
+        report->curvesAfter = after;
+      } else {
+        report->curvesError = QStringLiteral(
+            "the qucsator result curves carry no S-parameters");
+      }
+    } catch (const std::exception& e) {
+      report->curvesError = QString::fromUtf8(e.what());
+    }
+    // 5) import-back plan: the best point spelled back into the Opt-marked
+    // properties (the template's own unit affixes, the shortest round-trip
+    // digits), in schematic order; a value the optimizer left on its
+    // nominal produces no change (the 1-ulp rule of the core summary). The
+    // property index is the pair position in the model's property profile.
+    for (int index = 0;
+         index < qucsatorVariables.size() &&
+             index < static_cast<int>(summary.caps.size());
+         ++index) {
+      const AltawrRunoptVariable& variable = qucsatorVariables.at(index);
+      const altawr::tools::E2eQucsatorVariable& core =
+          qucsatorCoreVariables[static_cast<std::size_t>(index)];
+      const altawr::tools::E2eCapSummary& cap =
+          summary.caps[static_cast<std::size_t>(index)];
+      if (cap.text_preserved) {
+        continue; // the nominal stays, byte for byte
+      }
+      AltawrRunoptChange change;
+      change.componentName = variable.componentName;
+      change.propertyName = variable.parameter;
+      change.propertyIndex =
+          altawrOptProfilePropertyNames(variable.model)
+              .indexOf(variable.parameter);
+      change.expectedModel = variable.model;
+      change.oldValue = variable.valueText;
+      change.newValue = QString::fromStdString(
+          altawr::tools::formatQucsatorValue(
+              cap.optimized_si, core.scale, core.suffix));
+      change.siValue = cap.optimized_si;
+      plan.updates.append(change);
+    }
+  } else {
   // 4) collect the before/after S curves of the finished run for the results
   // view: the exported canonical JSON (initial values) and the patched one
   // (best values), evaluated on the run grid through the run's engine. A
@@ -1333,8 +1780,9 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
     *error = snapshotError;
     return false;
   }
-  const AltawrImportPlan plan =
+  plan =
       altawrPlanCanonicalImport(elements, snapshots);
+  }
 
   report->engine = QString::fromStdString(summary.engine);
   report->algorithm = QString::fromStdString(summary.algorithm);
@@ -1601,6 +2049,12 @@ bool altawrRequestFromCheckpoint(
   try {
     (void)altawr::tools::checkpointAlgorithmFromName(checkpoint.algorithm);
     request.algorithm = QString::fromStdString(checkpoint.algorithm);
+    // The engine of the stopped run (the checkpoint records the core's
+    // engine name): a qucsator run continues as qucsator, anything else as
+    // the certified default. The caller re-supplies the netlist producer.
+    request.engine = checkpoint.engine == "QucsatorEngine"
+                          ? altawrQucsatorEngineName()
+                          : altawrAwrCoreEngineName();
   } catch (const std::exception& e) {
     *error = QString::fromUtf8(e.what());
     return false;

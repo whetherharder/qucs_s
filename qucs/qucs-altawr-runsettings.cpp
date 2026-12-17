@@ -181,6 +181,9 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
   mbh.insert(QStringLiteral("perturb"), settings.mbhPerturb);
   map.insert(QStringLiteral("mbh"), mbh);
   map.insert(QStringLiteral("solverBackend"), settings.solverBackend);
+  // The circuit evaluation engine (switchable engine): an additive key,
+  // optional on load (absent = the certified default "awr_core").
+  map.insert(QStringLiteral("engine"), settings.engine);
   // The .SP binding (multi-.SP extension, optional on load like every
   // additive key): the exact .SP component name, "" = the default first
   // analysis. Against the schematic it is matched at preflight time (a
@@ -404,6 +407,16 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
                             QStringLiteral("klu")},
                            QStringLiteral("default"),
                            &settings.solverBackend, error)) {
+    return false;
+  }
+  // The circuit evaluation engine (switchable engine): an optional stored
+  // key — absent keeps the certified default "awr_core" so pre-switch
+  // stored states load unchanged; only the two certified spellings load.
+  if(!optionalStringChoice(map, "engine",
+                           {QStringLiteral("awr_core"),
+                            QStringLiteral("qucsator")},
+                           QStringLiteral("awr_core"),
+                           &settings.engine, error)) {
     return false;
   }
   settings.pagmoSeed = map.value(QStringLiteral("pagmoSeed")).toULongLong();

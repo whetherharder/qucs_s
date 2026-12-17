@@ -1,0 +1,7 @@
+# Qucs 26.1.99-altawr qucs-s -n test/altawr/coax_qwt_opt.sch (standard Qucs-S netlister output; the Opt/OptD markings never reach a netlist)
+
+Pac:P1 _net0 gnd Num="1" Z="50 Ohm" P="0 dBm" f="1 GHz" Temp="26.85"
+COAX:TX1 _net0 _net1 er="1" rho="1e-12" mur="1" D="100 mm" d="48 mm" L="150 mm" tand="1e-12" Temp="26.85"
+R:RL _net1 _net2 R="25 Ohm" Temp="26.85" Tc1="0.0" Tc2="0.0" Tnom="26.85"
+Pac:P2 _net2 gnd Num="2" Z="50 Ohm" P="0 dBm" f="1 GHz" Temp="26.85"
+.SP:SP1 Type="lin" Start="490 MHz" Stop="510 MHz" Points="11" Noise="no" NoiseIP="1" NoiseOP="2" saveCVs="no" saveAll="no"

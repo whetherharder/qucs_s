@@ -2484,6 +2484,61 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
 // the report shows the accumulation).
 constexpr quint64 AltawrRunBudgetEvals = 200;
 
+// The qucsator netlist of the current schematic through the standard Qucs-S
+// netlister — the same sequence as Simulate and `qucs-s -n` (prepareNetlist,
+// the collected includes, createNetlist) — handed to the run request as
+// its netlist producer (the template source of the qucsator evaluation
+// engine). GUI thread only: the live Schematic is read here, the worker
+// thread gets the finished text. Returns false (message box shown) when the
+// current document is not a schematic or the netlist fails; nothing runs.
+bool altawrAttachNetlistProducer(QucsApp* app, AltawrRunoptRequest* request,
+                                 const QString& title)
+{
+  Schematic* Sch = dynamic_cast<Schematic*>(app->getDoc());
+  QString netlist;
+  QString netlistError;
+  if(Sch != nullptr) {
+    QString text;
+    QTextStream stream(&text);
+    QPlainTextEdit errText; // dummy (the main.cpp -n idiom)
+    QStringList Collect;
+    const int SimPorts = Sch->prepareNetlist(stream, Collect, &errText);
+    if(SimPorts < -5) {
+      netlistError = QStringLiteral("Cannot prepare the netlist: %1")
+                         .arg(errText.toPlainText());
+    } else {
+      for(QStringList::Iterator it = Collect.begin(); it != Collect.end();
+          ++it) {
+        // don't put library includes into the netlist
+        if((*it).right(4) != ".lst" && (*it).right(5) != ".vhdl" &&
+           (*it).right(4) != ".vhd" && (*it).right(2) != ".v") {
+          stream << *it << '\n';
+        }
+      }
+      stream << '\n';
+      const QString failure = Sch->createNetlist(stream, SimPorts);
+      if(failure.isEmpty()) {
+        netlist = text;
+      } else {
+        netlistError = failure;
+      }
+    }
+  } else {
+    netlistError = QucsApp::tr(
+        "The qucsator evaluation engine needs a schematic document.");
+  }
+  if(netlist.isEmpty()) {
+    QMessageBox::warning(app, title,
+                         QucsApp::tr("Cannot netlist the schematic for the "
+                                     "qucsator engine:\n%1")
+                             .arg(netlistError));
+    return false;
+  }
+  request->netlistProducer =
+      [netlist](QString* out, QString*) { *out = netlist; return true; };
+  return true;
+}
+
 } // namespace
 
 void QucsApp::slotAltawrRunOptimization()
@@ -2506,6 +2561,14 @@ void QucsApp::slotAltawrRunOptimization()
   request.schematicPath = schPath;
   request.schematicText = schText;
   dialog.fillRequest(&request);
+  // The qucsator evaluation engine needs the standard netlister's output of
+  // the saved schematic: produced here on the GUI thread (the live
+  // Schematic is never touched from the worker thread).
+  if(request.engine == altawrQucsatorEngineName() &&
+     !altawrAttachNetlistProducer(this, &request, title)) {
+    statusBar()->showMessage(tr("Ready."));
+    return;
+  }
 
   statusBar()->showMessage(tr("Running AltAWR optimization..."));
   AltawrRunoptReport report;
@@ -2560,6 +2623,12 @@ void QucsApp::slotAltawrContinueOptimization()
   if(!altawrRequestFromCheckpoint(checkpoint, AltawrRunBudgetEvals, &request,
                                   &error)) {
     QMessageBox::warning(this, title, error);
+    return;
+  }
+  // A qucsator run continues as qucsator: the netlist producer is supplied
+  // by the GUI thread again (the checkpoint carries only the engine name).
+  if(request.engine == altawrQucsatorEngineName() &&
+     !altawrAttachNetlistProducer(this, &request, title)) {
     return;
   }
 

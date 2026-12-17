@@ -121,6 +121,7 @@
 #include <engine/awr_closed_form.hpp>
 #include <optimizer/objective.hpp>
 #include <tools/opt_checkpoint.hpp>
+#include <tools/qucsator_engine.hpp>
 
 #include <array>
 #include <complex>
@@ -5737,6 +5738,447 @@ void runRemoteFactoryBinding(const QString& schPath)
 }
 #endif
 
+// ---- Switchable circuit evaluation engine (qucsator route) ----
+
+// The qucsator engine runs the real simulator: skip cleanly without it.
+bool qucsatorBinaryAvailable()
+{
+  const char* environment = std::getenv("ALTAWR_QUCSATOR_BIN");
+  return environment != nullptr && *environment != '\0';
+}
+
+// The dialog's "Circuit evaluation engine" combo: two certified entries,
+// the AltAWR core default, the qucsator selection reaching the request and
+// the persisted state, and the controls qucsator cannot honor turning
+// inert (frequency threads fixed to 1, the default solver backend, the
+// remote-worker section off).
+void runEngineDialog(const AltawrRunoptPreflight& preflight)
+{
+  const QTemporaryDir directory;
+  check(directory.isValid(), "engine dialog: the temporary directory is valid");
+  QSettings settings(directory.filePath(QStringLiteral("engine.ini")),
+                     QSettings::IniFormat);
+  AltawrRunDialog dialog(preflight, QString(), &settings, nullptr);
+  auto* combo = dialog.findChild<QComboBox*>(QStringLiteral("altawrEngineCombo"));
+  check(combo != nullptr, "the dialog has the circuit evaluation engine combo");
+  if(!combo) {
+    return;
+  }
+  check(combo->count() == 2, "the engine combo lists exactly two engines");
+  check(combo->itemData(0).toString() == altawrAwrCoreEngineName(),
+        "the first engine entry is the AltAWR core");
+  check(combo->itemData(1).toString() == altawrQucsatorEngineName(),
+        "the second engine entry is qucsator");
+  check(combo->itemText(0) == QStringLiteral("AltAWR core (certified profile)"),
+        "the AltAWR core entry carries its label");
+  check(combo->itemText(1) == QStringLiteral("qucsator (external process)"),
+        "the qucsator entry carries its label");
+  check(combo->currentIndex() == 0, "the engine defaults to the AltAWR core");
+
+  AltawrRunoptRequest coreRequest;
+  dialog.fillRequest(&coreRequest);
+  check(coreRequest.engine == altawrAwrCoreEngineName(),
+        "the default selection fills the request with awr_core");
+  check(dialog.collectSettings().engine == altawrAwrCoreEngineName(),
+        "collectSettings reads the default engine back");
+  auto* freqThreads = dialog.findChild<QSpinBox*>(QStringLiteral("altawrFreqThreadsSpin"));
+  auto* solverCombo = dialog.findChild<QComboBox*>(QStringLiteral("altawrSolverBackendCombo"));
+  auto* remoteCheck = dialog.findChild<QCheckBox*>(QStringLiteral("altawrRemoteCheck"));
+  check(freqThreads != nullptr && solverCombo != nullptr && remoteCheck != nullptr,
+        "the parallel controls the engine governs exist");
+  if(freqThreads && solverCombo && remoteCheck) {
+    check(freqThreads->isEnabled() && solverCombo->isEnabled() &&
+              remoteCheck->isEnabled(),
+          "the AltAWR core keeps the parallel controls enabled");
+    freqThreads->setValue(2);
+    solverCombo->setCurrentIndex(solverCombo->count() - 1);
+    remoteCheck->setChecked(true);
+    combo->setCurrentIndex(1);
+    check(freqThreads->value() == 1 && !freqThreads->isEnabled(),
+          "qucsator fixes the frequency threads to 1 and disables them");
+    check(solverCombo->currentIndex() == 0 && !solverCombo->isEnabled(),
+          "qucsator selects the default solver backend and disables the combo");
+    check(!remoteCheck->isChecked() && !remoteCheck->isEnabled(),
+          "qucsator turns the remote-worker section off and disables it");
+    AltawrRunoptRequest qucsatorRequest;
+    dialog.fillRequest(&qucsatorRequest);
+    check(qucsatorRequest.engine == altawrQucsatorEngineName(),
+          "the qucsator selection fills the request");
+    check(qucsatorRequest.freqThreads == 1 &&
+              qucsatorRequest.solverBackend == QStringLiteral("default") &&
+              !qucsatorRequest.remoteEnabled,
+          "the qucsator request carries the controls qucsator can honor");
+    QString errorText;
+    check(altawrValidateParallelConfig(qucsatorRequest, &errorText),
+          "the qucsator request passes the validation: " + errorText.toStdString());
+    check(dialog.collectSettings().engine == altawrQucsatorEngineName(),
+          "collectSettings reads the qucsator selection back");
+    combo->setCurrentIndex(0);
+    check(freqThreads->isEnabled() && solverCombo->isEnabled() &&
+              remoteCheck->isEnabled(),
+          "switching back re-enables the parallel controls");
+  }
+
+  // The persisted state: the additive "engine" key round trips, an absent
+  // key keeps the default and an unknown spelling fails with a named error.
+  const AltawrRunSettings collected = dialog.collectSettings();
+  check(collected.engine == altawrAwrCoreEngineName(),
+        "the collected engine is the AltAWR core after switching back");
+  AltawrRunSettings qucsatorState = collected;
+  qucsatorState.engine = altawrQucsatorEngineName();
+  QString error;
+  const QVariantMap map = altawrRunSettingsToMap(qucsatorState);
+  check(map.value(QStringLiteral("engine")).toString() == altawrQucsatorEngineName(),
+        "the settings map carries the engine key");
+  AltawrRunSettings loaded;
+  check(altawrRunSettingsFromMap(map, &loaded, &error) &&
+            loaded.engine == altawrQucsatorEngineName(),
+        "the engine round trips through the settings map: " + error.toStdString());
+  QVariantMap legacy = altawrRunSettingsToMap(collected);
+  legacy.remove(QStringLiteral("engine"));
+  check(altawrRunSettingsFromMap(legacy, &loaded, &error) &&
+            loaded.engine == altawrAwrCoreEngineName(),
+        "a pre-switch state without the engine key loads the default");
+  QVariantMap bogus = altawrRunSettingsToMap(collected);
+  bogus.insert(QStringLiteral("engine"), QStringLiteral("ngspice"));
+  check(!altawrRunSettingsFromMap(bogus, &loaded, &error),
+        "an unknown engine spelling fails the settings parse");
+  checkContains(error, "engine", "the unknown-engine error names the key");
+  AltawrRunSettings applied = collected;
+  applied.engine = altawrQucsatorEngineName();
+  dialog.applySettings(applied);
+  check(combo->currentData().toString() == altawrQucsatorEngineName(),
+        "applySettings restores the qucsator selection");
+  applied.engine = QStringLiteral("perkus");
+  dialog.applySettings(applied);
+  check(combo->currentData().toString() == altawrAwrCoreEngineName(),
+        "an unknown stored engine keeps the certified default entry");
+}
+
+// The qucsator route on the COAX quarter-wave tuner fixture (a model
+// outside the certified profile): the pre-flight variable is flagged
+// non-certified, the engine gate names the component, the template
+// builder replaces the Opt-marked property by its placeholder (and fails
+// fast on a netlist that does not match the schematic), the certified
+// route still rejects the schematic, and the qucsator run optimizes the
+// diameter through the real simulator and plans the import-back.
+void runQucsatorEngineRoute(const QString& coaxPath)
+{
+  if(coaxPath.isEmpty()) {
+    return;
+  }
+  const QString netlistPath = coaxPath.left(coaxPath.size() - 4) +
+                              QStringLiteral(".net");
+  const QString schText = readText(coaxPath);
+  const QString netlist = readText(netlistPath);
+  const QString name = QStringLiteral("coax_qwt_opt.sch");
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightRunopt(schText, name, &preflight, &error),
+        "qucsator route: the COAX schematic passes the pre-flight: " +
+            error.toStdString());
+  if(failures != 0) {
+    return;
+  }
+  check(preflight.gridStartHz == 490e6 && preflight.gridStopHz == 510e6 &&
+            preflight.gridPoints == 11,
+        "qucsator route: the pre-flight grid is the schematic's .SP sweep");
+  check(preflight.variables.size() == 1,
+        "qucsator route: exactly one Opt-marked variable (TX1.D)");
+  if(preflight.variables.size() != 1) {
+    return;
+  }
+  const AltawrRunoptVariable& variable = preflight.variables.at(0);
+  check(variable.componentName == QLatin1String("TX1") &&
+            variable.parameter == QLatin1String("D"),
+        "qucsator route: the variable binds TX1.D");
+  check(!variable.certifiedProfile,
+        "qucsator route: COAX lies outside the certified profile");
+  check(variable.valueSiValid && variable.valueSi == 0.100 &&
+            variable.minimumSi == 0.100 && variable.maximumSi == 0.160,
+        "qucsator route: the OptD bounds parse to 100..160 mm in SI");
+  check(variable.unitSuffix == QLatin1String("m"),
+        "qucsator route: the COAX length/diameter unit is the meter");
+  check(variable.minimumText == QLatin1String("100 mm") &&
+            variable.maximumText == QLatin1String("160 mm"),
+        "qucsator route: the bounds keep their display spelling");
+
+  // The engine gate.
+  check(!altawrValidateEngineForVariables(altawrAwrCoreEngineName(),
+                                          preflight.variables, &error),
+        "qucsator route: the AltAWR core rejects the COAX variable");
+  checkContains(error, "TX1", "the engine gate names the component");
+  checkContains(error, "COAX", "the engine gate names the model");
+  checkContains(error, "qucsator", "the engine gate points at qucsator");
+  check(altawrValidateEngineForVariables(altawrQucsatorEngineName(),
+                                         preflight.variables, &error),
+        "qucsator route: qucsator accepts the COAX variable");
+  check(!altawrValidateEngineForVariables(QStringLiteral("ngspice"),
+                                          preflight.variables, &error),
+        "qucsator route: an unknown engine spelling fails the gate");
+
+  // The template: the standard netlister's output with the OptD value
+  // replaced by the variable's placeholder; no marking reaches it.
+  QString templateText;
+  std::vector<altawr::tools::E2eQucsatorVariable> coreVariables;
+  check(altawrBuildQucsatorTemplate(netlist, preflight.variables, &templateText,
+                                    &coreVariables, &error),
+        "qucsator route: the template builds from the netlister output: " +
+            error.toStdString());
+  if(failures != 0) {
+    return;
+  }
+  check(templateText.contains(QStringLiteral("D=\"__ALTAWR_OPT_0__\"")),
+        "qucsator route: the OptD value is the variable's placeholder");
+  // The template body (comment lines aside: the header names the fix and
+  // starts with '#', the placeholder itself is spelled in upper case).
+  QString templateBody;
+  for (const QString& line : templateText.split(QLatin1Char('\n'))) {
+    if (!line.startsWith(QLatin1Char('#'))) {
+      templateBody += line + QLatin1Char('\n');
+    }
+  }
+  check(!templateBody.contains(QStringLiteral("Opt")),
+        "qucsator route: no marking property reaches the template");
+  check(!templateBody.contains(QLatin1Char('#')),
+        "qucsator route: no Opt bounds text reaches the template");
+  check(coreVariables.size() == 1, "qucsator route: one core variable");
+  if(coreVariables.size() == 1) {
+    const auto& core = coreVariables.front();
+    check(core.component == "TX1" && core.property == "D",
+          "qucsator route: the core variable binds TX1.D");
+    check(core.nominal_si == 0.100 && core.minimum_si == 0.100 &&
+              core.maximum_si == 0.160,
+          "qucsator route: the core variable carries the SI nominal/bounds");
+    check(core.scale == 1.0e-3 && core.suffix == "mm",
+          "qucsator route: the core variable keeps the mm affixes");
+    check(core.unit == altawr::core::Unit::meter,
+          "qucsator route: the core variable is a length");
+  }
+  // The template builder's named fail-fasts.
+  const auto buildFails = [&](const QString& text, const std::string& needle,
+                              const std::string& what) {
+    QString ignoredTemplate;
+    std::vector<altawr::tools::E2eQucsatorVariable> ignoredVariables;
+    const bool built = altawrBuildQucsatorTemplate(
+        text, preflight.variables, &ignoredTemplate, &ignoredVariables, &error);
+    check(!built, what);
+    if(!built) {
+      checkContains(error, needle, what + " (message)");
+    }
+  };
+  buildFails(QString(netlist).replace(QStringLiteral("D=\"100 mm\""),
+                                      QStringLiteral("D=\"101 mm\"")),
+             "does not match the saved schematic",
+             "qucsator route: a stale netlist value fails fast");
+  {
+    const int begin = netlist.indexOf(QStringLiteral("COAX:TX1"));
+    const int end = netlist.indexOf(QLatin1Char('\n'), begin);
+    QString duplicate = netlist;
+    duplicate.insert(end + 1, netlist.mid(begin, end - begin + 1));
+    buildFails(duplicate, "2 record(s)",
+               "qucsator route: a duplicated component record fails fast");
+  }
+  buildFails(QString(netlist).replace(QStringLiteral("D=\"100 mm\" "), QString()),
+             "carries no property",
+             "qucsator route: a record without the marked property fails fast");
+  buildFails(netlist + QStringLiteral("R:RX _net0 gnd R=\"__ALTAWR_OPT_5__\"\n"),
+             "no variable covers",
+             "qucsator route: an unbound placeholder fails fast");
+
+  // The request gates (before any file is created).
+  {
+    AltawrRunoptRequest request;
+    request.schematicPath = coaxPath;
+    request.schematicText = schText;
+    request.gridStartHz = preflight.gridStartHz;
+    request.gridStopHz = preflight.gridStopHz;
+    request.gridPoints = preflight.gridPoints;
+    request.goals.append(defaultGoal());
+    request.algorithm = QStringLiteral("grid");
+    AltawrRunoptReport report;
+    check(!altawrRunOptimization(request, &report, &error),
+          "qucsator route: the certified route rejects the COAX schematic");
+    checkContains(error, "COAX",
+                  "qucsator route: the certified rejection names the model");
+    request.engine = altawrQucsatorEngineName();
+    check(!altawrRunOptimization(request, &report, &error),
+          "qucsator route: qucsator without a netlist producer fails fast");
+    checkContains(error, "netlist producer",
+                  "qucsator route: the missing-producer error names it");
+    request.netlistProducer = [netlist](QString* out, QString*) {
+      *out = netlist;
+      return true;
+    };
+    request.freqThreads = 2;
+    check(!altawrValidateParallelConfig(request, &error),
+          "qucsator route: frequency threads are rejected for qucsator");
+    checkContains(error, "frequency threads to 1",
+                  "qucsator route: the frequency-thread error names the rule");
+    request.freqThreads = 1;
+    request.solverBackend = QStringLiteral("own");
+    check(!altawrValidateParallelConfig(request, &error),
+          "qucsator route: an explicit solver backend is rejected for qucsator");
+    request.solverBackend.clear();
+    request.remoteEnabled = true;
+    check(!altawrValidateParallelConfig(request, &error),
+          "qucsator route: remote workers are rejected for qucsator");
+    request.remoteEnabled = false;
+    request.engine = QStringLiteral("ngspice");
+    check(!altawrValidateParallelConfig(request, &error),
+          "qucsator route: an unknown engine spelling fails the validation");
+    request.engine = altawrQucsatorEngineName();
+    // A dialog grid that differs from the saved schematic's .SP sweep.
+    request.gridPoints = 21;
+    check(!altawrRunOptimization(request, &report, &error),
+          "qucsator route: a grid other than the .SP sweep fails fast");
+    checkContains(error, ".SP sweep",
+                  "qucsator route: the grid error names the .SP sweep");
+    request.gridPoints = preflight.gridPoints;
+  }
+
+  if(!qucsatorBinaryAvailable()) {
+    std::printf("  SKIP: the qucsator run needs ALTAWR_QUCSATOR_BIN\n");
+    return;
+  }
+
+  // The run: VSWR(1) < 1.2 over the whole sweep, a seeded random search of
+  // 40 evaluations inside the OptD bounds, through the real simulator.
+  AltawrRunoptRequest request;
+  request.schematicPath = coaxPath;
+  request.schematicText = schText;
+  request.gridStartHz = preflight.gridStartHz;
+  request.gridStopHz = preflight.gridStopHz;
+  request.gridPoints = preflight.gridPoints;
+  AltawrRunoptGoal vswr;
+  vswr.kind = AltawrRunoptGoalKind::Vswr;
+  vswr.rule = AltawrRunoptRule::LessThan;
+  vswr.target = 1.2;
+  request.goals = {defaultGoal(), vswr};
+  request.algorithm = QStringLiteral("random");
+  request.maxEvals = 40;
+  request.engine = altawrQucsatorEngineName();
+  request.netlistProducer = [netlist](QString* out, QString*) {
+    *out = netlist;
+    return true;
+  };
+  AltawrRunoptReport report;
+  check(altawrRunOptimization(request, &report, &error),
+        "qucsator route: the run through the qucsator engine succeeds: " +
+            error.toStdString());
+  if(failures != 0) {
+    return;
+  }
+  check(report.engine == QLatin1String("QucsatorEngine"),
+        "qucsator route: the report names the qucsator engine");
+  check(report.algorithm == QLatin1String("random"),
+        "qucsator route: the report names the algorithm");
+  check(report.goalCosts.size() == 2 &&
+            report.goalCosts.at(1).measurement == QLatin1String("VSWR(1)") &&
+            report.goalCosts.at(1).rule == QLatin1String("less_than") &&
+            report.goalCosts.at(1).target == 1.2,
+        "qucsator route: the VSWR less_than goal with its target is reported");
+  check(report.evaluations <= 40 && report.evaluations >= 1,
+        "qucsator route: the run stayed inside its budget");
+  check(std::isfinite(report.initialCost) && std::isfinite(report.bestCost) &&
+            report.bestCost <= report.initialCost,
+        "qucsator route: the best cost does not exceed the initial cost");
+  check(report.curvesError.isEmpty(),
+        "qucsator route: the result curves were collected: " +
+            report.curvesError.toStdString());
+  check(report.curvesBefore.points.size() == 11 &&
+            report.curvesAfter.points.size() == 11,
+        "qucsator route: the before/after curves carry the 11-point sweep");
+  check(report.bestValuesSi.size() == 1 && report.changes.size() == 1 &&
+            report.unmatched.isEmpty(),
+        "qucsator route: one planned change, nothing unmatched");
+  if(report.changes.size() != 1) {
+    return;
+  }
+  const AltawrRunoptChange& change = report.changes.at(0);
+  check(change.componentName == QLatin1String("TX1") &&
+            change.propertyName == QLatin1String("D") &&
+            change.expectedModel == QLatin1String("COAX") &&
+            change.propertyIndex == 3,
+        "qucsator route: the change targets COAX TX1 property D (pair 3)");
+  check(change.oldValue == QLatin1String("100 mm"),
+        "qucsator route: the change names the old spelling");
+  const double bestSi = change.siValue;
+  check(bestSi > 0.100 && bestSi <= 0.160,
+        "qucsator route: the best diameter lies inside the OptD bounds");
+  // The quarter-wave optimum is D = 48 mm e^(61.24/59.96) = 133.3 mm: the
+  // |S11| part of the objective pulls the random search towards it.
+  check(std::abs(bestSi - 0.1333) <= 0.02,
+        "qucsator route: the best diameter sits near the quarter-wave optimum");
+  check(change.newValue == QString::fromStdString(
+                              altawr::tools::formatQucsatorValue(
+                                  bestSi, 1.0e-3, QStringLiteral("mm").toStdString())),
+        "qucsator route: the new value is spelled in the template's mm unit");
+  check(change.newValue.endsWith(QStringLiteral(" mm")) &&
+            !change.newValue.contains(QStringLiteral("e-")),
+        "qucsator route: the new value is a plain millimetre spelling");
+  std::printf("  qucsator route: TX1.D 100 mm -> %s, cost %.6g -> %.6g, "
+              "%llu evaluation(s), termination=%s\n",
+              change.newValue.toStdString().c_str(), report.initialCost,
+              report.bestCost, static_cast<unsigned long long>(report.evaluations),
+              report.termination.toStdString().c_str());
+
+  // Closed loop on the schematic text: the plan rewrites exactly the OptD
+  // value pair, and a re-run on the updated schematic with the matching
+  // netlist costs no more than its start.
+  AltawrImportPlan plan;
+  plan.updates = report.changes;
+  QString updatedText;
+  check(altawrApplyPlanToSchematicText(schText, plan, &updatedText, &error),
+        "qucsator route: the plan applies to the schematic text: " +
+            error.toStdString());
+  check(updatedText.contains(QLatin1Char('"') + change.newValue +
+                             QLatin1Char('"')) &&
+            !updatedText.contains(QStringLiteral("\"100 mm\"")),
+        "qucsator route: the D pair of TX1 carries the new value");
+  check(updatedText.contains(QStringLiteral("\"48 mm\"")) &&
+            updatedText.contains(QStringLiteral("\"150 mm\"")),
+        "qucsator route: the untouched neighbours stay");
+  QString netlistUpdated = netlist;
+  netlistUpdated.replace(QStringLiteral("D=\"100 mm\""),
+                         QStringLiteral("D=\"") + change.newValue +
+                             QStringLiteral("\""));
+  AltawrRunoptRequest second = request;
+  second.schematicText = updatedText;
+  second.netlistProducer = [netlistUpdated](QString* out, QString*) {
+    *out = netlistUpdated;
+    return true;
+  };
+  AltawrRunoptReport secondReport;
+  check(altawrRunOptimization(second, &secondReport, &error),
+        "qucsator route: the re-run on the updated schematic succeeds: " +
+            error.toStdString());
+  check(secondReport.bestCost <= secondReport.initialCost,
+        "qucsator route: the re-run cost does not increase");
+
+  // The checkpoint records the engine and a continued request restores it.
+  {
+    const QTemporaryDir dir;
+    check(dir.isValid(), "qucsator route: the checkpoint directory is valid");
+    const QString workPath = dir.filePath(QStringLiteral("coax_qwt_opt.sch"));
+    check(altawrWriteRunCheckpoint(workPath, request, preflight, report, 0,
+                                   &error),
+          "qucsator route: the checkpoint writes: " + error.toStdString());
+    altawr::tools::OptCheckpoint checkpoint;
+    check(altawrLoadRunCheckpoint(workPath, &checkpoint, &error) &&
+              checkpoint.engine == "QucsatorEngine",
+          "qucsator route: the checkpoint names the qucsator engine");
+    AltawrRunoptRequest resumed;
+    check(altawrRequestFromCheckpoint(checkpoint, 200, &resumed, &error) &&
+              resumed.engine == altawrQucsatorEngineName(),
+          "qucsator route: the continued request runs the qucsator engine");
+    check(altawrCheckpointMatchesPreflight(checkpoint, preflight, &error),
+          "qucsator route: the checkpoint matches the pre-flight: " +
+              error.toStdString());
+  }
+}
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -5753,9 +6195,12 @@ int main(int argc, char* argv[])
   const QString unmarkedPath = QString::fromLocal8Bit(argv[4]);
   const QString dualPath = argc > 5 ? QString::fromLocal8Bit(argv[5])
                                     : QString();
+  const QString coaxPath = argc > 6 ? QString::fromLocal8Bit(argv[6])
+                                    : QString();
   if(!dualPath.isEmpty()) {
     runMultiAnalysis(dualPath);
   }
+  runQucsatorEngineRoute(coaxPath);
 
   runAlgorithmList();
   {
@@ -5768,6 +6213,7 @@ int main(int argc, char* argv[])
     if(failures == 0) {
       runDialogSmoke(preflight);
       runSolverBackendCombo(preflight);
+      runEngineDialog(preflight);
       runGoalRangesDialog(preflight);
       runRegistryDrivenCombo(preflight);
     }

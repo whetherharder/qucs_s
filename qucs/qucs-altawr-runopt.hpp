@@ -32,6 +32,7 @@
 #include <QString>
 #include <QStringList>
 #include <functional>
+#include <vector>
 
 #include <tools/opt_checkpoint.hpp>
 
@@ -50,6 +51,10 @@ struct AltawrRunoptVariable {
   QString maximumText;     // Opt maximum spelling, e.g. "30 nH"
   double minimumSi = 0.0;
   double maximumSi = 0.0;
+  // False for a variable on a model outside the certified AltAWR core
+  // profile (e.g. COAX): the default awr_core engine cannot evaluate it,
+  // the qucsator engine can (altawrValidateEngineForVariables).
+  bool certifiedProfile = true;
 };
 
 // One .SP analysis of the current schematic (the multi-.SP extension,
@@ -105,6 +110,53 @@ bool altawrPreflightRunopt(
     const QString& schText, const QString& schematicName,
     AltawrRunoptPreflight* out, QString* error,
     const QString& preferredAnalysis = QString());
+
+// ---- Switchable circuit evaluation engine (the core's E2eEngine) ----
+//
+// ONE selector decides what turns the candidate circuit into
+// S-parameters; goals, checkpoint, monitor, parallelism and the report are
+// the same for both engines.
+//   "awr_core"  (default) the certified in-process AltAWR profile engines:
+//               L/C/R/MLIN/INDQ only (a marking on another model fails fast);
+//   "qucsator"  the external qucsator_rf simulator through a netlist
+//               TEMPLATE: the standard Qucs-S netlister's output of the
+//               saved schematic with every Opt-marked property value
+//               replaced by its placeholder __ALTAWR_OPT_<k>__ (k = the
+//               variable's schematic order). Every model qucsator knows
+//               takes part (COAX, ...).
+
+// The canonical engine spellings.
+QString altawrAwrCoreEngineName();   // "awr_core"
+QString altawrQucsatorEngineName();  // "qucsator"
+bool altawrIsRunoptEngineName(const QString& name);
+
+// Gate of the selected engine against the schematic's Opt-marked variables
+// (the pre-flight collects through the whole marking table and records
+// AltawrRunoptVariable::certifiedProfile per variable). Pure; shared by
+// the dialog and the orchestration.
+bool altawrValidateEngineForVariables(const QString& engine,
+                                      const QList<AltawrRunoptVariable>& variables,
+                                      QString* error);
+
+// Produces the qucsator netlist of the saved schematic through the
+// standard Qucs-S netlister (the live Schematic in the GUI; a fixture text
+// in the headless tests). Returns false with *error naming the failure.
+using AltawrNetlistProducer = std::function<bool(QString* netlist, QString* error)>;
+
+// Builds the qucsator netlist TEMPLATE of a run from the standard
+// netlister's output and the Opt-marked variables (schematic order): for
+// every variable the record "<Model>:<Name> ..." must appear exactly once,
+// carry the marked property, and spell the schematic's current value; the
+// value is replaced by the variable's placeholder and the core variable
+// (SI nominal/bounds plus the value's unit affixes scale/suffix) is
+// appended. Pure; the named fail-fasts cover a missing/duplicate record, a
+// missing/duplicated property, a netlist that does not match the saved
+// schematic and a value that does not spell its SI quantity.
+bool altawrBuildQucsatorTemplate(
+    const QString& netlistText, const QList<AltawrRunoptVariable>& variables,
+    QString* templateText,
+    std::vector<altawr::tools::E2eQucsatorVariable>* coreVariables,
+    QString* error);
 
 // The goal rule of a goal row (AWR goal relations).
 enum class AltawrRunoptRule {
@@ -337,6 +389,18 @@ struct AltawrRunoptRequest {
   // The live monitoring configuration (run-monitor extension); disabled by
   // default (zero overhead: no core monitor callback is set).
   AltawrMonitorSetup monitor;
+  // ---- Switchable circuit evaluation engine (additive) ----
+  // The engine spelling ("awr_core" default / "qucsator"), forwarded onto
+  // the core's E2eConfig::engine. A default-constructed request runs the
+  // certified chain exactly as before.
+  QString engine = QStringLiteral("awr_core");
+  // qucsator only: the netlist producer of the saved schematic (see
+  // AltawrNetlistProducer); the GUI supplies the live Schematic's netlister,
+  // the headless tests a fixture text. Required for a qucsator run.
+  AltawrNetlistProducer netlistProducer;
+  // qucsator only: an explicit qucsator_rf binary; empty = the core's
+  // ALTAWR_QUCSATOR_BIN resolution.
+  QString qucsatorBinary;
 };
 
 // Validates the parallel-execution and live-monitoring configuration of a

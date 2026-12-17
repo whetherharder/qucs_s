@@ -61,6 +61,20 @@ CoaxialLine::CoaxialLine()
 		QObject::tr("loss tangent")));
   Props.append(new Property("Temp", "26.85", false,
 		QObject::tr("simulation temperature in degree Celsius")));
+  // AltAWR optimization markings (the trailing property pairs; the bridge
+  // lifts them into the template/canonical metadata on export and the
+  // netlister never writes them into a simulator netlist, see
+  // Component::isOptMarking). COAX lies outside the certified AltAWR core
+  // profile: its markings serve the qucsator evaluation engine.
+  // "Opt" marks the length L, "OptD" the shield diameter D.
+  Props.append(new Property("Opt", "", false,
+	QObject::tr("AltAWR optimization of L: '#min nominal max' bounds in "
+	"meters, e.g. '#90mm 106mm 120mm'; single backslash for unbounded; "
+	"empty for none (qucsator engine)")));
+  Props.append(new Property("OptD", "", false,
+	QObject::tr("AltAWR optimization of D: '#min nominal max' bounds in "
+	"meters, e.g. '#80mm 80.9mm 90mm'; single backslash for unbounded; "
+	"empty for none (qucsator engine)")));
 }
 
 CoaxialLine::~CoaxialLine()

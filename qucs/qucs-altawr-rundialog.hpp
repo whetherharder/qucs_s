@@ -206,6 +206,13 @@ class AltawrRunDialog : public QDialog {
   // the approved direction, own = the certified fallback). Persisted in
   // the run settings (QSettings + the project setup file).
   QComboBox* solverBackendCombo;
+  // The circuit evaluation engine of the run (the switchable engine, the
+  // core's E2eEngine spellings "awr_core" / "qucsator"): the certified
+  // in-process AltAWR profile engines (default) or the external qucsator
+  // simulator through a netlist template. Persisted in the run settings
+  // as the additive "engine" key. qucsator disables the controls it cannot
+  // honor (frequency threads, MNA solver backend, remote workers).
+  QComboBox* engineCombo;
   // The budget and the parallel-execution section (run-monitor
   // configuration slice; the parallelization level: executor workers and
   // the per-evaluation frequency threads). The algorithm-specific tunables

@@ -43,6 +43,91 @@ constexpr char CapacitorParameter[] = "C";
 constexpr char ResistorParameter[] = "R";
 constexpr char MlinParameter[] = "W";
 constexpr char MlinLengthParameter[] = "L";
+constexpr char CoaxModel[] = "COAX";
+constexpr char CoaxDiameterParameter[] = "D";
+
+// ---- AltAWR Opt-marking registration (the single table) ----
+//
+// A Qucs-S schematic file stores a component record as positional
+// "value display" pairs, so a fork-native optimization marking is
+// recognized by POSITION: the pairs that follow the model's upstream
+// property profile, in save order. One AltawrOptMarking names one marking
+// property of one model: marking is the property name the component
+// declares in its constructor ("Opt", or "Opt<Property>" — the suffix
+// names the marked property), parameter the marked property, unitSuffix
+// its base unit. certified marks the models of the certified AltAWR core
+// profile: the bridge export and the awr_core engine accept no other
+// marking (a named fail-fast); the qucsator engine accepts the whole table
+// (every model qucsator simulates). Adding a model = its property profile
+// in optProfilePropertyNames() + its markings here + the declared marking
+// properties in qucs/components/<model>.cpp; existing fixtures and files
+// are untouched (the certified entries keep their exact former order).
+struct AltawrOptMarking {
+  const char* marking;
+  const char* parameter;
+  const char* unitSuffix;
+  bool certified;
+};
+
+// The upstream (unmarked) property profile of one Opt-capable model in
+// save order, or empty for a model that carries no markings.
+QStringList optProfilePropertyNames(const QString& model)
+{
+  if (model == QLatin1String(InductorModel)) {
+    return QStringList{QLatin1String(InductorParameter), QStringLiteral("I")};
+  }
+  if (model == QLatin1String(CapacitorModel)) {
+    return QStringList{QLatin1String(CapacitorParameter), QStringLiteral("V"),
+                       QStringLiteral("Symbol")};
+  }
+  if (model == QLatin1String(ResistorModel)) {
+    // resistor.cpp: R, Temp, Tc1, Tc2, Tnom, Symbol (Symbol keeps its
+    // name-based lookup, the AltAWR "Opt" pair is appended last).
+    return QStringList{QLatin1String(ResistorParameter), QStringLiteral("Temp"),
+                       QStringLiteral("Tc1"), QStringLiteral("Tc2"),
+                       QStringLiteral("Tnom"), QStringLiteral("Symbol")};
+  }
+  if (model == QLatin1String(MlinModel)) {
+    // msline.cpp: Subst, W, L, Model, DispModel, Temp, TranModel (legacy
+    // files stop at Temp; callers drop TranModel for those).
+    return QStringList{QStringLiteral("Subst"), QLatin1String(MlinParameter),
+                       QLatin1String(MlinLengthParameter), QStringLiteral("Model"),
+                       QStringLiteral("DispModel"), QStringLiteral("Temp"),
+                       QStringLiteral("TranModel")};
+  }
+  if (model == QLatin1String(CoaxModel)) {
+    // coaxialline.cpp: er, rho, mur, D, d, L, tand, Temp.
+    return QStringList{QStringLiteral("er"), QStringLiteral("rho"),
+                       QStringLiteral("mur"),
+                       QLatin1String(CoaxDiameterParameter),
+                       QStringLiteral("d"), QStringLiteral("L"),
+                       QStringLiteral("tand"), QStringLiteral("Temp")};
+  }
+  return QStringList();
+}
+
+// The markings of each Opt-capable model in save order.
+const QList<AltawrOptMarking>& optMarkingsOf(const QString& model)
+{
+  static const QHash<QString, QList<AltawrOptMarking>> table = {
+      {QLatin1String(InductorModel),
+       {{"Opt", InductorParameter, "H", true}}},
+      {QLatin1String(CapacitorModel),
+       {{"Opt", CapacitorParameter, "F", true}}},
+      {QLatin1String(ResistorModel),
+       {{"Opt", ResistorParameter, "Ohm", true}}},
+      {QLatin1String(MlinModel),
+       {{"Opt", MlinParameter, "m", true},      // the width marking
+        {"OptL", MlinLengthParameter, "m", true}}}, // the length marking
+      // The qucsator engine's models (outside the certified profile).
+      {QLatin1String(CoaxModel),
+       {{"Opt", "L", "m", false},               // the mechanical length
+        {"OptD", CoaxDiameterParameter, "m", false}}}, // the shield diameter
+  };
+  static const QList<AltawrOptMarking> none;
+  const auto found = table.constFind(model);
+  return found == table.constEnd() ? none : *found;
+}
 constexpr char HenryUnit[] = "henry";
 constexpr char FaradUnit[] = "farad";
 constexpr char OhmUnit[] = "ohm";
@@ -326,23 +411,66 @@ bool altawrParseOptQuantity(const QString& rawToken, const QString& baseSuffix,
   return true;
 }
 
+namespace {
+// Defined below (after the snapshot helpers): the table lookup shared by
+// the certified and the qucsator target lookups.
+const AltawrOptTarget* optTargetForMark(const QString& model,
+                                        const QString& parameter,
+                                        bool certifiedOnly);
+} // namespace
+
 const AltawrOptTarget* altawrOptTargetForMark(const QString& model,
                                               const QString& parameter)
 {
-  static const QList<AltawrOptTarget> targets = {
-      {QLatin1String("L"), QLatin1String("L"), QLatin1String("H")},
-      {QLatin1String("C"), QLatin1String("C"), QLatin1String("F")},
-      {QLatin1String("R"), QLatin1String("R"), QLatin1String("Ohm")},
-      {QLatin1String("MLIN"), QLatin1String("W"), QLatin1String("m")},
-      {QLatin1String("MLIN"), QLatin1String("L"), QLatin1String("m")},
-  };
+  return optTargetForMark(model, parameter, true);
+}
+
+// The qucsator engine's lookup: every registered marking, certified or not.
+const AltawrOptTarget* altawrQucsatorOptTargetForMark(const QString& model,
+                                                       const QString& parameter)
+{
+  return optTargetForMark(model, parameter, false);
+}
+
+QStringList altawrOptProfilePropertyNames(const QString& model)
+{
+  return optProfilePropertyNames(model);
+}
+
+namespace {
+
+// The registered marking target of a (model, parameter) pair — every entry
+// of the marking table, certified or not — or nullptr when the pair names
+// no marking. certifiedOnly restricts the lookup to the certified profile.
+const AltawrOptTarget* optTargetForMark(const QString& model,
+                                        const QString& parameter,
+                                        bool certifiedOnly)
+{
+  static const QList<AltawrOptTarget> targets = [] {
+    QList<AltawrOptTarget> list;
+    for (const QString& key : QStringList{QLatin1String(InductorModel),
+                                          QLatin1String(CapacitorModel),
+                                          QLatin1String(ResistorModel),
+                                          QLatin1String(MlinModel),
+                                          QLatin1String(CoaxModel)}) {
+      for (const AltawrOptMarking& marking : optMarkingsOf(key)) {
+        list.append(AltawrOptTarget{key, QLatin1String(marking.parameter),
+                                    QLatin1String(marking.unitSuffix),
+                                    marking.certified});
+      }
+    }
+    return list;
+  }();
   for (const AltawrOptTarget& candidate : targets) {
-    if (candidate.model == model && candidate.parameter == parameter) {
+    if (candidate.model == model && candidate.parameter == parameter &&
+        (!certifiedOnly || candidate.certified)) {
       return &candidate;
     }
   }
   return nullptr;
 }
+
+} // namespace
 
 bool altawrParseCanonicalElements(const QString& jsonText,
                                   QList<AltawrCanonicalElement>* elements,
@@ -667,46 +795,32 @@ bool altawrSnapshotsFromSchematicText(const QString& schText,
     snapshot.name = tokens.at(1).value;
 
     QList<QString> names;
-    int markingPairs = 0; // trailing AltAWR "Opt"/"OptL" pairs saved by this fork
-    if (snapshot.model == QLatin1String(InductorModel)) {
-      names = {QLatin1String(InductorParameter), QStringLiteral("I")};
-      markingPairs = 1;
-    } else if (snapshot.model == QLatin1String(CapacitorModel)) {
-      names = {QLatin1String(CapacitorParameter), QStringLiteral("V"),
-               QStringLiteral("Symbol")};
-      markingPairs = 1;
-    } else if (snapshot.model == QLatin1String(ResistorModel)) {
-      // Saved properties R,Temp,Tc1,Tc2,Tnom,Symbol (resistor.cpp; Symbol
-      // keeps its name-based lookup, the AltAWR "Opt" pair is appended last).
-      names = {QLatin1String(ResistorParameter), QStringLiteral("Temp"),
-               QStringLiteral("Tc1"), QStringLiteral("Tc2"),
-               QStringLiteral("Tnom"), QStringLiteral("Symbol")};
-      markingPairs = 1;
-    } else if (snapshot.model == QLatin1String(MlinModel)) {
-      // Saved properties Subst,W,L,Model,DispModel,Temp; TranModel is saved
-      // only by versions that know the property (Component::save writes all
-      // of Props, legacy files stop at Temp).
-      names = {QStringLiteral("Subst"), QLatin1String(MlinParameter),
-               QStringLiteral("L"), QStringLiteral("Model"),
-               QStringLiteral("DispModel"), QStringLiteral("Temp")};
-      const int propertyTokens = tokens.size() - 9;
-      if (propertyTokens >= 14) {
-        names.append(QStringLiteral("TranModel"));
+    int markingPairs = 0; // trailing AltAWR marking pairs saved by this fork
+    // The registered Opt-capable models (the marking table): their upstream
+    // property profile names the positional pairs; other models are
+    // snapshotted with an empty property map.
+    names = optProfilePropertyNames(snapshot.model);
+    if (!names.isEmpty()) {
+      markingPairs = optMarkingsOf(snapshot.model).size();
+      if (snapshot.model == QLatin1String(MlinModel) && tokens.size() - 9 < 14) {
+        // TranModel is saved only by versions that know the property
+        // (Component::save writes all of Props, legacy files stop at Temp).
+        names.removeLast();
       }
-      // "Opt" (the W marking) then "OptL" (the L marking), in save order.
-      markingPairs = 2;
     }
     if (!names.isEmpty()) {
       const int propertyTokens = tokens.size() - 9;
       const int expectedTokens = names.size() * 2;
       const int extraTokens = propertyTokens - expectedTokens;
+      const QList<AltawrOptMarking>& markings = optMarkingsOf(snapshot.model);
       if (extraTokens == 2) {
         // One trailing extra pair: the first AltAWR marking property ("Opt").
-        names.append(QStringLiteral("Opt"));
+        names.append(QLatin1String(markings.at(0).marking));
       } else if (extraTokens == 4 && markingPairs == 2) {
-        // Two trailing extra pairs: "Opt" (W) and "OptL" (L).
-        names.append(QStringLiteral("Opt"));
-        names.append(QStringLiteral("OptL"));
+        // Two trailing extra pairs, in save order (MLIN: "Opt" (W) and
+        // "OptL" (L); COAX: "Opt" (L) and "OptD" (D)).
+        names.append(QLatin1String(markings.at(0).marking));
+        names.append(QLatin1String(markings.at(1).marking));
       } else if (extraTokens != 0) {
         *error = QObject::tr("schematic line %1: component \"%2\" has %3 "
                              "property tokens, expected %4")
@@ -817,30 +931,11 @@ bool altawrApplyPlanToSchematicText(const QString& schText,
 bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
                            QList<AltawrOptMark>* marks, QString* error)
 {
-  // model -> (number of property pairs of the upstream profile, the AltAWR
-  // marking properties in save order: canonical parameter name + 0-based
-  // index of that parameter's property). The marking pairs are the trailing
-  // pairs after the profile pairs ("Opt" first; MLIN adds "OptL" second).
-  struct OptMarking {
-    const char* parameter;
-    int propertyIndex;
-  };
-  struct OptTarget {
-    const char* model;
-    int profilePairs;
-    QList<OptMarking> markings;
-  };
-  static const QList<OptTarget> targets = {
-      {InductorModel, 2, {{InductorParameter, 0}}},    // L, I
-      {CapacitorModel, 3, {{CapacitorParameter, 0}}},  // C, V, Symbol
-      {ResistorModel, 6, {{ResistorParameter, 0}}},    // R, Temp, Tc1, Tc2,
-                                                       // Tnom, Symbol
-      {MlinModel, 7,                                   // Subst, W, L, Model,
-                                                       // DispModel, Temp,
-                                                       // TranModel
-       {{MlinParameter, 1}, {MlinLengthParameter, 2}}},
-  };
-
+  // The marking table is the single registry: the pairs after the model's
+  // upstream property profile (profilePairs = the profile's size) are the
+  // AltAWR marking properties in save order, each naming the parameter it
+  // marks (the 0-based index of that parameter's pair in the profile).
+  // Models outside the table pass through untouched.
   QStringList outLines = schText.split(QLatin1Char('\n'));
   bool insideComponents = false;
   int lineNumber = 0;
@@ -864,34 +959,30 @@ bool altawrExtractOptMarks(const QString& schText, QString* strippedText,
     }
     if (tokens.size() < 9) continue;
     const QString model = tokens.at(0).value;
-    const OptTarget* target = nullptr;
-    for (const OptTarget& candidate : targets) {
-      if (model == QLatin1String(candidate.model)) {
-        target = &candidate;
-        break;
-      }
-    }
-    if (!target) continue;
-    const int extraTokens = tokens.size() - 9 - 2 * target->profilePairs;
+    const QStringList profile = optProfilePropertyNames(model);
+    const QList<AltawrOptMarking>& markings = optMarkingsOf(model);
+    if (profile.isEmpty() || markings.isEmpty()) continue;
+    const int profilePairs = profile.size();
+    const int extraTokens = tokens.size() - 9 - 2 * profilePairs;
     if (extraTokens <= 0 || extraTokens % 2 != 0) continue; // no marking pair
     const int markingPairs = extraTokens / 2;
-    if (markingPairs > target->markings.size()) continue;
+    if (markingPairs > markings.size()) continue;
 
     for (int index = 0; index < markingPairs; ++index) {
-      const OptMarking& marking = target->markings.at(index);
+      const AltawrOptMarking& marking = markings.at(index);
       AltawrOptMark mark;
       mark.componentName = tokens.at(1).value;
       mark.model = model;
       mark.parameterName = QLatin1String(marking.parameter);
-      mark.propertyText = tokens.at(9 + 2 * marking.propertyIndex).value;
-      mark.optText =
-          tokens.at(9 + 2 * (target->profilePairs + index)).value;
+      mark.propertyText =
+          tokens.at(9 + 2 * profile.indexOf(mark.parameterName)).value;
+      mark.optText = tokens.at(9 + 2 * (profilePairs + index)).value;
       marks->append(mark);
     }
 
     // Strip the trailing marking pairs so the text matches the upstream
     // property profile; then trim the separator space that preceded them.
-    const AltawrTextToken& firstValueToken = tokens.at(9 + 2 * target->profilePairs);
+    const AltawrTextToken& firstValueToken = tokens.at(9 + 2 * profilePairs);
     const AltawrTextToken& lastDisplayToken = tokens.at(tokens.size() - 1);
     line.remove(firstValueToken.begin,
                 lastDisplayToken.end - firstValueToken.begin);
