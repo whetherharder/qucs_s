@@ -250,6 +250,17 @@ inline constexpr std::string_view kAwrExprGrammar =
       target_compile_options(altawr_fork_muparserx PRIVATE -Wall -Wextra
           -Wpedantic -Wno-unused-parameter)
     endif()
+    if(MINGW)
+      # mingw-w64 kit: the pristine vendored mpTypes.h uses int64_t in the
+      # global namespace without including <cstdint> itself (glibc's
+      # transitive includes happen to provide it, the mingw-w64 headers do
+      # not: "'int64_t' does not name a type"). The tree is pinned upstream
+      # (sha256), so the fix is a forced include that also reaches every
+      # consumer TU including mpParser.h (the core's expression.cpp). C++
+      # only: the bridge also compiles the C amalgamation sqlite3.c.
+      target_compile_options(altawr_fork_muparserx PUBLIC
+          "$<$<COMPILE_LANGUAGE:CXX>:-include>" "$<$<COMPILE_LANGUAGE:CXX>:cstdint>")
+    endif()
     set(ALTAWR_BRIDGE_EVALUATOR_ERA "muparserx")
   else()
     message(FATAL_ERROR
