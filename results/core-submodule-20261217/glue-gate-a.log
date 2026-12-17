@@ -1,0 +1,1835 @@
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Configuring Qucs: VERSION 26.1.1
+-- qucs-suite /out/install /out/build
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE  
+-- Performing Test HAVE_STDATOMIC
+-- Performing Test HAVE_STDATOMIC - Success
+-- Found WrapAtomic: TRUE  
+-- Found OpenGL: /usr/lib/x86_64-linux-gnu/libOpenGL.so   
+-- Found WrapOpenGL: TRUE  
+-- Could NOT find XKB (missing: XKB_LIBRARY XKB_INCLUDE_DIR) (Required is at least version "0.5.0")
+-- Found WrapVulkanHeaders: /usr/include  
+-- Qt Version: 6.4.2
+-- AltAWR Qt Charts: the Qt6 Charts module is available (the AltAWR panels default to it when the bridge is enabled)
+-- Configuring qucs-s (GUI): VERSION 26.1.1
+-- Found ZLIB: /usr/lib/x86_64-linux-gnu/libz.so (found version "1.3")  
+-- AltAWR bridge solver backends: own (always) + TRUE,FALSE,FALSE (eigen,openblas,klu included)
+-- The C compiler identification is GNU 13.3.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Found Git: /usr/bin/git (found version "2.43.0") 
+-- NLopt version 2.10.0
+-- Looking for getopt.h
+-- Looking for getopt.h - found
+-- Looking for unistd.h
+-- Looking for unistd.h - found
+-- Looking for stdint.h
+-- Looking for stdint.h - found
+-- Looking for time.h
+-- Looking for time.h - found
+-- Looking for sys/time.h
+-- Looking for sys/time.h - found
+-- Looking for getpid
+-- Looking for getpid - found
+-- Looking for syscall
+-- Looking for syscall - found
+-- Looking for isinf
+-- Looking for isinf - found
+-- Looking for isnan
+-- Looking for isnan - found
+-- Looking for gettimeofday
+-- Looking for gettimeofday - found
+-- Looking for qsort_r
+-- Looking for qsort_r - found
+-- Looking for time
+-- Looking for time - found
+-- Looking for copysign
+-- Looking for copysign - found
+-- Looking for getopt
+-- Looking for getopt - found
+-- Looking for sys/types.h
+-- Looking for sys/types.h - found
+-- Looking for stddef.h
+-- Looking for stddef.h - found
+-- Check size of uint32_t
+-- Check size of uint32_t - done
+-- Check size of unsigned int
+-- Check size of unsigned int - done
+-- Check size of unsigned long
+-- Check size of unsigned long - done
+-- Looking for sqrt in m
+-- Looking for sqrt in m - found
+-- Looking for fpclassify
+-- Looking for fpclassify - TRUE
+-- Performing Test HAVE_THREAD_LOCAL_STORAGE
+-- Performing Test HAVE_THREAD_LOCAL_STORAGE - Success
+-- Performing Test HAVE_THREAD_LOCAL_STORAGE
+-- Performing Test HAVE_THREAD_LOCAL_STORAGE - Failed
+-- Found Boost: /usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0/BoostConfig.cmake (found suitable version "1.83.0", minimum required is "1.74") found components: serialization 
+-- System name: Linux
+-- Looking for C++ include sys/types.h
+-- Looking for C++ include sys/types.h - found
+-- Looking for C++ include sys/wait.h
+-- Looking for C++ include sys/wait.h - found
+-- Looking for C++ include unistd.h
+-- Looking for C++ include unistd.h - found
+-- Looking for fork
+-- Looking for fork - found
+-- The fork_island UDI will be available.
+-- '-fdiagnostics-color=auto': flag is supported by the compiler, enabling.
+-- '-Waddress-of-packed-member': debug flag is supported by the compiler, enabling.
+-- '-Wall': debug flag is supported by the compiler, enabling.
+-- '-Wextra': debug flag is supported by the compiler, enabling.
+-- '-Wnon-virtual-dtor': debug flag is supported by the compiler, enabling.
+-- '-Wlogical-op': debug flag is supported by the compiler, enabling.
+-- '-Wconversion': debug flag is supported by the compiler, enabling.
+-- '-Wdeprecated': debug flag is supported by the compiler, enabling.
+-- '-ftemplate-depth=1024': flag is supported by the compiler, enabling.
+-- '-Wold-style-cast': debug flag is supported by the compiler, enabling.
+-- '-pedantic-errors': debug flag is not supported by the compiler.
+-- '-Wdisabled-optimization': debug flag is supported by the compiler, enabling.
+-- '-ftemplate-backtrace-limit=0': debug flag is supported by the compiler, enabling.
+-- '-fstack-protector-all': debug flag is supported by the compiler, enabling.
+-- '-Wodr': debug flag is supported by the compiler, enabling.
+-- '-Wsuggest-final-types': debug flag is supported by the compiler, enabling.
+-- '-Wsuggest-final-methods': debug flag is supported by the compiler, enabling.
+-- '-Wsuggest-override': debug flag is supported by the compiler, enabling.
+-- '-Wshift-negative-value': debug flag is supported by the compiler, enabling.
+-- '-Wshift-overflow=2': debug flag is supported by the compiler, enabling.
+-- '-Wduplicated-cond': debug flag is supported by the compiler, enabling.
+-- '-Wnull-dereference': debug flag is supported by the compiler, enabling.
+-- '-Wrestrict': debug flag is supported by the compiler, enabling.
+-- '-Waligned-new': debug flag is supported by the compiler, enabling.
+-- '-Wcast-align=strict': debug flag is supported by the compiler, enabling.
+-- '-fdiagnostics-show-template-tree': flag is supported by the compiler, enabling.
+-- Activating the '-Wno-attributes' workaround for GCC >= 6.
+-- '-Wno-attributes': flag is supported by the compiler, enabling.
+-- Activating the '-Wno-maybe-uninitialized' workaround for GCC.
+-- '-Wno-maybe-uninitialized': debug flag is supported by the compiler, enabling.
+-- '-Wmismatched-tags': debug flag is supported by the compiler, enabling.
+-- '-Wredundant-tags': debug flag is supported by the compiler, enabling.
+-- '-Warray-compare': debug flag is supported by the compiler, enabling.
+-- '-Wmissing-requires': debug flag is supported by the compiler, enabling.
+-- The C++ compiler ID is: GNU
+-- YACMA autodetected C++ flags: -fdiagnostics-color=auto;-ftemplate-depth=1024;-fdiagnostics-show-template-tree;-Wno-attributes
+-- YACMA autodetected C++ debug flags: -Waddress-of-packed-member;-Wall;-Wextra;-Wnon-virtual-dtor;-Wlogical-op;-Wconversion;-Wdeprecated;-Wold-style-cast;-Wdisabled-optimization;-ftemplate-backtrace-limit=0;-fstack-protector-all;-Wodr;-Wsuggest-final-types;-Wsuggest-final-methods;-Wsuggest-override;-Wshift-negative-value;-Wshift-overflow=2;-Wduplicated-cond;-Wnull-dereference;-Wrestrict;-Waligned-new;-Wcast-align=strict;-Wno-maybe-uninitialized;-Wmismatched-tags;-Wredundant-tags;-Warray-compare;-Wmissing-requires
+-- Thread library: 
+-- POSIX threads detected.
+-- Looking for pthread_setaffinity_np
+-- Looking for pthread_setaffinity_np - found
+-- Looking for pthread_getaffinity_np
+-- Looking for pthread_getaffinity_np - found
+-- POSIX threads affinity extensions detected.
+-- The 'thread_local' keyword is supported.
+-- Looking for pthread_atfork
+-- Looking for pthread_atfork - found
+-- Library installation directory: lib
+-- Found Boost: /usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0/BoostConfig.cmake (found suitable version "1.83.0", minimum required is "1.68.0") found components: serialization 
+-- AltAWR canonical JSON bridge: enabled (core: /altawr)
+-- Configuring qucsactivefilter (GUI): VERSION 26.1.1
+-- Configuring qucsattenuator (GUI): VERSION 26.1.1
+-- Configuring qucsfilter (GUI): VERSION 26.1.1
+-- Configuring qucstrans (GUI): VERSION 26.1.1
+-- Configuring qucspowercombining (GUI): VERSION 26.1.1
+qucs-s-spar-viewer submodule not found. Please update submodules
+Qucsator RF submodule not found. Please update submodules
+RxCalc submodule not found. Please update submodules
+-- Configuring done (5.6s)
+-- Generating done (0.1s)
+-- Build files have been written to: /out/build
+CONFIGURE_OK
+[1/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpError.cpp.o
+[2/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpFuncCommon.cpp.o
+[3/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpFuncCmplx.cpp.o
+[4/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpFuncStr.cpp.o
+[5/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpFuncMatrix.cpp.o
+[6/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpFuncNonCmplx.cpp.o
+[7/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpICallback.cpp.o
+[8/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIOprtBinShortcut.cpp.o
+[9/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIOprt.cpp.o
+[10/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIPackage.cpp.o
+[11/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIValReader.cpp.o
+[12/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIToken.cpp.o
+[13/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIfThenElse.cpp.o
+[14/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpValReader.cpp.o
+[15/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpIValue.cpp.o
+[16/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtBinAssign.cpp.o
+[17/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtBinShortcut.cpp.o
+[18/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtBinCommon.cpp.o
+[19/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtIndex.cpp.o
+[20/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtCmplx.cpp.o
+[21/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtMatrix.cpp.o
+[22/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtPostfixCommon.cpp.o
+[23/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpOprtNonCmplx.cpp.o
+[24/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpPackageCmplx.cpp.o
+[25/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpPackageCommon.cpp.o
+[26/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpPackageMatrix.cpp.o
+[27/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpPackageNonCmplx.cpp.o
+[28/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpPackageStr.cpp.o
+[29/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpPackageUnit.cpp.o
+[30/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpParser.cpp.o
+[31/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpParserMessageProvider.cpp.o
+[32/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpRPN.cpp.o
+[33/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpScriptTokens.cpp.o
+[34/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpParserBase.cpp.o
+[35/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpValue.cpp.o
+[36/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpValueCache.cpp.o
+[37/862] Automatic MOC for target altawr_diagram_marker_test
+[38/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/altawr_diagram_marker_test_autogen/mocs_compilation.cpp.o
+[39/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/test/altawr/altawr_diagram_marker_test.cpp.o
+[40/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/diagrams/diagram.cpp.o
+[41/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/diagrams/graph.cpp.o
+[42/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/diagrams/rectdiagram.cpp.o
+[43/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/diagrams/marker.cpp.o
+[44/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/element.cpp.o
+[45/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpTokenReader.cpp.o
+[46/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/mnemo.cpp.o
+[47/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/qucs/misc.cpp.o
+[48/862] Building CXX object CMakeFiles/altawr_diagram_marker_test.dir/test/altawr/altawr_runopt_stubs.cpp.o
+[49/862] Automatic MOC and UIC for target qt3_compat
+[50/862] Generating moc_q3scrollview.cpp
+[51/862] Linking CXX executable altawr_diagram_marker_test
+[52/862] Automatic MOC and UIC for target components
+[53/862] Generating moc_q3frame.cpp
+[54/862] Building CXX object qucs/qt3_compat/CMakeFiles/qt3_compat.dir/qt3_compat_autogen/mocs_compilation.cpp.o
+[55/862] Building CXX object qucs/qt3_compat/CMakeFiles/qt3_compat.dir/q3frame.cpp.o
+[56/862] Building CXX object qucs/qt3_compat/CMakeFiles/qt3_compat.dir/q3scrollview.cpp.o
+[57/862] Generating moc_componentdialog.cpp
+[58/862] Building CXX object qucs/qt3_compat/CMakeFiles/qt3_compat.dir/moc_q3scrollview.cpp.o
+[59/862] Building CXX object qucs/qt3_compat/CMakeFiles/qt3_compat.dir/moc_q3frame.cpp.o
+[60/862] Linking CXX static library qucs/qt3_compat/libqt3_compat.a
+[61/862] Generating moc_spicedialog.cpp
+[62/862] Generating moc_optimizedialog.cpp
+[63/862] Building CXX object CMakeFiles/altawr_fork_muparserx.dir/altawr/vendor/source/muparserx/parser/mpVariable.cpp.o
+[64/862] Automatic MOC and UIC for target magnetics
+[65/862] Linking CXX static library libaltawr_fork_muparserx.a
+[66/862] Generating moc_spicefile.cpp
+[67/862] Building CXX object qucs/components/CMakeFiles/components.dir/components_autogen/mocs_compilation.cpp.o
+[68/862] Building CXX object qucs/components/CMakeFiles/components.dir/DLS_1ton.cpp.o
+[69/862] Building CXX object qucs/components/CMakeFiles/components.dir/dff_SR.cpp.o
+[70/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_buf.cpp.o
+[71/862] Automatic MOC and UIC for target diagrams
+[72/862] Building CXX object qucs/components/CMakeFiles/components.dir/potentiometer.cpp.o
+[73/862] Building CXX object qucs/components/CMakeFiles/components.dir/DLS_nto1.cpp.o
+[74/862] Generating moc_magcoredialog.cpp
+[75/862] Building CXX object qucs/components/CMakeFiles/components.dir/diac.cpp.o
+[76/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_inv.cpp.o
+[77/862] Building CXX object qucs/components/CMakeFiles/components.dir/rectline.cpp.o
+[78/862] Building CXX object qucs/components/CMakeFiles/components.dir/digi_sim.cpp.o
+[79/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_nand.cpp.o
+[80/862] Building CXX object qucs/components/CMakeFiles/components.dir/relais.cpp.o
+[81/862] Building CXX object qucs/components/CMakeFiles/components.dir/digi_source.cpp.o
+[82/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_nor.cpp.o
+[83/862] Building CXX object qucs/components/CMakeFiles/components.dir/resistor.cpp.o
+[84/862] Building CXX object qucs/components/CMakeFiles/components.dir/MESFET.cpp.o
+[85/862] Building CXX object qucs/components/CMakeFiles/components.dir/diode.cpp.o
+[86/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_or.cpp.o
+[87/862] Building CXX object qucs/components/CMakeFiles/components.dir/ac_sim.cpp.o
+[88/862] Building CXX object qucs/components/CMakeFiles/components.dir/rfedd.cpp.o
+[89/862] Building CXX object qucs/components/CMakeFiles/components.dir/dmux2to4.cpp.o
+[90/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_xnor.cpp.o
+[91/862] Building CXX object qucs/components/CMakeFiles/components.dir/rfedd2p.cpp.o
+[92/862] Building CXX object qucs/components/CMakeFiles/components.dir/dmux3to8.cpp.o
+[93/862] Building CXX object qucs/components/CMakeFiles/components.dir/am_modulator.cpp.o
+[94/862] Building CXX object qucs/components/CMakeFiles/components.dir/ampere_ac.cpp.o
+[95/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_xor.cpp.o
+[96/862] Building CXX object qucs/components/CMakeFiles/components.dir/rlcg.cpp.o
+[97/862] Building CXX object qucs/components/CMakeFiles/components.dir/dmux4to16.cpp.o
+[98/862] Building CXX object qucs/components/CMakeFiles/components.dir/mod_amp.cpp.o
+[99/862] Building CXX object qucs/components/CMakeFiles/components.dir/rs_flipflop.cpp.o
+[100/862] Building CXX object qucs/components/CMakeFiles/components.dir/ampere_dc.cpp.o
+[101/862] Building CXX object qucs/components/CMakeFiles/components.dir/ecvs.cpp.o
+[102/862] Building CXX object qucs/components/CMakeFiles/components.dir/eqndefined.cpp.o
+[103/862] Building CXX object qucs/components/CMakeFiles/components.dir/source_ac.cpp.o
+[104/862] Building CXX object qucs/components/CMakeFiles/components.dir/ampere_noise.cpp.o
+[105/862] Building CXX object qucs/components/CMakeFiles/components.dir/equation.cpp.o
+[106/862] Building CXX object qucs/components/CMakeFiles/components.dir/mosfet.cpp.o
+[107/862] Building CXX object qucs/components/CMakeFiles/components.dir/etr_sim.cpp.o
+[108/862] Building CXX object qucs/components/CMakeFiles/components.dir/amplifier.cpp.o
+[109/862] Building CXX object qucs/components/CMakeFiles/components.dir/sp_sim.cpp.o
+[110/862] Building CXX object qucs/components/CMakeFiles/components.dir/mosfet_sub.cpp.o
+[111/862] Building CXX object qucs/components/CMakeFiles/components.dir/fa1b.cpp.o
+[112/862] Building CXX object qucs/components/CMakeFiles/components.dir/sparamfile.cpp.o
+[113/862] Building CXX object qucs/components/CMakeFiles/components.dir/andor4x2.cpp.o
+[114/862] Building CXX object qucs/components/CMakeFiles/components.dir/fa2b.cpp.o
+[115/862] Building CXX object qucs/components/CMakeFiles/components.dir/mscorner.cpp.o
+[116/862] Building CXX object qucs/components/CMakeFiles/components.dir/andor4x3.cpp.o
+[117/862] Building CXX object qucs/components/CMakeFiles/components.dir/gatedDlatch.cpp.o
+[118/862] Building CXX object qucs/components/CMakeFiles/components.dir/spicedialog.cpp.o
+[119/862] Building CXX object qucs/components/CMakeFiles/components.dir/mscoupled.cpp.o
+[120/862] Building CXX object qucs/components/CMakeFiles/components.dir/andor4x4.cpp.o
+[121/862] Building CXX object qucs/components/CMakeFiles/components.dir/greytobinary4bit.cpp.o
+[122/862] Building CXX object qucs/components/CMakeFiles/components.dir/mscross.cpp.o
+[123/862] Building CXX object qucs/components/CMakeFiles/components.dir/spicefile.cpp.o
+[124/862] Building CXX object qucs/components/CMakeFiles/components.dir/attenuator.cpp.o
+[125/862] Building CXX object qucs/components/CMakeFiles/components.dir/ground.cpp.o
+[126/862] Building CXX object qucs/components/CMakeFiles/components.dir/msgap.cpp.o
+[127/862] Building CXX object qucs/components/CMakeFiles/components.dir/biast.cpp.o
+[128/862] Building CXX object qucs/components/CMakeFiles/components.dir/gyrator.cpp.o
+[129/862] Building CXX object qucs/components/CMakeFiles/components.dir/mslange.cpp.o
+[130/862] Building CXX object qucs/components/CMakeFiles/components.dir/subcircuit.cpp.o
+[131/862] Building CXX object qucs/components/CMakeFiles/components.dir/binarytogrey4bit.cpp.o
+[132/862] Building CXX object qucs/components/CMakeFiles/components.dir/ha1b.cpp.o
+[133/862] Building CXX object qucs/components/CMakeFiles/components.dir/msline.cpp.o
+[134/862] Building CXX object qucs/components/CMakeFiles/components.dir/bjt.cpp.o
+[135/862] Building CXX object qucs/components/CMakeFiles/components.dir/subcirport.cpp.o
+[136/862] Building CXX object qucs/components/CMakeFiles/components.dir/hb_sim.cpp.o
+[137/862] Building CXX object qucs/components/CMakeFiles/components.dir/msmbend.cpp.o
+[138/862] Building CXX object qucs/components/CMakeFiles/components.dir/substrate.cpp.o
+[139/862] Building CXX object qucs/components/CMakeFiles/components.dir/msopen.cpp.o
+[140/862] Building CXX object qucs/components/CMakeFiles/components.dir/bjtsub.cpp.o
+[141/862] Building CXX object qucs/components/CMakeFiles/components.dir/switch.cpp.o
+[142/862] Building CXX object qucs/components/CMakeFiles/components.dir/bondwire.cpp.o
+[143/862] Building CXX object qucs/components/CMakeFiles/components.dir/symtrafo.cpp.o
+[144/862] Building CXX object qucs/components/CMakeFiles/components.dir/msrstub.cpp.o
+[145/862] Building CXX object qucs/components/CMakeFiles/components.dir/msstep.cpp.o
+[146/862] Building CXX object qucs/components/CMakeFiles/components.dir/tff_SR.cpp.o
+[147/862] Building CXX object qucs/components/CMakeFiles/components.dir/mstee.cpp.o
+[148/862] Building CXX object qucs/components/CMakeFiles/components.dir/thyristor.cpp.o
+[149/862] Building CXX object qucs/components/CMakeFiles/components.dir/capacitor.cpp.o
+[150/862] Building CXX object qucs/components/CMakeFiles/components.dir/msvia.cpp.o
+[151/862] Building CXX object qucs/components/CMakeFiles/components.dir/tline.cpp.o
+[152/862] Building CXX object qucs/components/CMakeFiles/components.dir/cccs.cpp.o
+[153/862] Building CXX object qucs/components/CMakeFiles/components.dir/mutual.cpp.o
+[154/862] Building CXX object qucs/components/CMakeFiles/components.dir/tline_4port.cpp.o
+[155/862] Building CXX object qucs/components/CMakeFiles/components.dir/ccvs.cpp.o
+[156/862] Building CXX object qucs/components/CMakeFiles/components.dir/mutual2.cpp.o
+[157/862] Building CXX object qucs/components/CMakeFiles/components.dir/tr_sim.cpp.o
+[158/862] Building CXX object qucs/components/CMakeFiles/components.dir/circulator.cpp.o
+[159/862] Building CXX object qucs/components/CMakeFiles/components.dir/transformer.cpp.o
+[160/862] Building CXX object qucs/components/CMakeFiles/components.dir/mux2to1.cpp.o
+[161/862] Building CXX object qucs/components/CMakeFiles/components.dir/coaxialline.cpp.o
+[162/862] Building CXX object qucs/components/CMakeFiles/components.dir/triac.cpp.o
+[163/862] Building CXX object qucs/components/CMakeFiles/components.dir/mux4to1.cpp.o
+[164/862] Building CXX object qucs/components/CMakeFiles/components.dir/comp_1bit.cpp.o
+[165/862] Building CXX object qucs/components/CMakeFiles/components.dir/hpribin4bit.cpp.o
+[166/862] Building CXX object qucs/components/CMakeFiles/components.dir/tunneldiode.cpp.o
+[167/862] Building CXX object qucs/components/CMakeFiles/components.dir/mux8to1.cpp.o
+[168/862] Building CXX object qucs/components/CMakeFiles/components.dir/comp_2bit.cpp.o
+[169/862] Building CXX object qucs/components/CMakeFiles/components.dir/hybrid.cpp.o
+[170/862] Building CXX object qucs/components/CMakeFiles/components.dir/nigbt.cpp.o
+[171/862] Building CXX object qucs/components/CMakeFiles/components.dir/twistedpair.cpp.o
+[172/862] Building CXX object qucs/components/CMakeFiles/components.dir/comp_4bit.cpp.o
+[173/862] Building CXX object qucs/components/CMakeFiles/components.dir/iexp.cpp.o
+[174/862] Building CXX object qucs/components/CMakeFiles/components.dir/vafile.cpp.o
+[175/862] Building CXX object qucs/components/CMakeFiles/components.dir/noise_ii.cpp.o
+[176/862] Building CXX object qucs/components/CMakeFiles/components.dir/component.cpp.o
+[177/862] Building CXX object qucs/components/CMakeFiles/components.dir/noise_iv.cpp.o
+[178/862] Building CXX object qucs/components/CMakeFiles/components.dir/ifile.cpp.o
+[179/862] Building CXX object qucs/components/CMakeFiles/components.dir/vccs.cpp.o
+[180/862] Building CXX object qucs/components/CMakeFiles/components.dir/inductor.cpp.o
+[181/862] Building CXX object qucs/components/CMakeFiles/components.dir/componentdialog.cpp.o
+[182/862] Building CXX object qucs/components/CMakeFiles/components.dir/noise_vv.cpp.o
+[183/862] Building CXX object qucs/components/CMakeFiles/components.dir/vcvs.cpp.o
+[184/862] Building CXX object qucs/components/CMakeFiles/components.dir/iprobe.cpp.o
+[185/862] Building CXX object qucs/components/CMakeFiles/components.dir/opamp.cpp.o
+[186/862] Building CXX object qucs/components/CMakeFiles/components.dir/verilogfile.cpp.o
+[187/862] Building CXX object qucs/components/CMakeFiles/components.dir/vcresistor.cpp.o
+[188/862] Building CXX object qucs/components/CMakeFiles/components.dir/coplanar.cpp.o
+[189/862] Building CXX object qucs/components/CMakeFiles/components.dir/ipulse.cpp.o
+[190/862] Building CXX object qucs/components/CMakeFiles/components.dir/opt_sim.cpp.o
+[191/862] Building CXX object qucs/components/CMakeFiles/components.dir/vexp.cpp.o
+[192/862] Building CXX object qucs/components/CMakeFiles/components.dir/coupler.cpp.o
+[193/862] Building CXX object qucs/components/CMakeFiles/components.dir/irect.cpp.o
+[194/862] Building CXX object qucs/components/CMakeFiles/components.dir/vfile.cpp.o
+[195/862] Building CXX object qucs/components/CMakeFiles/components.dir/optimizedialog.cpp.o
+[196/862] Building CXX object qucs/components/CMakeFiles/components.dir/cpwgap.cpp.o
+[197/862] Building CXX object qucs/components/CMakeFiles/components.dir/isolator.cpp.o
+[198/862] Building CXX object qucs/components/CMakeFiles/components.dir/vhdlfile.cpp.o
+[199/862] Building CXX object qucs/components/CMakeFiles/components.dir/cpwopen.cpp.o
+[200/862] Building CXX object qucs/components/CMakeFiles/components.dir/jfet.cpp.o
+[201/862] Building CXX object qucs/components/CMakeFiles/components.dir/pad2bit.cpp.o
+[202/862] Building CXX object qucs/components/CMakeFiles/components.dir/volt_ac.cpp.o
+[203/862] Building CXX object qucs/components/CMakeFiles/components.dir/cpwshort.cpp.o
+[204/862] Building CXX object qucs/components/CMakeFiles/components.dir/jk_flipflop.cpp.o
+[205/862] Building CXX object qucs/components/CMakeFiles/components.dir/pad3bit.cpp.o
+[206/862] Building CXX object qucs/components/CMakeFiles/components.dir/volt_dc.cpp.o
+[207/862] Building CXX object qucs/components/CMakeFiles/components.dir/cpwstep.cpp.o
+[208/862] Building CXX object qucs/components/CMakeFiles/components.dir/jkff_SR.cpp.o
+[209/862] Building CXX object qucs/components/CMakeFiles/components.dir/pad4bit.cpp.o
+[210/862] Building CXX object qucs/components/CMakeFiles/components.dir/ctline.cpp.o
+[211/862] Building CXX object qucs/components/CMakeFiles/components.dir/volt_noise.cpp.o
+[212/862] Building CXX object qucs/components/CMakeFiles/components.dir/libcomp.cpp.o
+[213/862] Building CXX object qucs/components/CMakeFiles/components.dir/vprobe.cpp.o
+[214/862] Building CXX object qucs/components/CMakeFiles/components.dir/d_flipflop.cpp.o
+[215/862] Building CXX object qucs/components/CMakeFiles/components.dir/param_sweep.cpp.o
+[216/862] Building CXX object qucs/components/CMakeFiles/components.dir/log_amp.cpp.o
+[217/862] Building CXX object qucs/components/CMakeFiles/components.dir/vpulse.cpp.o
+[218/862] Building CXX object qucs/components/CMakeFiles/components.dir/phaseshifter.cpp.o
+[219/862] Building CXX object qucs/components/CMakeFiles/components.dir/dc_sim.cpp.o
+[220/862] Building CXX object qucs/components/CMakeFiles/components.dir/logic_0.cpp.o
+[221/862] Building CXX object qucs/components/CMakeFiles/components.dir/photodiode.cpp.o
+[222/862] Building CXX object qucs/components/CMakeFiles/components.dir/vrect.cpp.o
+[223/862] Building CXX object qucs/components/CMakeFiles/components.dir/dcblock.cpp.o
+[224/862] Building CXX object qucs/components/CMakeFiles/components.dir/logic_1.cpp.o
+[225/862] Building CXX object qucs/components/CMakeFiles/components.dir/phototransistor.cpp.o
+[226/862] Building CXX object qucs/components/CMakeFiles/components.dir/dcfeed.cpp.o
+[227/862] Building CXX object qucs/components/CMakeFiles/components.dir/logical_and.cpp.o
+[228/862] Building CXX object qucs/components/CMakeFiles/components.dir/pm_modulator.cpp.o
+[229/862] Building CXX object qucs/components/CMakeFiles/components.dir/vacomponent.cpp.o
+[230/862] Building CXX object qucs/components/CMakeFiles/components.dir/mutualx.cpp.o
+[231/862] Building CXX object qucs/components/CMakeFiles/components.dir/indq.cpp.o
+[232/862] Building CXX object qucs/components/CMakeFiles/components.dir/capq.cpp.o
+[233/862] Building CXX object qucs/components/CMakeFiles/components.dir/circline.cpp.o
+[234/862] Building CXX object qucs/components/CMakeFiles/components.dir/circularloop.cpp.o
+[235/862] Building CXX object qucs/components/CMakeFiles/components.dir/taperedline.cpp.o
+[236/862] Building CXX object qucs/components/CMakeFiles/components.dir/spiralinductor.cpp.o
+[237/862] Building CXX object qucs/components/CMakeFiles/components.dir/simulation.cpp.o
+[238/862] Building CXX object qucs/components/CMakeFiles/components.dir/systemcommand.cpp.o
+[239/862] Building CXX object qucs/components/CMakeFiles/components.dir/vdmos.cpp.o
+[240/862] Building CXX object qucs/components/CMakeFiles/components.dir/property.cpp.o
+[241/862] Building CXX object qucs/components/CMakeFiles/components.dir/moc_componentdialog.cpp.o
+[242/862] Building CXX object qucs/components/CMakeFiles/components.dir/moc_spicedialog.cpp.o
+[243/862] Building CXX object qucs/components/CMakeFiles/components.dir/moc_spicefile.cpp.o
+[244/862] Building CXX object qucs/magnetics/CMakeFiles/magnetics.dir/magnetics_autogen/mocs_compilation.cpp.o
+[245/862] Building CXX object qucs/components/CMakeFiles/components.dir/moc_optimizedialog.cpp.o
+[246/862] Building CXX object qucs/magnetics/CMakeFiles/magnetics.dir/ja_core.cpp.o
+[247/862] Building CXX object qucs/magnetics/CMakeFiles/magnetics.dir/winding.cpp.o
+[248/862] Building CXX object qucs/magnetics/CMakeFiles/magnetics.dir/magcoredialog.cpp.o
+[249/862] Building CXX object qucs/magnetics/CMakeFiles/magnetics.dir/moc_magcoredialog.cpp.o
+[250/862] Linking CXX static library qucs/magnetics/libmagnetics.a
+[251/862] Generating moc_markerdialog.cpp
+[252/862] Automatic MOC and UIC for target dialogs
+[253/862] Generating moc_diagramdialog.cpp
+[254/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/diagrams_autogen/mocs_compilation.cpp.o
+[255/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/curvediagram.cpp.o
+[256/862] Generating moc_aboutdialog.cpp
+[257/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/graph.cpp.o
+[258/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/polardiagram.cpp.o
+[259/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/smithdiagram.cpp.o
+[260/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/diagram.cpp.o
+[261/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/marker.cpp.o
+[262/862] Linking CXX static library qucs/components/libcomponents.a
+[263/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/psdiagram.cpp.o
+[264/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/tabdiagram.cpp.o
+[265/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/markerdialog.cpp.o
+[266/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/rect3ddiagram.cpp.o
+[267/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/diagramdialog.cpp.o
+[268/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/rectdiagram.cpp.o
+[269/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/timingdiagram.cpp.o
+[270/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/truthdiagram.cpp.o
+[271/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/moc_diagramdialog.cpp.o
+[272/862] Building CXX object qucs/diagrams/CMakeFiles/diagrams.dir/moc_markerdialog.cpp.o
+[273/862] Linking CXX static library qucs/diagrams/libdiagrams.a
+[274/862] Generating moc_changedialog.cpp
+[275/862] Generating moc_digisettingsdialog.cpp
+[276/862] Generating moc_exportdialog.cpp
+[277/862] Generating moc_labeldialog.cpp
+[278/862] Generating moc_importdialog.cpp
+[279/862] Generating moc_librarydialog.cpp
+[280/862] Generating moc_matchdialog.cpp
+[281/862] Generating moc_loaddialog.cpp
+[282/862] Generating moc_newprojdialog.cpp
+[283/862] Generating moc_savedialog.cpp
+[284/862] Generating moc_qucssettingsdialog.cpp
+[285/862] Generating moc_searchdialog.cpp
+[286/862] Generating moc_simmessage.cpp
+[287/862] Generating moc_settingsdialog.cpp
+[288/862] Generating moc_sweepdialog.cpp
+[289/862] Generating moc_vasettingsdialog.cpp
+[290/862] Generating moc_displaydialog.cpp
+[291/862] Generating moc_fillfromspicedialog.cpp
+[292/862] Generating moc_tuner.cpp
+[293/862] Generating moc_selfromlibdialog.cpp
+[294/862] Generating ui_searchdialog.h
+[295/862] Generating moc_qucsshortcutdialog.cpp
+[296/862] Automatic MOC and UIC for target test_geometry
+[297/862] Automatic MOC and UIC for target geometry
+[298/862] Building CXX object qucs/geometry/CMakeFiles/test_geometry.dir/test_geometry_autogen/mocs_compilation.cpp.o
+[299/862] Building CXX object qucs/geometry/CMakeFiles/test_geometry.dir/test_geometry.cpp.o
+[300/862] Building CXX object qucs/geometry/CMakeFiles/geometry.dir/geometry_autogen/mocs_compilation.cpp.o
+[301/862] Generating moc_textboxdialog.cpp
+[302/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/dialogs_autogen/mocs_compilation.cpp.o
+[303/862] Linking CXX static library qucs/geometry/libgeometry.a
+[304/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/aboutdialog.cpp.o
+[305/862] Linking CXX executable qucs/geometry/test_geometry
+[306/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/changedialog.cpp.o
+[307/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/vasettingsdialog.cpp.o
+[308/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/textboxdialog.cpp.o
+[309/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/digisettingsdialog.cpp.o
+[310/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/qucssettingsdialog.cpp.o
+[311/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/importdialog.cpp.o
+[312/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/savedialog.cpp.o
+[313/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/labeldialog.cpp.o
+[314/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/searchdialog.cpp.o
+[315/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/librarydialog.cpp.o
+[316/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/matchdialog.cpp.o
+[317/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/settingsdialog.cpp.o
+[318/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/newprojdialog.cpp.o
+[319/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/sweepdialog.cpp.o
+[320/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/simmessage.cpp.o
+[321/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/exportdialog.cpp.o
+[322/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/loaddialog.cpp.o
+[323/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/displaydialog.cpp.o
+[324/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/tuner.cpp.o
+[325/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/fillfromspicedialog.cpp.o
+[326/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/qucsshortcutdialog.cpp.o
+[327/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/selfromlibdialog.cpp.o
+[328/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_aboutdialog.cpp.o
+[329/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_changedialog.cpp.o
+[330/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_exportdialog.cpp.o
+[331/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_importdialog.cpp.o
+[332/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_digisettingsdialog.cpp.o
+[333/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_labeldialog.cpp.o
+[334/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_librarydialog.cpp.o
+[335/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_loaddialog.cpp.o
+[336/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_matchdialog.cpp.o
+[337/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_newprojdialog.cpp.o
+[338/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_qucssettingsdialog.cpp.o
+[339/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_savedialog.cpp.o
+[340/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_searchdialog.cpp.o
+[341/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_settingsdialog.cpp.o
+[342/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_simmessage.cpp.o
+[343/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_sweepdialog.cpp.o
+[344/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_vasettingsdialog.cpp.o
+[345/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_displaydialog.cpp.o
+[346/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_tuner.cpp.o
+[347/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_textboxdialog.cpp.o
+[348/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_fillfromspicedialog.cpp.o
+[349/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_qucsshortcutdialog.cpp.o
+[350/862] Building CXX object qucs/dialogs/CMakeFiles/dialogs.dir/moc_selfromlibdialog.cpp.o
+[351/862] Automatic MOC and UIC for target extsimkernels
+[352/862] Linking CXX static library qucs/dialogs/libdialogs.a
+[353/862] Generating moc_externsimdialog.cpp
+[354/862] Automatic MOC and UIC for target paintings
+[355/862] Generating moc_abstractspicekernel.cpp
+[356/862] Generating moc_arrowdialog.cpp
+[357/862] Generating moc_filldialog.cpp
+[358/862] Generating moc_graphictextdialog.cpp
+[359/862] Generating moc_id_dialog.cpp
+[360/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/paintings_autogen/mocs_compilation.cpp.o
+[361/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/arrow.cpp.o
+[362/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/arrowdialog.cpp.o
+[363/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/graphicline.cpp.o
+[364/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/id_text.cpp.o
+[365/862] Generating moc_ngspice.cpp
+[366/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/graphictext.cpp.o
+[367/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/painting.cpp.o
+[368/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/graphictextdialog.cpp.o
+[369/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/ellipse.cpp.o
+[370/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/portsymbol.cpp.o
+[371/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/ellipsearc.cpp.o
+[372/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/rectangle.cpp.o
+[373/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/filldialog.cpp.o
+[374/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/id_dialog.cpp.o
+[375/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/imagepainting.cpp.o
+[376/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/moc_arrowdialog.cpp.o
+[377/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/moc_filldialog.cpp.o
+[378/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/moc_graphictextdialog.cpp.o
+[379/862] Building CXX object qucs/paintings/CMakeFiles/paintings.dir/moc_id_dialog.cpp.o
+[380/862] Linking CXX static library qucs/paintings/libpaintings.a
+[381/862] Generating moc_xyce.cpp
+[382/862] Generating moc_customsimdialog.cpp
+[383/862] Generating moc_simsettingsdialog.cpp
+[384/862] Generating moc_spicelibcompdialog.cpp
+[385/862] Generating nlopt.hpp
+[386/862] Automatic MOC and UIC for target spicecomponents
+[387/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/direct/DIRect.c.o
+[388/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/spicecomponents_autogen/mocs_compilation.cpp.o
+[389/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/src_eqndef.cpp.o
+[390/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_parameter.cpp.o
+[391/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_csparameter.cpp.o
+[392/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_globalpar.cpp.o
+[393/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_options.cpp.o
+[394/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_nutmeg.cpp.o
+[395/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_ic.cpp.o
+[396/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_nodeset.cpp.o
+[397/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_model.cpp.o
+[398/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_include.cpp.o
+[399/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_func.cpp.o
+[400/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_lib.cpp.o
+[401/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_spiceinit.cpp.o
+[402/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/incl_script.cpp.o
+[403/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/vsffm.cpp.o
+[404/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/isffm.cpp.o
+[405/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/vAmpMod.cpp.o
+[406/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/iAmpMod.cpp.o
+[407/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/vPWL.cpp.o
+[408/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/iPWL.cpp.o
+[409/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/eNL.cpp.o
+[410/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/gNL.cpp.o
+[411/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/vTRNOISE.cpp.o
+[412/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/iTRNOISE.cpp.o
+[413/862] Generating moc_CdlSettingsDialog.cpp
+[414/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/vTRRANDOM.cpp.o
+[415/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/C_SPICE.cpp.o
+[416/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/extsimkernels_autogen/mocs_compilation.cpp.o
+[417/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/externsimdialog.cpp.o
+[418/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/ngspice.cpp.o
+[419/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/abstractspicekernel.cpp.o
+[420/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/qucs2spice.cpp.o
+[421/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/spicecompat.cpp.o
+[422/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/xyce.cpp.o
+[423/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/customsimdialog.cpp.o
+[424/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/simsettingsdialog.cpp.o
+[425/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/verilogawriter.cpp.o
+[426/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/CdlNetlistWriter.cpp.o
+[427/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/s2spice.cpp.o
+[428/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/spicelibcompdialog.cpp.o
+[429/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/CdlSettingsDialog.cpp.o
+[430/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_externsimdialog.cpp.o
+[431/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_abstractspicekernel.cpp.o
+[432/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_ngspice.cpp.o
+[433/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_xyce.cpp.o
+[434/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_customsimdialog.cpp.o
+[435/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_simsettingsdialog.cpp.o
+[436/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_spicelibcompdialog.cpp.o
+[437/862] Building CXX object qucs/extsimkernels/CMakeFiles/extsimkernels.dir/moc_CdlSettingsDialog.cpp.o
+[438/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/L_SPICE.cpp.o
+[439/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/R_SPICE.cpp.o
+[440/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/MESFET_SPICE.cpp.o
+[441/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/K_SPICE.cpp.o
+[442/862] Linking CXX static library qucs/extsimkernels/libextsimkernels.a
+[443/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/UDRCTL_SPICE.cpp.o
+[444/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/LTL_SPICE.cpp.o
+[445/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/PMF_MESFET_SPICE.cpp.o
+[446/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/NPN_SPICE.cpp.o
+[447/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/LTRA_SPICE.cpp.o
+[448/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/DIODE_SPICE.cpp.o
+[449/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/PNP_SPICE.cpp.o
+[450/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/BJT_SPICE.cpp.o
+[451/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/NJF_SPICE.cpp.o
+[452/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/PJF_SPICE.cpp.o
+[453/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/NMOS_SPICE.cpp.o
+[454/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/PMOS_SPICE.cpp.o
+[455/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_customsim.cpp.o
+[456/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_fourier.cpp.o
+[457/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/MOS_SPICE.cpp.o
+[458/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_noise.cpp.o
+[459/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_pz.cpp.o
+[460/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_disto.cpp.o
+[461/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_sens.cpp.o
+[462/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/xyce_script.cpp.o
+[463/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_sens_ac.cpp.o
+[464/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_sens_xyce.cpp.o
+[465/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_sens_tr_xyce.cpp.o
+[466/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/sp_spectrum.cpp.o
+[467/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/S4Q_V.cpp.o
+[468/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/S4Q_Ieqndef.cpp.o
+[469/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/S4Q_I.cpp.o
+[470/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/S4Q_S.cpp.o
+[471/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/S4Q_W.cpp.o
+[472/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/SDTF.cpp.o
+[473/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/XAPWL.cpp.o
+[474/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/xspicegeneric.cpp.o
+[475/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/spicegeneric.cpp.o
+[476/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/direct/direct_wrap.c.o
+[477/862] Building CXX object qucs/spicecomponents/CMakeFiles/spicecomponents.dir/spicelibcomp.cpp.o
+[478/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/direct/DIRserial.c.o
+[479/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/direct/DIRsubrout.c.o
+[480/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/cdirect/cdirect.c.o
+[481/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/cdirect/hybrid.c.o
+[482/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/praxis/praxis.c.o
+[483/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/crs/crs.c.o
+[484/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/mlsl/mlsl.c.o
+[485/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/mma/mma.c.o
+[486/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/mma/ccsa_quadratic.c.o
+[487/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/cobyla/cobyla.c.o
+[488/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/newuoa/newuoa.c.o
+[489/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/neldermead/nldrmd.c.o
+[490/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/neldermead/sbplx.c.o
+[491/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/auglag/auglag.c.o
+[492/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/bobyqa/bobyqa.c.o
+[493/862] Linking CXX static library qucs/spicecomponents/libspicecomponents.a
+[494/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/slsqp/slsqp.c.o
+[495/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/isres/isres.c.o
+[496/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/esch/esch.c.o
+[497/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/api/options.c.o
+[498/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/api/general.c.o
+[499/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/api/optimize.c.o
+[500/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/api/deprecated.c.o
+[501/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/api/f77api.c.o
+[502/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/mt19937ar.c.o
+[503/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/sobolseq.c.o
+[504/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/timer.c.o
+[505/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/stop.c.o
+[506/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/redblack.c.o
+[507/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/qsort_r.c.o
+[508/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/util/rescale.c.o
+[509/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/luksan/plis.c.o
+[510/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/luksan/pnet.c.o
+[511/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/luksan/plip.c.o
+[512/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/luksan/mssubs.c.o
+[513/862] Building C object _deps/nlopt-build/CMakeFiles/nlopt.dir/src/algs/luksan/pssubs.c.o
+[514/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithm.cpp.o
+[515/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/islands/fork_island.cpp.o
+[516/862] Linking C static library _deps/nlopt-build/libnlopt.a
+[517/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/population.cpp.o
+[518/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problem.cpp.o
+[519/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/bfe.cpp.o
+[520/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/io.cpp.o
+[521/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/island.cpp.o
+[522/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/archipelago.cpp.o
+[523/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/rng.cpp.o
+[524/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/threading.cpp.o
+[525/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/r_policy.cpp.o
+[526/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/topology.cpp.o
+[527/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/s_policy.cpp.o
+[528/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/null_problem.cpp.o
+[529/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/cec2006.cpp.o
+[530/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/cec2009.cpp.o
+[531/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/schwefel.cpp.o
+[532/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/rosenbrock.cpp.o
+[533/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/hock_schittkowski_71.cpp.o
+[534/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/inventory.cpp.o
+[535/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/zdt.cpp.o
+[536/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/dtlz.cpp.o
+[537/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/unconstrain.cpp.o
+[538/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/translate.cpp.o
+[539/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/decompose.cpp.o
+[540/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/golomb_ruler.cpp.o
+[541/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/lennard_jones.cpp.o
+[542/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/ackley.cpp.o
+[543/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/griewank.cpp.o
+[544/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/rastrigin.cpp.o
+[545/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/minlp_rastrigin.cpp.o
+[546/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/luksan_vlcek1.cpp.o
+[547/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/wfg.cpp.o
+[548/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/cec2013.cpp.o
+[549/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/cec2014.cpp.o
+[550/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/cec2013_data.cpp.o
+[551/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/null_algorithm.cpp.o
+[552/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/de.cpp.o
+[553/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/pso.cpp.o
+[554/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/not_population_based.cpp.o
+[555/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/compass_search.cpp.o
+[556/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/mbh.cpp.o
+[557/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/cstrs_self_adaptive.cpp.o
+[558/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/pso_gen.cpp.o
+[559/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/problems/cec2014_data.cpp.o
+[560/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/sade.cpp.o
+[561/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/ihs.cpp.o
+[562/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/bee_colony.cpp.o
+[563/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/sea.cpp.o
+[564/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/sga.cpp.o
+[565/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/simulated_annealing.cpp.o
+[566/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/moead.cpp.o
+[567/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/moead_gen.cpp.o
+[568/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/nsga3.cpp.o
+[569/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/nsga2.cpp.o
+[570/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/gaco.cpp.o
+[571/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/gwo.cpp.o
+[572/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/de1220.cpp.o
+[573/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/islands/thread_island.cpp.o
+[574/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/maco.cpp.o
+[575/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/algorithms/nspso.cpp.o
+[576/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/batch_evaluators/default_bfe.cpp.o
+[577/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/batch_evaluators/member_bfe.cpp.o
+[578/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/batch_evaluators/thread_bfe.cpp.o
+[579/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/topologies/unconnected.cpp.o
+[580/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/topologies/base_bgl_topology.cpp.o
+[581/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/topologies/fully_connected.cpp.o
+[582/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/r_policies/fair_replace.cpp.o
+[583/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/topologies/free_form.cpp.o
+[584/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/topologies/ring.cpp.o
+[585/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/constrained.cpp.o
+[586/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/s_policies/select_best.cpp.o
+[587/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/discrepancy.cpp.o
+[588/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/generic.cpp.o
+[589/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/genetic_operators.cpp.o
+[590/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/multi_objective.cpp.o
+[591/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hv_algos/hv_algorithm.cpp.o
+[592/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hypervolume.cpp.o
+[593/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hv_algos/hv_bf_approx.cpp.o
+[594/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hv_algos/hv_bf_fpras.cpp.o
+[595/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hv_algos/hv_hv2d.cpp.o
+[596/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hv_algos/hv_hv3d.cpp.o
+[597/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/utils/hv_algos/hv_hvwfg.cpp.o
+[598/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/base_sr_policy.cpp.o
+[599/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/bfe_impl.cpp.o
+[600/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/nsga3_impl.cpp.o
+[601/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/task_queue.cpp.o
+[602/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/reference_point.cpp.o
+[603/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/prime_numbers.cpp.o
+[604/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/type_name.cpp.o
+[605/862] Building CXX object _deps/pagmo_source-build/CMakeFiles/pagmo.dir/src/detail/gte_getter.cpp.o
+[606/862] Generating moc_qucsactivefilter.cpp
+[607/862] Generating moc_transferfuncdialog.cpp
+[608/862] Generating moc_helpdialog.cpp
+[609/862] Generating moc_qucsattenuator.cpp
+[610/862] Generating qrc_qucsactivefilter.cpp
+[611/862] Generating qrc_qucsattenuator.cpp
+[612/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/filter.cpp.o
+[613/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/mfbfilter.cpp.o
+[614/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/main.cpp.o
+[615/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/qf_poly.cpp.o
+[616/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/sallenkey.cpp.o
+[617/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/schcauer.cpp.o
+[618/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/helpdialog.cpp.o
+[619/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/transferfuncdialog.cpp.o
+[620/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/moc_transferfuncdialog.cpp.o
+[621/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/qucsactivefilter.cpp.o
+[622/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/moc_helpdialog.cpp.o
+[623/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/moc_qucsactivefilter.cpp.o
+[624/862] Building CXX object qucs-attenuator/CMakeFiles/qucs-sattenuator.dir/attenuatorfunc.cpp.o
+[625/862] Building CXX object qucs-attenuator/CMakeFiles/qucs-sattenuator.dir/main.cpp.o
+[626/862] Building CXX object qucs-attenuator/CMakeFiles/qucs-sattenuator.dir/qucsattenuator.cpp.o
+[627/862] Building CXX object qucs-attenuator/CMakeFiles/qucs-sattenuator.dir/moc_qucsattenuator.cpp.o
+[628/862] Building CXX object qucs-activefilter/CMakeFiles/qucs-sactivefilter.dir/qrc_qucsactivefilter.cpp.o
+[629/862] Building CXX object qucs-attenuator/CMakeFiles/qucs-sattenuator.dir/qrc_qucsattenuator.cpp.o
+[630/862] Linking CXX shared library _deps/pagmo_source-build/libpagmo.so.9.0
+[631/862] Creating library symlink _deps/pagmo_source-build/libpagmo.so.9 _deps/pagmo_source-build/libpagmo.so
+[632/862] Automatic MOC for target qucs_altawr_bridge
+[633/862] Linking CXX executable qucs-activefilter/qucs-sactivefilter
+[634/862] Linking CXX executable qucs-attenuator/qucs-sattenuator
+[635/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs_altawr_bridge_autogen/mocs_compilation.cpp.o
+[636/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-bridge.cpp.o
+[637/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-canonical.cpp.o
+[638/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-export.cpp.o
+[639/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-goalvis.cpp.o
+[640/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-monitor.cpp.o
+[641/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-optsetup.cpp.o
+[642/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-project.cpp.o
+[643/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-projecttree.cpp.o
+[644/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-resultplot.cpp.o
+[645/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-runopt.cpp.o
+[646/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-rundialog.cpp.o
+[647/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/qucs/qucs-altawr-runsettings.cpp.o
+[648/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/core/ast.cpp.o
+[649/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/core/circuit.cpp.o
+[650/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/core/qucs_s_importer.cpp.o
+[651/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/core/canonical_json_importer.cpp.o
+[652/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/optimizer/objective.cpp.o
+[653/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/optimizer/optimization.cpp.o
+[654/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/optimizer/parallel_executor.cpp.o
+[655/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/optimizer/detail/jsonl.cpp.o
+[656/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/optimizer/multistart.cpp.o
+[657/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/evaluation.cpp.o
+[658/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/detail/mna.cpp.o
+[659/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/detail/solver_backend.cpp.o
+[660/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/ideal_rlc.cpp.o
+[661/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/awr_closed_form.cpp.o
+[662/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/mlin.cpp.o
+[663/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/mlin_awr_model.cpp.o
+[664/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/mlin_geometry.cpp.o
+[665/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/hybrid.cpp.o
+[666/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/emp_patcher/emp_patcher.cpp.o
+[667/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/tools/e2e_core.cpp.o
+[668/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/tools/opt_checkpoint.cpp.o
+[669/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/history/history_db.cpp.o
+[670/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/history/run_writer.cpp.o
+[671/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/history/jsonl_import.cpp.o
+[672/862] Building C object CMakeFiles/qucs_altawr_bridge.dir/altawr/vendor/source/sqlite-3.45.1/sqlite3.c.o
+[673/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/remote/socket.cpp.o
+[674/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/remote/protocol.cpp.o
+[675/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/remote/circuit_codec.cpp.o
+[676/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/remote/remote_backend.cpp.o
+[677/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/engine/detail/solver_eigen.cpp.o
+[678/862] Building CXX object CMakeFiles/altawr_bridge_test.dir/test/altawr/altawr_bridge_test.cpp.o
+[679/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/core/awr_netlist_importer.cpp.o
+[680/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/test/altawr/altawr_opt_e2e_test.cpp.o
+[681/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/optimizer/objective.cpp.o
+[682/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/core/canonical_json_importer.cpp.o
+[683/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/optimizer/parallel_executor.cpp.o
+[684/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/optimizer/detail/jsonl.cpp.o
+[685/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/optimizer/optimization.cpp.o
+[686/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/evaluation.cpp.o
+[687/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/detail/mna.cpp.o
+[688/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/ideal_rlc.cpp.o
+[689/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/awr_closed_form.cpp.o
+[690/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/mlin.cpp.o
+[691/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/mlin_awr_model.cpp.o
+[692/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/mlin_geometry.cpp.o
+[693/862] Building CXX object CMakeFiles/altawr_opt_e2e_test.dir/altawr/src/engine/hybrid.cpp.o
+[694/862] Generating moc_helpdialog.cpp
+[695/862] Building CXX object CMakeFiles/altawr_export_test.dir/test/altawr/altawr_export_test.cpp.o
+[696/862] Generating qrc_qucsfilter.cpp
+[697/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/c_microstrip.cpp.o
+[698/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/coax.cpp.o
+[699/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/coplanar.cpp.o
+[700/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/microstrip.cpp.o
+[701/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/rectwaveguide.cpp.o
+[702/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/transline.cpp.o
+[703/862] Building CXX object qucs-transcalc/CMakeFiles/transcalc.dir/stripline.cpp.o
+[704/862] Linking CXX static library qucs-transcalc/libtranscalc.a
+[705/862] Generating moc_qucsfilter.cpp
+[706/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/cline_filter.cpp.o
+[707/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/eqn_filter.cpp.o
+[708/862] Generating moc_helpdialog.cpp
+[709/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/filter.cpp.o
+[710/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/helpdialog.cpp.o
+[711/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/line_filter.cpp.o
+[712/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/lc_filter.cpp.o
+[713/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/qf_cauer.cpp.o
+[714/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/main.cpp.o
+[715/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/qf_poly.cpp.o
+[716/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/qf_filter.cpp.o
+[717/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/stepz_filter.cpp.o
+[718/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/qucsfilter.cpp.o
+[719/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/tl_filter.cpp.o
+[720/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/quarterwave_filter.cpp.o
+[721/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/moc_helpdialog.cpp.o
+[722/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/moc_qucsfilter.cpp.o
+[723/862] Building CXX object qucs-filter/CMakeFiles/qucs-sfilter.dir/qrc_qucsfilter.cpp.o
+[724/862] Generating moc_optionsdialog.cpp
+[725/862] Generating moc_qucstrans.cpp
+[726/862] Generating qrc_qucstrans_.cpp
+[727/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/helpdialog.cpp.o
+[728/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/main.cpp.o
+[729/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/optionsdialog.cpp.o
+[730/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/qucstrans.cpp.o
+[731/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/moc_helpdialog.cpp.o
+[732/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/moc_optionsdialog.cpp.o
+[733/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/moc_qucstrans.cpp.o
+[734/862] Building CXX object qucs-transcalc/CMakeFiles/qucs-strans.dir/qrc_qucstrans_.cpp.o
+[735/862] Linking CXX executable qucs-filter/qucs-sfilter
+[736/862] Generating moc_qucspowercombiningtool.cpp
+[737/862] Linking CXX executable qucs-transcalc/qucs-strans
+[738/862] Generating qucs_ar.qm
+Updating '/out/build/translations/qucs_ar.qm'...
+    Generated 1682 translation(s) (1640 finished and 42 unfinished)
+    Ignored 1384 untranslated source text(s)
+[739/862] Generating qucs_ca.qm
+Updating '/out/build/translations/qucs_ca.qm'...
+    Generated 1688 translation(s) (1639 finished and 49 unfinished)
+    Ignored 1378 untranslated source text(s)
+[740/862] Generating qucs_cs.qm
+Updating '/out/build/translations/qucs_cs.qm'...
+    Generated 1478 translation(s) (1451 finished and 27 unfinished)
+    Ignored 1588 untranslated source text(s)
+[741/862] Generating qucs_de.qm
+Updating '/out/build/translations/qucs_de.qm'...
+    Generated 1150 translation(s) (1108 finished and 42 unfinished)
+    Ignored 1916 untranslated source text(s)
+[742/862] Generating qrc_qucspowercombining.cpp
+[743/862] Generating qucs_en.qm
+Updating '/out/build/translations/qucs_en.qm'...
+    Generated 0 translation(s) (0 finished and 0 unfinished)
+    Ignored 3066 untranslated source text(s)
+[744/862] Building CXX object qucs-powercombining/CMakeFiles/qucs-spowercombining.dir/qucspowercombiningtool.cpp.o
+[745/862] Building CXX object qucs-powercombining/CMakeFiles/qucs-spowercombining.dir/main.cpp.o
+[746/862] Building CXX object qucs-powercombining/CMakeFiles/qucs-spowercombining.dir/moc_qucspowercombiningtool.cpp.o
+[747/862] Generating qucs_es.qm
+Updating '/out/build/translations/qucs_es.qm'...
+    Generated 1723 translation(s) (1674 finished and 49 unfinished)
+    Ignored 1343 untranslated source text(s)
+[748/862] Generating qucs_fr.qm
+Updating '/out/build/translations/qucs_fr.qm'...
+    Generated 1603 translation(s) (1561 finished and 42 unfinished)
+    Ignored 1463 untranslated source text(s)
+[749/862] Building CXX object qucs-powercombining/CMakeFiles/qucs-spowercombining.dir/qrc_qucspowercombining.cpp.o
+[750/862] Generating qucs_he.qm
+Updating '/out/build/translations/qucs_he.qm'...
+    Generated 697 translation(s) (666 finished and 31 unfinished)
+    Ignored 2369 untranslated source text(s)
+[751/862] Generating qucs_hu.qm
+Updating '/out/build/translations/qucs_hu.qm'...
+    Generated 1356 translation(s) (1308 finished and 48 unfinished)
+    Ignored 1710 untranslated source text(s)
+[752/862] Generating qucs_it.qm
+Updating '/out/build/translations/qucs_it.qm'...
+    Generated 2619 translation(s) (2617 finished and 2 unfinished)
+    Ignored 869 untranslated source text(s)
+[753/862] Generating qucs_ja.qm
+Updating '/out/build/translations/qucs_ja.qm'...
+    Generated 1642 translation(s) (1595 finished and 47 unfinished)
+    Ignored 1424 untranslated source text(s)
+[754/862] Generating qucs_kk.qm
+Updating '/out/build/translations/qucs_kk.qm'...
+    Generated 1859 translation(s) (1816 finished and 43 unfinished)
+    Ignored 1207 untranslated source text(s)
+[755/862] Generating qucs_pl.qm
+Updating '/out/build/translations/qucs_pl.qm'...
+    Generated 1488 translation(s) (1442 finished and 46 unfinished)
+    Ignored 1578 untranslated source text(s)
+[756/862] Generating qucs_pt_BR.qm
+Updating '/out/build/translations/qucs_pt_BR.qm'...
+    Generated 1644 translation(s) (1592 finished and 52 unfinished)
+    Ignored 1422 untranslated source text(s)
+[757/862] Generating qucs_pt_PT.qm
+Updating '/out/build/translations/qucs_pt_PT.qm'...
+    Generated 1336 translation(s) (1287 finished and 49 unfinished)
+    Ignored 1730 untranslated source text(s)
+[758/862] Generating qucs_ro.qm
+Updating '/out/build/translations/qucs_ro.qm'...
+    Generated 644 translation(s) (616 finished and 28 unfinished)
+    Ignored 2422 untranslated source text(s)
+[759/862] Building CXX object CMakeFiles/qucs_altawr_bridge.dir/altawr/src/core/expression.cpp.o
+[760/862] Generating qucs_ru.qm
+Updating '/out/build/translations/qucs_ru.qm'...
+    Generated 3217 translation(s) (3058 finished and 159 unfinished)
+    Ignored 4 untranslated source text(s)
+[761/862] Generating qucs_sv.qm
+Updating '/out/build/translations/qucs_sv.qm'...
+    Generated 1237 translation(s) (1195 finished and 42 unfinished)
+    Ignored 1829 untranslated source text(s)
+[762/862] Generating qucs_tr.qm
+Updating '/out/build/translations/qucs_tr.qm'...
+    Generated 3003 translation(s) (2996 finished and 7 unfinished)
+    Ignored 63 untranslated source text(s)
+[763/862] Generating qucs_uk.qm
+Updating '/out/build/translations/qucs_uk.qm'...
+    Generated 1587 translation(s) (1538 finished and 49 unfinished)
+    Ignored 1479 untranslated source text(s)
+[764/862] Generating qucs_zh_CN.qm
+Updating '/out/build/translations/qucs_zh_CN.qm'...
+    Generated 2702 translation(s) (2669 finished and 33 unfinished)
+    Ignored 364 untranslated source text(s)
+[765/862] Linking CXX executable qucs-powercombining/qucs-spowercombining
+[766/862] Linking CXX static library libqucs_altawr_bridge.a
+[767/862] Linking CXX executable altawr_bridge_test
+[768/862] Linking CXX executable altawr_opt_e2e_test
+[769/862] Linking CXX executable altawr_export_test
+[770/862] Automatic MOC for target altawr_qtcharts_test
+[771/862] Automatic MOC and UIC for target qucs-s
+[772/862] Automatic MOC for target altawr_runopt_test
+[773/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/altawr_qtcharts_test_autogen/mocs_compilation.cpp.o
+[774/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-resultview.cpp.o
+[775/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/test/altawr/altawr_qtcharts_test.cpp.o
+[776/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-monitordialog.cpp.o
+[777/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-chartview.cpp.o
+[778/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-plotwidgets.cpp.o
+[779/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-chartpanels.cpp.o
+[780/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-resultchart.cpp.o
+[781/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/qucs-altawr-monitorchart.cpp.o
+[782/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/diagrams/graph.cpp.o
+[783/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/diagrams/rectdiagram.cpp.o
+[784/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/diagrams/marker.cpp.o
+[785/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/element.cpp.o
+[786/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/mnemo.cpp.o
+[787/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/diagrams/diagram.cpp.o
+[788/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/altawr_runopt_test_autogen/mocs_compilation.cpp.o
+[789/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/qucs/misc.cpp.o
+[790/862] Building CXX object CMakeFiles/altawr_qtcharts_test.dir/test/altawr/altawr_runopt_stubs.cpp.o
+[791/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-resultview.cpp.o
+[792/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-monitordialog.cpp.o
+[793/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-plotwidgets.cpp.o
+[794/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/diagrams/graph.cpp.o
+[795/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/diagrams/rectdiagram.cpp.o
+[796/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/diagrams/diagram.cpp.o
+[797/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/element.cpp.o
+[798/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/diagrams/marker.cpp.o
+[799/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/mnemo.cpp.o
+[800/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/misc.cpp.o
+[801/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_stubs.cpp.o
+[802/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-chartview.cpp.o
+[803/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-chartpanels.cpp.o
+[804/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-resultchart.cpp.o
+[805/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/qucs/qucs-altawr-monitorchart.cpp.o
+[806/862] Generating moc_octave_window.cpp
+[807/862] Generating moc_qucs.cpp
+[808/862] Generating moc_schematic.cpp
+[809/862] Generating moc_textdoc.cpp
+[810/862] Generating moc_messagedock.cpp
+[811/862] Linking CXX executable altawr_qtcharts_test
+[812/862] Generating moc_projectView.cpp
+[813/862] Generating moc_symbolwidget.cpp
+[814/862] Generating qrc_qucs.cpp
+[815/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/element.cpp.o
+[816/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-s_autogen/mocs_compilation.cpp.o
+[817/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/octave_window.cpp.o
+[818/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucsdoc.cpp.o
+[819/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/textdoc.cpp.o
+[820/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/main.cpp.o
+[821/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/schematic.cpp.o
+[822/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/mnemo.cpp.o
+[823/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/healer.cpp.o
+[824/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/module.cpp.o
+[825/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/schematic_element.cpp.o
+[826/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/wire.cpp.o
+[827/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/schematic_render.cpp.o
+[828/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/mouseactions.cpp.o
+[829/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs_actions.cpp.o
+[830/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/schematic_file.cpp.o
+[831/862] Building CXX object CMakeFiles/altawr_runopt_test.dir/test/altawr/altawr_runopt_test.cpp.o
+[832/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/wirelabel.cpp.o
+[833/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/node.cpp.o
+[834/862] Linking CXX executable altawr_runopt_test
+[835/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs_init.cpp.o
+[836/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/syntax.cpp.o
+[837/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/messagedock.cpp.o
+[838/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/settings.cpp.o
+[839/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/misc.cpp.o
+[840/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/imagewriter.cpp.o
+[841/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/printerwriter.cpp.o
+[842/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/projectView.cpp.o
+[843/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/symbolwidget.cpp.o
+[844/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/wire_planner.cpp.o
+[845/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_octave_window.cpp.o
+[846/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucsshortcutmanager.cpp.o
+[847/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_qucs.cpp.o
+[848/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_textdoc.cpp.o
+[849/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_schematic.cpp.o
+[850/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_messagedock.cpp.o
+[851/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_projectView.cpp.o
+[852/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qrc_qucs.cpp.o
+[853/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/moc_symbolwidget.cpp.o
+[854/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-resultview.cpp.o
+[855/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs.cpp.o
+[856/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-monitordialog.cpp.o
+[857/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-plotwidgets.cpp.o
+[858/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-chartview.cpp.o
+[859/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-chartpanels.cpp.o
+[860/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-resultchart.cpp.o
+[861/862] Building CXX object qucs/CMakeFiles/qucs-s.dir/qucs-altawr-monitorchart.cpp.o
+[862/862] Linking CXX executable qucs/qucs-s
+Internal ctest changing into directory: /out/build
+Test project /out/build
+    Start 1: altawr_bridge_test
+1/7 Test #1: altawr_bridge_test ...............   Passed    0.03 sec
+    Start 2: altawr_opt_e2e_test
+2/7 Test #2: altawr_opt_e2e_test ..............   Passed    0.02 sec
+    Start 3: altawr_runopt_test
+3/7 Test #3: altawr_runopt_test ...............   Passed    0.97 sec
+    Start 4: altawr_export_test
+4/7 Test #4: altawr_export_test ...............   Passed    0.16 sec
+    Start 5: altawr_qtcharts_test
+5/7 Test #5: altawr_qtcharts_test .............   Passed    0.06 sec
+    Start 6: altawr_diagram_marker_test
+6/7 Test #6: altawr_diagram_marker_test .......   Passed    0.06 sec
+    Start 7: GeometryTest
+7/7 Test #7: GeometryTest .....................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 7
+
+Total Test time (real) =   1.31 sec
+[0/1] Install the project...
+-- Install configuration: "Release"
+-- Installing: /out/install/share/qucs-s/examples
+-- Installing: /out/install/share/qucs-s/examples/ngspice
+-- Installing: /out/install/share/qucs-s/examples/ngspice/B-Sources
+-- Installing: /out/install/share/qucs-s/examples/ngspice/B-Sources/B-sources.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/B-Sources/B-source_Tunnel_Diode.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/B-Sources/B-sources_updated.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Power Electronics
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Power Electronics/IRFZ44_switch.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Power Electronics/Full_Wave_Bridge_Rectifier_PS.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Power Electronics/Full_wave.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Power Electronics/LM317_test.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Power Electronics/preregulator.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/XSPICE_CM
+-- Installing: /out/install/share/qucs-s/examples/ngspice/XSPICE_CM/DiodeCap_prj
+-- Installing: /out/install/share/qucs-s/examples/ngspice/XSPICE_CM/DiodeCap_prj/diodecap.mod
+-- Installing: /out/install/share/qucs-s/examples/ngspice/XSPICE_CM/DiodeCap_prj/diodecap.ifs
+-- Installing: /out/install/share/qucs-s/examples/ngspice/XSPICE_CM/testRFind.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/opamp_gyrator.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/DAC_out.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Waveform Generation
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Waveform Generation/Current_Source_Generator.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Waveform Generation/Sawtooth-discreet.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Waveform Generation/sawtooth-3.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Waveform Generation/sawtooth-2.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Waveform Generation/Triangle_Wave_Generator.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/singleOPV.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Audio Amplifiers
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Audio Amplifiers/audio_amp_thd.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Audio Amplifiers/audio_amp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/555timer_osc.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/2N3904_follower.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/chargepump.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Active Filters
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Active Filters/notch.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Active Filters/active_bp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/gain_phase_AC.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/RC_filter_FFT.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/schmitt.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/General Electronics/Test_tran_coup.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/single_phase_transformer.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/fhr01fh.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/XTAL
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/XTAL/quarz.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/XTAL/XTAL.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/XTAL/quarz_test.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/FET noise
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/FET noise/fet.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/FET noise/fet_noise.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/EDD-Q-test.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/diode.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/gyrator.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BJT_TEMPER_swp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BJT_T_swp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BJT_dc.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/CV_curve.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/Tunnel_Diode_EDD.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/charac.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BSIM4
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BSIM4/nmos4p0.mod
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BSIM4/BSIM4_x1_TRAN.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BSIM4/pmos4p0.mod
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BSIM4/BSIM4_inv.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/BSIM4/BSIM4_Ring_Osc.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/Statz_sub_Id_Vg.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/testDCMESFETCL1.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/NE3509.cir
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/Statz_dc_mod.cir
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/testDCIdsVgs.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/testACMESFETCL1.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/NE3509_sub_Id_Vg.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/NE3509_sub.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/MESFETs/Statz_sub.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Devices/diode_dblswp_qucs.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/MagneticCores
+-- Installing: /out/install/share/qucs-s/examples/ngspice/MagneticCores/core_test.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/MagneticCores/core_test_BH.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/NGspice features
+-- Installing: /out/install/share/qucs-s/examples/ngspice/NGspice features/nutmeg_script.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/NGspice features/par_sweep_test.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/NGspice features/sensitivityACandDC.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Digital
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Digital/flip_flops_truth_tables.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Miscellaneous
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Miscellaneous/time_resistor.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Miscellaneous/example_sub_subcircuit.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Miscellaneous/example_subcircuit.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/Miscellaneous/schematic_symbols.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel.va
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel.dat
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel_props.json
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel_symbol.json
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel.sym
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunn.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel_ng.png
+-- Installing: /out/install/share/qucs-s/examples/ngspice/OpenVAF/Tunnel_Ngspice_prj/tunnel_sym.json
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Frequency Multipliers
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Frequency Multipliers/X5_500.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Frequency Multipliers/X2_100_Bipolar.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers/active_mixer.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers/single_balanced_CMOS_TRAN.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers/single_balanced_CMOS_FFT.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers/gilbert.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers/Mixer_FFT.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Mixers/DBM_Mixer.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/s_param_wideband_amp_noise.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/s_param_wideband_amp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Q2N2222A
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Q2N2222A/BJT-swp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Q2N2222A/BJT-four.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Q2N2222A/BJT-noise.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Q2N2222A/BJT.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Distortion simulations
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Distortion simulations/Distortion.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Distortion simulations/Amp_Two_Tone.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/JFET_Cascode.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Tube Amplifiers
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Tube Amplifiers/Tube_amp6V6.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Tube Amplifiers/JCM-800.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/Signetics_NE520.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Amplifiers/selective_amp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/RFLumpComp
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/RFLumpComp/Test_RATF_EquivCircD.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/RFLumpComp/RFLumpedComponents.lib
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/RFLumpComp/Test_chip_res_basic.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/RCL_resonance.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/Comb_Gen.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/Group Delay Simulations
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/Group Delay Simulations/groupdelay_ac.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/Group Delay Simulations/groupdelay_sp.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/Relay.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/LCR-1.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/SmithChartTest.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/stab.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Miscellaneous/giacoletto.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/BJT_Phase_Shift_Osc.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/classic_osci_2.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/lc_osc.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/XTAL_colpitts.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/sym_osci.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/NE555_disc_Oscillator.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/rf_osci.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/colpitts.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Oscillators/colpitts_base.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Power Detector
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Power Detector/VoltageDoubler.sch
+-- Installing: /out/install/share/qucs-s/examples/ngspice/RF/Power Detector/multiplier.sch
+-- Installing: /out/install/share/qucs-s/examples/README
+-- Installing: /out/install/share/qucs-s/examples/symbols
+-- Installing: /out/install/share/qucs-s/examples/symbols/schematic_symbols.sch
+-- Installing: /out/install/share/qucs-s/examples/symbols/symbols_blank.sch
+-- Installing: /out/install/share/qucs-s/examples/symbols/symbols_optos.sch
+-- Installing: /out/install/share/qucs-s/examples/symbols/symbols_transformers.sch
+-- Installing: /out/install/share/qucs-s/examples/Postprocessing
+-- Installing: /out/install/share/qucs-s/examples/Postprocessing/ExternalPostprocessing_prj
+-- Installing: /out/install/share/qucs-s/examples/Postprocessing/ExternalPostprocessing_prj/OctavePlot.m
+-- Installing: /out/install/share/qucs-s/examples/Postprocessing/ExternalPostprocessing_prj/LPF.sch
+-- Installing: /out/install/share/qucs-s/examples/Postprocessing/ExternalPostprocessing_prj/PythonPlot.py
+-- Installing: /out/install/share/qucs-s/examples/Postprocessing/ExternalPostprocessing_prj/parse_qucs_dat.m
+-- Installing: /out/install/share/qucs-s/examples/external_interface
+-- Installing: /out/install/share/qucs-s/examples/external_interface/m-interface
+-- Installing: /out/install/share/qucs-s/examples/external_interface/m-interface/asynchronous_boost_converter_example.m
+-- Installing: /out/install/share/qucs-s/examples/external_interface/m-interface/boostconverter.net
+-- Installing: /out/install/share/qucs-s/examples/external_interface/m-interface/synchronous_boost_converter_example.m
+-- Installing: /out/install/share/qucs-s/examples/external_interface/m-interface/example_probe_and_subcircuit_access_async.m
+-- Installing: /out/install/share/qucs-s/examples/external_interface/m-interface/example_ecvs.m
+-- Installing: /out/install/share/qucs-s/examples/external_interface/cpp-interface
+-- Installing: /out/install/share/qucs-s/examples/external_interface/cpp-interface/boostconverter.net
+-- Installing: /out/install/share/qucs-s/examples/external_interface/cpp-interface/qucs_cpp_interface_example.cbp
+-- Installing: /out/install/share/qucs-s/examples/external_interface/cpp-interface/main.cpp
+-- Installing: /out/install/share/qucs-s/examples/external_interface/probe_and_subcircuit
+-- Installing: /out/install/share/qucs-s/examples/external_interface/probe_and_subcircuit/example_sub_subcircuit.sch
+-- Installing: /out/install/share/qucs-s/examples/external_interface/probe_and_subcircuit/example_probe_and_subcircuit.sch
+-- Installing: /out/install/share/qucs-s/examples/external_interface/probe_and_subcircuit/example_subcircuit.sch
+-- Installing: /out/install/share/qucs-s/examples/external_interface/example_probe_and_subcircuit_access.net
+-- Installing: /out/install/share/qucs-s/examples/external_interface/example_ecvs.net
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/AC_Passive_analysis.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/Pwr-Amp_wingspread_analysis.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/PwrAmpTHD.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/Monte_Carlo.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/genericopa.cir
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/AC_TRAN_OpAmp.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/S-parameter_active_analysis.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/AC_TRAN_FOUR_OpAmp.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/TRAN_FOUR_OpAmp.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/genericopa_sub.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/Pass_Parameters_Subcircuit.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/TRAN_FFT_OpAmp.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/Pwr-Amp_DC_analysis.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/S-parameter_passive_analysis.sch
+-- Installing: /out/install/share/qucs-s/examples/templates_ngspice/AC_TRAN_Active_Filter_analysis.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce
+-- Installing: /out/install/share/qucs-s/examples/xyce/XyceDigital
+-- Installing: /out/install/share/qucs-s/examples/xyce/XyceDigital/testCombLogic1.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/XyceDigital/testNAND2.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/XyceDigital/testPATGENX1.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/XyceDigital/testCombLogic2.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/XyceDigital/testPATGENX4.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/s_param_wideband_amp.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/sensitivityTRAN.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/hb-test.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce2ToneTest_mod.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/s_param_lc_filter.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce2ToneTest.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/10-ActiveBesselFilter
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/10-ActiveBesselFilter/Bessel7.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/10-ActiveBesselFilter/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/10-ActiveBesselFilter/Bessel5.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/10-ActiveBesselFilter/Bessel10.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/10-ActiveBesselFilter/Bessel9.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/06-QuartzCrystal
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/06-QuartzCrystal/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/06-QuartzCrystal/quarz.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/06-QuartzCrystal/quarz_test.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/tline-sparam-ac.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/mrf501-sparam-ac.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/mrf501-sparam.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/sparam.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/MRF501.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/tline-sparam.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/RCBlock.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/11-SParameters/sparams-ts1-3port.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/README.txt
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/08-OctaveScripting
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/08-OctaveScripting/plotFD2V.m
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/08-OctaveScripting/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/08-OctaveScripting/testTwoStageBJT.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/08-OctaveScripting/plotCartesian2D2V.m
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/08-OctaveScripting/testTwoStageBJT.m
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/01-SuperSimpleDC
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/01-SuperSimpleDC/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/01-SuperSimpleDC/export.png
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/01-SuperSimpleDC/SuperSimpleDC.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/04-CommonEmitter_subcircuited
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/04-CommonEmitter_subcircuited/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/04-CommonEmitter_subcircuited/CommonEmitter_subcircuited.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/04-CommonEmitter_subcircuited/CommonEmitter_Driver.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/03-CommonEmitter_flat
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/03-CommonEmitter_flat/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/03-CommonEmitter_flat/CommonEmitter_flat.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/05-NonlinearResistor
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/05-NonlinearResistor/NLR_test.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/05-NonlinearResistor/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/05-NonlinearResistor/NLR_subc.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/07-DiodePDE
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/07-DiodePDE/diodepde.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/07-DiodePDE/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/09-Lorenz
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/09-Lorenz/lorenz.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/09-Lorenz/user_lib
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/09-Lorenz/user_lib/LT1057.lib
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/09-Lorenz/user_lib/AD633_JT.lib
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/09-Lorenz/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/02-DiodeClipper
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/02-DiodeClipper/README.md
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/02-DiodeClipper/DiodeClipper_DC.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/Xyce_Examples/02-DiodeClipper/DiodeClipper_transient.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/BJT_DC_xyce.sch
+-- Installing: /out/install/share/qucs-s/examples/xyce/sensitivityDC.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/buckboost.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/supply.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/boostconverter.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/buckconverter.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/fullwaverectifier_2.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/preregulator.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Power Electronics/fullwaverectifier_1.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/diff1.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/opamp_gyrator.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/time_resistor.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Active filters
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Active filters/notch.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Active filters/active_bp.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Active filters/active_lp.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Comb_Gen.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/singleOPV.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/gyrator.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/bridge.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/gain.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/chargepump.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Waveform generation
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Waveform generation/sawtooth-discreet.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Waveform generation/sawtooth-1.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Waveform generation/sawtooth-3.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Waveform generation/sawtooth-2.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/Waveform generation/Puls3b.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/General Electronics/schmitt.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/triode.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/rgummel.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/fhr01fh.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/FET noise
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/FET noise/fet.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/FET noise/fet_noise.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/flicker.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/fgummel.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/shot.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/pentode.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/Devices/BJT_T_swp_qucs.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/filter_optimization.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/BPF
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/BPF/BPF_1550_edge_cpld.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/BPF/BPF_2000_Co-ax.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/BPF/bpf_10Ghz.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/LPF_1000_Radial-Stub.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/LPF-Balun3.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/IdealBalun.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/LPF_1000_Coplanar.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/LPF_1250_Elliptical.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/chebyshev1_5th.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/LPF-Balun2.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Filters/LPF/elliptic_5th.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Power combiners
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Power combiners/wilkinson.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Power Detectors
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Power Detectors/multiplier.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Frequency Multipliers
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Frequency Multipliers/X5_500.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Frequency Multipliers/X2_100_Bipolar.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Transmission Lines
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Transmission Lines/microstrip.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Mixers
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Mixers/active_mixer.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Mixers/gilbert.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Mixers/single_balanced.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Mixers/mixer.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers/Distortion Simulation
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers/Distortion Simulation/Amp_Two_Tone.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers/stab.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers/bbv.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers/selective_amp.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Amplifiers/Amp_Baseband_Low-noise.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Couplers
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Couplers/mscoupler.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/diode_hb.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/IdealBalun.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/resonance.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/Group Delay
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/Group Delay/groupdelay_ac.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/Group Delay/groupdelay_sp.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/SmithChartTest.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/charac.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/giacoletto.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Miscellaneous/swr_meter.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/VCO_100.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/lc_osc.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/sym_osci.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/rf_osci.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/colpitts.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/lf_osci.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/colpitts_base.sch
+-- Installing: /out/install/share/qucs-s/examples/qucsator/RF/Oscillators/classic_osci.sch
+-- Installing: /out/install/share/metainfo/io.github.ra3xdh.qucs_s.metainfo.xml
+-- Installing: /out/install/share/icons/hicolor/16x16/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/22x22/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/32x32/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/48x48/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/64x64/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/128x128/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/256x256/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/512x512/apps/qucs-s.png
+-- Installing: /out/install/share/icons/hicolor/scalable/apps/qucs-s.svg
+-- Installing: /out/install/share/applications/qucs-s.desktop
+-- Installing: /out/install/bin/qucs-s
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-s" to ""
+-- Installing: /out/install/share/man/man1/qucs-s.1
+-- Installing: /out/install/bin/qucs_run_hdl
+-- Installing: /out/install/bin/qucs_run_verilog
+-- Installing: /out/install/bin/qucs_mkdigilib
+-- Installing: /out/install/share/qucs-s/octave/getQucsVariable.m
+-- Installing: /out/install/share/qucs-s/octave/plotCartesian2D.m
+-- Installing: /out/install/share/qucs-s/octave/plotFFT2V.m
+-- Installing: /out/install/share/qucs-s/octave/loadQucsDataSet.m
+-- Installing: /out/install/share/qucs-s/octave/plotCartesian2D2V.m
+-- Installing: /out/install/share/qucs-s/octave/plotTimeFFT.m
+-- Installing: /out/install/share/qucs-s/octave/loadQucsVariable.m
+-- Installing: /out/install/share/qucs-s/octave/plotFFT.m
+-- Installing: /out/install/share/qucs-s/octave/showQucsDataSet.m
+-- Installing: /out/install/share/qucs-s/python/parse_result.py
+-- Installing: /out/install/share/qucs-s/python/parse_result_example.py
+-- Installing: /out/install/share/qucs-s/python/rc_ac_sweep.dat
+-- Installing: /out/install/share/qucs-s/python/rc_ac_sweep.net
+-- Installing: /out/install/share/qucs-s/xspice_cmlib/cmlib.linux.rules.mk
+-- Installing: /out/install/share/qucs-s/xspice_cmlib/cmlib.mingw32.rules.mk
+-- Installing: /out/install/share/qucs-s/xspice_cmlib/include
+-- Installing: /out/install/share/qucs-s/xspice_cmlib/include/xspice_mathfunc.h
+-- Installing: /out/install/share/qucs-s/xspice_cmlib/include/ngspice_mathfunc.inc
+-- Installing: /out/install/lib/pkgconfig/nlopt.pc
+-- Installing: /out/install/include/nlopt.h
+-- Installing: /out/install/include/nlopt.hpp
+-- Installing: /out/install/lib/libnlopt.a
+-- Installing: /out/install/share/man/man3/nlopt.3
+-- Installing: /out/install/share/man/man3/nlopt_minimize.3
+-- Installing: /out/install/share/man/man3/nlopt_minimize_constrained.3
+-- Installing: /out/install/lib/cmake/nlopt/NLoptLibraryDepends.cmake
+-- Installing: /out/install/lib/cmake/nlopt/NLoptLibraryDepends-release.cmake
+-- Installing: /out/install/lib/cmake/nlopt/NLoptConfig.cmake
+-- Installing: /out/install/lib/cmake/nlopt/NLoptConfigVersion.cmake
+-- Up-to-date: /out/install/include
+-- Installing: /out/install/include/pagmo
+-- Installing: /out/install/include/pagmo/algorithm.hpp
+-- Installing: /out/install/include/pagmo/algorithms
+-- Installing: /out/install/include/pagmo/algorithms/bee_colony.hpp
+-- Installing: /out/install/include/pagmo/algorithms/cmaes.hpp
+-- Installing: /out/install/include/pagmo/algorithms/compass_search.hpp
+-- Installing: /out/install/include/pagmo/algorithms/cstrs_self_adaptive.hpp
+-- Installing: /out/install/include/pagmo/algorithms/de.hpp
+-- Installing: /out/install/include/pagmo/algorithms/de1220.hpp
+-- Installing: /out/install/include/pagmo/algorithms/gaco.hpp
+-- Installing: /out/install/include/pagmo/algorithms/gwo.hpp
+-- Installing: /out/install/include/pagmo/algorithms/ihs.hpp
+-- Installing: /out/install/include/pagmo/algorithms/ipopt.hpp
+-- Installing: /out/install/include/pagmo/algorithms/maco.hpp
+-- Installing: /out/install/include/pagmo/algorithms/mbh.hpp
+-- Installing: /out/install/include/pagmo/algorithms/moead.hpp
+-- Installing: /out/install/include/pagmo/algorithms/moead_gen.hpp
+-- Installing: /out/install/include/pagmo/algorithms/nlopt.hpp
+-- Installing: /out/install/include/pagmo/algorithms/not_population_based.hpp
+-- Installing: /out/install/include/pagmo/algorithms/nsga2.hpp
+-- Installing: /out/install/include/pagmo/algorithms/nsga3.hpp
+-- Installing: /out/install/include/pagmo/algorithms/nspso.hpp
+-- Installing: /out/install/include/pagmo/algorithms/null_algorithm.hpp
+-- Installing: /out/install/include/pagmo/algorithms/pso.hpp
+-- Installing: /out/install/include/pagmo/algorithms/pso_gen.hpp
+-- Installing: /out/install/include/pagmo/algorithms/sade.hpp
+-- Installing: /out/install/include/pagmo/algorithms/sea.hpp
+-- Installing: /out/install/include/pagmo/algorithms/sga.hpp
+-- Installing: /out/install/include/pagmo/algorithms/simulated_annealing.hpp
+-- Installing: /out/install/include/pagmo/algorithms/xnes.hpp
+-- Installing: /out/install/include/pagmo/archipelago.hpp
+-- Installing: /out/install/include/pagmo/batch_evaluators
+-- Installing: /out/install/include/pagmo/batch_evaluators/default_bfe.hpp
+-- Installing: /out/install/include/pagmo/batch_evaluators/member_bfe.hpp
+-- Installing: /out/install/include/pagmo/batch_evaluators/thread_bfe.hpp
+-- Installing: /out/install/include/pagmo/bfe.hpp
+-- Installing: /out/install/include/pagmo/detail
+-- Installing: /out/install/include/pagmo/detail/archipelago_fwd.hpp
+-- Installing: /out/install/include/pagmo/detail/base_sr_policy.hpp
+-- Installing: /out/install/include/pagmo/detail/bfe_impl.hpp
+-- Installing: /out/install/include/pagmo/detail/constants.hpp
+-- Installing: /out/install/include/pagmo/detail/custom_comparisons.hpp
+-- Installing: /out/install/include/pagmo/detail/eigen.hpp
+-- Installing: /out/install/include/pagmo/detail/eigen_s11n.hpp
+-- Installing: /out/install/include/pagmo/detail/free_form_fwd.hpp
+-- Installing: /out/install/include/pagmo/detail/gte_getter.hpp
+-- Installing: /out/install/include/pagmo/detail/island_fwd.hpp
+-- Installing: /out/install/include/pagmo/detail/nsga3_impl.hpp
+-- Installing: /out/install/include/pagmo/detail/prime_numbers.hpp
+-- Installing: /out/install/include/pagmo/detail/reference_point.hpp
+-- Installing: /out/install/include/pagmo/detail/s11n_wrappers.hpp
+-- Installing: /out/install/include/pagmo/detail/support_xeus_cling.hpp
+-- Installing: /out/install/include/pagmo/detail/task_queue.hpp
+-- Installing: /out/install/include/pagmo/detail/type_name.hpp
+-- Installing: /out/install/include/pagmo/detail/typeid_name_extract.hpp
+-- Installing: /out/install/include/pagmo/detail/visibility.hpp
+-- Installing: /out/install/include/pagmo/exceptions.hpp
+-- Installing: /out/install/include/pagmo/io.hpp
+-- Installing: /out/install/include/pagmo/island.hpp
+-- Installing: /out/install/include/pagmo/islands
+-- Installing: /out/install/include/pagmo/islands/fork_island.hpp
+-- Installing: /out/install/include/pagmo/islands/thread_island.hpp
+-- Installing: /out/install/include/pagmo/pagmo.hpp
+-- Installing: /out/install/include/pagmo/population.hpp
+-- Installing: /out/install/include/pagmo/problem.hpp
+-- Installing: /out/install/include/pagmo/problems
+-- Installing: /out/install/include/pagmo/problems/ackley.hpp
+-- Installing: /out/install/include/pagmo/problems/cec2006.hpp
+-- Installing: /out/install/include/pagmo/problems/cec2009.hpp
+-- Installing: /out/install/include/pagmo/problems/cec2013.hpp
+-- Installing: /out/install/include/pagmo/problems/cec2014.hpp
+-- Installing: /out/install/include/pagmo/problems/decompose.hpp
+-- Installing: /out/install/include/pagmo/problems/dtlz.hpp
+-- Installing: /out/install/include/pagmo/problems/golomb_ruler.hpp
+-- Installing: /out/install/include/pagmo/problems/griewank.hpp
+-- Installing: /out/install/include/pagmo/problems/hock_schittkowski_71.hpp
+-- Installing: /out/install/include/pagmo/problems/inventory.hpp
+-- Installing: /out/install/include/pagmo/problems/lennard_jones.hpp
+-- Installing: /out/install/include/pagmo/problems/luksan_vlcek1.hpp
+-- Installing: /out/install/include/pagmo/problems/minlp_rastrigin.hpp
+-- Installing: /out/install/include/pagmo/problems/null_problem.hpp
+-- Installing: /out/install/include/pagmo/problems/rastrigin.hpp
+-- Installing: /out/install/include/pagmo/problems/rosenbrock.hpp
+-- Installing: /out/install/include/pagmo/problems/schwefel.hpp
+-- Installing: /out/install/include/pagmo/problems/translate.hpp
+-- Installing: /out/install/include/pagmo/problems/unconstrain.hpp
+-- Installing: /out/install/include/pagmo/problems/wfg.hpp
+-- Installing: /out/install/include/pagmo/problems/zdt.hpp
+-- Installing: /out/install/include/pagmo/r_policies
+-- Installing: /out/install/include/pagmo/r_policies/fair_replace.hpp
+-- Installing: /out/install/include/pagmo/r_policy.hpp
+-- Installing: /out/install/include/pagmo/rng.hpp
+-- Installing: /out/install/include/pagmo/s11n.hpp
+-- Installing: /out/install/include/pagmo/s_policies
+-- Installing: /out/install/include/pagmo/s_policies/select_best.hpp
+-- Installing: /out/install/include/pagmo/s_policy.hpp
+-- Installing: /out/install/include/pagmo/threading.hpp
+-- Installing: /out/install/include/pagmo/topologies
+-- Installing: /out/install/include/pagmo/topologies/base_bgl_topology.hpp
+-- Installing: /out/install/include/pagmo/topologies/free_form.hpp
+-- Installing: /out/install/include/pagmo/topologies/fully_connected.hpp
+-- Installing: /out/install/include/pagmo/topologies/ring.hpp
+-- Installing: /out/install/include/pagmo/topologies/unconnected.hpp
+-- Installing: /out/install/include/pagmo/topology.hpp
+-- Installing: /out/install/include/pagmo/type_traits.hpp
+-- Installing: /out/install/include/pagmo/types.hpp
+-- Installing: /out/install/include/pagmo/utils
+-- Installing: /out/install/include/pagmo/utils/constrained.hpp
+-- Installing: /out/install/include/pagmo/utils/discrepancy.hpp
+-- Installing: /out/install/include/pagmo/utils/generic.hpp
+-- Installing: /out/install/include/pagmo/utils/genetic_operators.hpp
+-- Installing: /out/install/include/pagmo/utils/gradients_and_hessians.hpp
+-- Installing: /out/install/include/pagmo/utils/hv_algos
+-- Installing: /out/install/include/pagmo/utils/hv_algos/hv_algorithm.hpp
+-- Installing: /out/install/include/pagmo/utils/hv_algos/hv_bf_approx.hpp
+-- Installing: /out/install/include/pagmo/utils/hv_algos/hv_bf_fpras.hpp
+-- Installing: /out/install/include/pagmo/utils/hv_algos/hv_hv2d.hpp
+-- Installing: /out/install/include/pagmo/utils/hv_algos/hv_hv3d.hpp
+-- Installing: /out/install/include/pagmo/utils/hv_algos/hv_hvwfg.hpp
+-- Installing: /out/install/include/pagmo/utils/hypervolume.hpp
+-- Installing: /out/install/include/pagmo/utils/multi_objective.hpp
+-- Installing: /out/install/include/pagmo/config.hpp
+-- Installing: /out/install/lib/libpagmo.so.9.0
+-- Installing: /out/install/lib/libpagmo.so.9
+-- Set non-toolchain portion of runtime path of "/out/install/lib/libpagmo.so.9.0" to "/out/install/lib"
+-- Installing: /out/install/lib/libpagmo.so
+-- Installing: /out/install/lib/cmake/pagmo/pagmo-config.cmake
+-- Installing: /out/install/lib/cmake/pagmo/Findpagmo_IPOPT.cmake
+-- Installing: /out/install/lib/cmake/pagmo/pagmo_export.cmake
+-- Installing: /out/install/lib/cmake/pagmo/pagmo_export-release.cmake
+-- Installing: /out/install/lib/cmake/pagmo/pagmo-config-version.cmake
+-- Installing: /out/install/bin/qucs-sactivefilter
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-sactivefilter" to "/out/install/lib"
+-- Installing: /out/install/bin/qucs-sattenuator
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-sattenuator" to "/out/install/lib"
+-- Installing: /out/install/bin/qucs-sfilter
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-sfilter" to "/out/install/lib"
+-- Installing: /out/install/share/qucs-s/library/555_timer.lib
+-- Installing: /out/install/share/qucs-s/library/Analog.lib
+-- Installing: /out/install/share/qucs-s/library/AudioIC.lib
+-- Installing: /out/install/share/qucs-s/library/Bridges.lib
+-- Installing: /out/install/share/qucs-s/library/BJT_Extended.lib
+-- Installing: /out/install/share/qucs-s/library/BJT_Darlington.lib
+-- Installing: /out/install/share/qucs-s/library/Cores.lib
+-- Installing: /out/install/share/qucs-s/library/Crystal.lib
+-- Installing: /out/install/share/qucs-s/library/Diodes.lib
+-- Installing: /out/install/share/qucs-s/library/DiodesSchottky.lib
+-- Installing: /out/install/share/qucs-s/library/Diodes_Extended.lib
+-- Installing: /out/install/share/qucs-s/library/Digital_AUX.lib
+-- Installing: /out/install/share/qucs-s/library/Digital_CD.lib
+-- Installing: /out/install/share/qucs-s/library/Digital_HC.lib
+-- Installing: /out/install/share/qucs-s/library/Digital_LV.lib
+-- Installing: /out/install/share/qucs-s/library/Digital_XSPICE.lib
+-- Installing: /out/install/share/qucs-s/library/DualGateMOSFET.lib
+-- Installing: /out/install/share/qucs-s/library/FerritesEpcos.lib
+-- Installing: /out/install/share/qucs-s/library/FerritesFerroxcube.lib
+-- Installing: /out/install/share/qucs-s/library/FerritesAmidon.lib
+-- Installing: /out/install/share/qucs-s/library/GeDiodes.lib
+-- Installing: /out/install/share/qucs-s/library/Ideal.lib
+-- Installing: /out/install/share/qucs-s/library/JFETs.lib
+-- Installing: /out/install/share/qucs-s/library/LEDs.lib
+-- Installing: /out/install/share/qucs-s/library/LaserDiodes.lib
+-- Installing: /out/install/share/qucs-s/library/Loudspeaker.lib
+-- Installing: /out/install/share/qucs-s/library/MixerIC.lib
+-- Installing: /out/install/share/qucs-s/library/Neon.lib
+-- Installing: /out/install/share/qucs-s/library/MOSFETs.lib
+-- Installing: /out/install/share/qucs-s/library/NMOSFETs.lib
+-- Installing: /out/install/share/qucs-s/library/OpAmps.lib
+-- Installing: /out/install/share/qucs-s/library/OpAmp_140.lib
+-- Installing: /out/install/share/qucs-s/library/OpAmp_544.lib
+-- Installing: /out/install/share/qucs-s/library/Optocoupler.lib
+-- Installing: /out/install/share/qucs-s/library/PhotovoltaicRelay.lib
+-- Installing: /out/install/share/qucs-s/library/PMOSFETs.lib
+-- Installing: /out/install/share/qucs-s/library/PWM_Controller.lib
+-- Installing: /out/install/share/qucs-s/library/Regulators.lib
+-- Installing: /out/install/share/qucs-s/library/RC.lib
+-- Installing: /out/install/share/qucs-s/library/Substrates.lib
+-- Installing: /out/install/share/qucs-s/library/Transistors.lib
+-- Installing: /out/install/share/qucs-s/library/Varistors.lib
+-- Installing: /out/install/share/qucs-s/library/Z-Diodes.lib
+-- Installing: /out/install/share/qucs-s/library/SpiceOpamp.lib
+-- Installing: /out/install/share/qucs-s/library/SPICE_TLine.lib
+-- Installing: /out/install/share/qucs-s/library/Thermistor.lib
+-- Installing: /out/install/share/qucs-s/library/Thyristor.lib
+-- Installing: /out/install/share/qucs-s/library/Transformers.lib
+-- Installing: /out/install/share/qucs-s/library/TubesExtended.lib
+-- Installing: /out/install/share/qucs-s/library/Xanalogue.lib
+-- Installing: /out/install/share/qucs-s/library/XyceDigital.lib
+-- Installing: /out/install/share/qucs-s/library/Xyce_Digital_TTL_Technology.lib
+-- Installing: /out/install/share/qucs-s/library/BF998.lib
+-- Installing: /out/install/share/qucs-s/library/Tubes.lib
+-- Installing: /out/install/share/qucs-s/library/Varactor.lib
+-- Installing: /out/install/share/qucs-s/library/Varactor_RF.lib
+-- Installing: /out/install/share/qucs-s/library/PIN_Diodes.lib
+-- Installing: /out/install/share/qucs-s/library/VoltageComparators.lib
+-- Installing: /out/install/share/qucs-s/library/VoltageReferences.lib
+-- Installing: /out/install/share/qucs-s/library/VoltageRegulators.lib
+-- Installing: /out/install/share/qucs-s/library/VDMOS.lib
+-- Installing: /out/install/share/qucs-s/library/VDMOS_IR.lib
+-- Installing: /out/install/share/qucs-s/library/qucs.blacklist
+-- Installing: /out/install/share/qucs-s/library/ngspice.blacklist
+-- Installing: /out/install/share/qucs-s/library/xyce.blacklist
+-- Installing: /out/install/share/qucs-s//symbols
+-- Installing: /out/install/share/qucs-s//symbols/nmos4.sym
+-- Installing: /out/install/share/qucs-s//symbols/opto_bjt5.sym
+-- Installing: /out/install/share/qucs-s//symbols/diode.sym
+-- Installing: /out/install/share/qucs-s//symbols/inv.sym
+-- Installing: /out/install/share/qucs-s//symbols/nor2.sym
+-- Installing: /out/install/share/qucs-s//symbols/opto_bjt4.sym
+-- Installing: /out/install/share/qucs-s//symbols/or2.sym
+-- Installing: /out/install/share/qucs-s//symbols/opamp3t.sym
+-- Installing: /out/install/share/qucs-s//symbols/schottky.sym
+-- Installing: /out/install/share/qucs-s//symbols/varactor.sym
+-- Installing: /out/install/share/qucs-s//symbols/tube_penthode.sym
+-- Installing: /out/install/share/qucs-s//symbols/darlington_npn.sym
+-- Installing: /out/install/share/qucs-s//symbols/zener.sym
+-- Installing: /out/install/share/qucs-s//symbols/darlington_pnp.sym
+-- Installing: /out/install/share/qucs-s//symbols/thyristor.sym
+-- Installing: /out/install/share/qucs-s//symbols/and2.sym
+-- Installing: /out/install/share/qucs-s//symbols/xor.sym
+-- Installing: /out/install/share/qucs-s//symbols/diac.sym
+-- Installing: /out/install/share/qucs-s//symbols/triac.sym
+-- Installing: /out/install/share/qucs-s//symbols/opamp6t.sym
+-- Installing: /out/install/share/qucs-s//symbols/opamp7t.sym
+-- Installing: /out/install/share/qucs-s//symbols/buf.sym
+-- Installing: /out/install/share/qucs-s//symbols/zener3.sym
+-- Installing: /out/install/share/qucs-s//symbols/led.sym
+-- Installing: /out/install/share/qucs-s//symbols/pmos4.sym
+-- Installing: /out/install/share/qucs-s//symbols/opamp5t.sym
+-- Installing: /out/install/share/qucs-s//symbols/tube_triode.sym
+-- Installing: /out/install/share/qucs-s//symbols/nand2.sym
+-- Installing: /out/install/share/qucs-s/library/TubesExtended
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/6F12P.CIR
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/EF184.cir
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/5899.CIR
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/2P2.CIR
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/2P3.CIR
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/6K1J.CIR
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/EF183.CIR
+-- Installing: /out/install/share/qucs-s/library/TubesExtended/tube.lib
+-- Installing: /out/install/share/qucs-s/library/BJT_Darlington
+-- Installing: /out/install/share/qucs-s/library/BJT_Darlington/DarlingtonTIP14X.cir
+-- Installing: /out/install/share/qucs-s/library/Optocoupler
+-- Installing: /out/install/share/qucs-s/library/Optocoupler/moc3052_3062.cir
+-- Installing: /out/install/share/qucs-s/library/DualGateMOSFET
+-- Installing: /out/install/share/qucs-s/library/DualGateMOSFET/DualGateMos.cir
+-- Installing: /out/install/share/qucs-s//spicelibrary
+-- Installing: /out/install/share/qucs-s//spicelibrary/xfmr.cir
+-- Installing: /out/install/share/qucs-s//spicelibrary/spdt.cir
+-- Installing: /out/install/share/qucs-s//spicelibrary/coax.cir
+-- Installing: /out/install/share/qucs-s//spicelibrary/core.cir
+-- Installing: /out/install/share/qucs-s//spicelibrary/winding.cir
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/A2DBRIDGE.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/AND4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/D2ABRIDGEX4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/INV.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/MUX8TO1.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/NOR4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/PATGENX128.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/XOR.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/A2DBRIDGEX2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/ANDOR4X2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/D2ABRIDGEX8.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/LOGIC0.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/NXOR.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/PATGENX2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/A2DBRIDGEX4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/BUF.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/FADDER.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/LOGIC1.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/NAND2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/OR2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/PATGENX32.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/A2DBRIDGEX8.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/D2ABRIDGE.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/GEN0OR1X4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/MUX2TO1.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/NAND4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/OR4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/PATGENX4.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/AND2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/D2ABRIDGEX2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/GEN0OR1X8.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/MUX4TO1.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/NOR2.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/PATGENX1.sym
+-- Installing: /out/install/share/qucs-s/library/XyceDigital/PATGENX8.sym
+-- Installing: /out/install/bin/qucs-strans
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-strans" to "/out/install/lib"
+-- Installing: /out/install/share/qucs-s/tline/hp.trc
+-- Installing: /out/install/share/qucs-s/tline/ustrip50fr4.trc
+-- Installing: /out/install/share/qucs-s/tline/ustrip_jansen.trc
+-- Installing: /out/install/share/qucs-s/tline/cstrip_kj_1.trc
+-- Installing: /out/install/share/qucs-s/tline/cstrip_kj_2.trc
+-- Installing: /out/install/bin/qucs-spowercombining
+-- Set non-toolchain portion of runtime path of "/out/install/bin/qucs-spowercombining" to "/out/install/lib"
+-- Installing: /out/install/share/qucs-s/lang/qucs_ar.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ca.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_cs.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_de.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_en.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_es.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_fr.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_he.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_hu.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_it.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ja.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_kk.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_pl.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_pt_BR.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_pt_PT.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ro.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_ru.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_sv.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_tr.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_uk.qm
+-- Installing: /out/install/share/qucs-s/lang/qucs_zh_CN.qm
+FORK_BUILD_OK
