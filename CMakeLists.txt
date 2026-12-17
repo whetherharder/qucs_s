@@ -99,6 +99,25 @@ add_subdirectory( qucs )
 # upstream: no altawr sources are compiled and the menu items stay absent.
 set(ALTAWR_CORE_DIR "" CACHE PATH
     "Path to the altawr repository (provides the canonical schematic importer)")
+# The submodule binding (user directive 17.12.2026: the forks in use connect
+# the altawr core as a submodule; a change that needs a different core
+# commit updates the submodule pointer in the SAME PR — the pin travels
+# with the code that needs it). An empty ALTAWR_CORE_DIR defaults to the
+# altawr-core submodule checkout, so `git submodule update --init` + cmake
+# is the whole setup; an explicit non-empty ALTAWR_CORE_DIR still wins (the
+# certified path-based gates keep working unchanged). A fresh clone without
+# `git submodule update --init` builds exactly like upstream, with a named
+# notice.
+if(NOT ALTAWR_CORE_DIR)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/altawr-core/src/core/qucs_s_importer.hpp")
+    set(ALTAWR_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/altawr-core")
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitmodules")
+    message(STATUS
+        "AltAWR bridge: the altawr-core submodule is not initialized "
+        "(run: git submodule update --init); building without the AltAWR "
+        "bridge, exactly like upstream")
+  endif()
+endif()
 
 # The Run AltAWR optimization dialog lists NLopt LN_SBPLX only when the
 # altawr e2e core was compiled with its NLopt adapter (ALTAWR_WITH_NLOPT).
@@ -129,30 +148,43 @@ if(ALTAWR_CORE_DIR AND EXISTS "${ALTAWR_CORE_DIR}/src/core/qucs_s_importer.hpp")
 
   # The in-process e2e core (Run AltAWR optimization) links the full altawr
   # import chain, including the AWR netlist importer and its expression
-  # evaluator. The evaluator embeds the declarative grammar
-  # (${ALTAWR_CORE_DIR}/src/core/awr_expr.peg) at configure time — the same
-  # embed the altawr repository's cmake/ExprGrammar.cmake performs — and
-  # parses it with the vendored cpp-peglib header.
+  # evaluator. The evaluator has two committed core eras and the bridge
+  # supports both (this glue is fork-side by design — the core source list
+  # lives in this file):
+  #  - peglib era (the altawr lineage through PR #103 / core 7d8020f): the
+  #    declarative grammar src/core/awr_expr.peg is embedded at configure
+  #    time — the same embed the altawr repository's cmake/ExprGrammar.cmake
+  #    performs — and parsed with the vendored cpp-peglib header
+  #    (sha256-verified against the core's pin).
+  #  - muParserX era (altawr W-N, commit 09f6917+; merged main ed6816f):
+  #    the vendored muParserX computation engine compiles beside the bridge
+  #    exactly as the core's own altawr_muparserx target does (the same 39
+  #    sources, the same include directory and warning isolation). The
+  #    public expression header stays engine-free in both eras, so the only
+  #    glue beyond the shared source list is the include directory that
+  #    lets the core's src/core/expression.cpp find mpParser.h.
   set(ALTAWR_PEGLIB_DIR "${ALTAWR_CORE_DIR}/vendor/source/cpp-peglib")
-  file(SHA256 "${ALTAWR_PEGLIB_DIR}/peglib.h" ALTAWR_PEGLIB_ACTUAL_SHA256)
-  if(NOT ALTAWR_PEGLIB_ACTUAL_SHA256 STREQUAL
-      "27f9d4fd75e717422b94bd8c57c6c1ca41694ab604550caa67902724b811d2ec")
-    message(FATAL_ERROR
-        "Vendored cpp-peglib peglib.h sha256 mismatch: "
-        "${ALTAWR_PEGLIB_ACTUAL_SHA256} (pinned Release v1.31.0, "
-        "commit 8bf60e6df2659fe8a6c39f338f559a6f30493d46)")
-  endif()
-  file(READ "${ALTAWR_CORE_DIR}/src/core/awr_expr.peg"
-      ALTAWR_EXPR_GRAMMAR_TEXT)
-  if(ALTAWR_EXPR_GRAMMAR_TEXT MATCHES "\\)AWRPEG\"")
-    message(FATAL_ERROR
-        "awr_expr.peg contains the raw-string terminator; rename the delimiter")
-  endif()
-  set(ALTAWR_EXPR_GRAMMAR_EMBEDDED
-      "R\"AWRPEG(${ALTAWR_EXPR_GRAMMAR_TEXT})AWRPEG\"")
-  file(GENERATE
-      OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/core/awr_expr_grammar.hpp"
-      CONTENT " // Generated at configure time from altawr src/core/awr_expr.peg. DO NOT EDIT.
+  set(ALTAWR_MUPARSERX_DIR "${ALTAWR_CORE_DIR}/vendor/source/muparserx")
+  if(EXISTS "${ALTAWR_CORE_DIR}/src/core/awr_expr.peg")
+    file(SHA256 "${ALTAWR_PEGLIB_DIR}/peglib.h" ALTAWR_PEGLIB_ACTUAL_SHA256)
+    if(NOT ALTAWR_PEGLIB_ACTUAL_SHA256 STREQUAL
+        "27f9d4fd75e717422b94bd8c57c6c1ca41694ab604550caa67902724b811d2ec")
+      message(FATAL_ERROR
+          "Vendored cpp-peglib peglib.h sha256 mismatch: "
+          "${ALTAWR_PEGLIB_ACTUAL_SHA256} (pinned Release v1.31.0, "
+          "commit 8bf60e6df2659fe8a6c39f338f559a6f30493d46)")
+    endif()
+    file(READ "${ALTAWR_CORE_DIR}/src/core/awr_expr.peg"
+        ALTAWR_EXPR_GRAMMAR_TEXT)
+    if(ALTAWR_EXPR_GRAMMAR_TEXT MATCHES "\\)AWRPEG\"")
+      message(FATAL_ERROR
+          "awr_expr.peg contains the raw-string terminator; rename the delimiter")
+    endif()
+    set(ALTAWR_EXPR_GRAMMAR_EMBEDDED
+        "R\"AWRPEG(${ALTAWR_EXPR_GRAMMAR_TEXT})AWRPEG\"")
+    file(GENERATE
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/core/awr_expr_grammar.hpp"
+        CONTENT " // Generated at configure time from altawr src/core/awr_expr.peg. DO NOT EDIT.
 // The committed .peg file is the auditable grammar artifact; this header
 // embeds it byte-for-byte for the cpp-peglib parser generator.
 #pragma once
@@ -162,6 +194,70 @@ inline constexpr std::string_view kAwrExprGrammar =
     ${ALTAWR_EXPR_GRAMMAR_EMBEDDED};
 } // namespace altawr::core
 ")
+    set(ALTAWR_BRIDGE_EVALUATOR_ERA "peglib")
+  elseif(EXISTS "${ALTAWR_MUPARSERX_DIR}/parser/mpParser.cpp")
+    # The same vendored-tree target the core builds (core CMakeLists
+    # altawr_muparserx): its own static library keeps the third-party tree
+    # warning-isolated from the certified fork; the callback signatures
+    # carry unused parameters once NDEBUG removes the assert()s that
+    # reference them, hence the scoped -Wno-unused-parameter.
+    add_library(altawr_fork_muparserx STATIC
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpError.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpFuncCmplx.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpFuncCommon.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpFuncMatrix.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpFuncNonCmplx.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpFuncStr.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpICallback.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIOprt.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIOprtBinShortcut.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIPackage.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIToken.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIValReader.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIValue.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpValReader.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpIfThenElse.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtBinAssign.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtBinCommon.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtBinShortcut.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtCmplx.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtIndex.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtMatrix.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtNonCmplx.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpOprtPostfixCommon.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpPackageCmplx.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpPackageCommon.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpPackageMatrix.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpPackageNonCmplx.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpPackageStr.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpPackageUnit.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpParser.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpParserBase.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpParserMessageProvider.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpRPN.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpScriptTokens.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpTokenReader.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpValue.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpValueCache.cpp"
+        "${ALTAWR_MUPARSERX_DIR}/parser/mpVariable.cpp"
+    )
+    target_include_directories(altawr_fork_muparserx PUBLIC
+        "${ALTAWR_MUPARSERX_DIR}/parser")
+    target_compile_features(altawr_fork_muparserx PUBLIC cxx_std_17)
+    if(MSVC)
+      target_compile_options(altawr_fork_muparserx PRIVATE /W4 /permissive-)
+    else()
+      target_compile_options(altawr_fork_muparserx PRIVATE -Wall -Wextra
+          -Wpedantic -Wno-unused-parameter)
+    endif()
+    set(ALTAWR_BRIDGE_EVALUATOR_ERA "muparserx")
+  else()
+    message(FATAL_ERROR
+        "Unsupported altawr core evaluator layout at ${ALTAWR_CORE_DIR}: "
+        "neither the peglib grammar (src/core/awr_expr.peg) nor the "
+        "vendored muParserX tree (vendor/source/muparserx/parser) is "
+        "present; the fork bridge supports both committed eras")
+  endif()
 
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
@@ -228,11 +324,28 @@ inline constexpr std::string_view kAwrExprGrammar =
       # the results view hosts the native diagram classes (qucs/diagrams),
       # whose headers resolve their siblings against the qucs source dir
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
+  # The evaluator-era include: the peglib-era core parses the embedded
+  # grammar through the vendored cpp-peglib header (SYSTEM: pristine
+  # third-party); the muParserX-era core compiles src/core/expression.cpp
+  # against mpParser.h, carried by the altawr_fork_muparserx target above
+  # (linked below, next to the Qt/ZLIB leaf set). The vendored sqlite
+  # amalgamation's headers (the history writer) are era-independent.
+  if(ALTAWR_BRIDGE_EVALUATOR_ERA STREQUAL "peglib")
+    target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
+        "${ALTAWR_PEGLIB_DIR}")
+  endif()
   target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
-      "${ALTAWR_PEGLIB_DIR}"
       # the vendored sqlite amalgamation's headers (the history writer).
       "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
+  # The muParserX-era evaluator engine (private implementation detail of the
+  # bridge, exactly like the core's altawr_core PRIVATE altawr_muparserx
+  # link): the static target carries the engine symbols and the include
+  # directory the core's expression.cpp compiles against; the public
+  # expression header stays engine-free, so nothing else in the fork sees it.
+  if(TARGET altawr_fork_muparserx)
+    target_link_libraries(qucs_altawr_bridge PRIVATE altawr_fork_muparserx)
+  endif()
   # The sqlite defaults of the core's altawr_sqlite library (the shared
   # multi-process contract relies on the serialized threadsafe default).
   set_source_files_properties(

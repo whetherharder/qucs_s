@@ -7,3 +7,6 @@
 [submodule "qucs-s-spar-viewer"]
 	path = qucs-s-spar-viewer
 	url = https://github.com/andresmmera/qucs-s-spar-viewer.git
+[submodule "altawr-core"]
+	path = altawr-core
+	url = git@github.com:whetherharder/altawr.git

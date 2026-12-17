@@ -38,7 +38,10 @@
 # are accepted and now just mean the default.
 param(
     [string]$Src = "C:\Work\AltAwr\qucs_s",
-    [string]$AltawrCore = "C:\Work\AltAwr\altawr-core",
+    # The altawr core rides IN the fork as the altawr-core submodule (user
+    # directive 17.12.2026); empty default = $Src\altawr-core below. An
+    # explicit -AltawrCore still wins (the certified path-based builds).
+    [string]$AltawrCore = "",
     [string]$Work = "C:\Work\AltAwr\msi-build",
     [switch]$MinimalFunctionality = ($env:ALTAWR_MSI_MINIMAL -eq '1'),
     [switch]$FullFunctionality,  # legacy: accepted, the default is already full
@@ -53,6 +56,11 @@ $FullFunctionality = -not $MinimalFunctionality
 
 $Out = Join-Path $Work "out"
 $Bundle = Join-Path $Work "qucs-suite"
+
+# The submodule default (see the param comment): the pinned altawr core is
+# the altawr-core submodule of the fork checkout, so a plain
+# `git clone --recurse-submodules` + this script is the whole setup.
+if (-not $AltawrCore) { $AltawrCore = Join-Path $Src "altawr-core" }
 
 function Say($m) { Write-Host "[build-msi] $m" }
 function Die($m) { Write-Host "[build-msi] FAIL: $m" -ForegroundColor Red; exit 1 }
