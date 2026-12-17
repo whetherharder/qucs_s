@@ -888,6 +888,30 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
             .arg(request.workers);
     return false;
   }
+  // The W-P worker-surface guard, mirrored before any file is created (the
+  // core fails fast at run time with the same rule): workers > 1 is
+  // meaningful only for the registry's executor algorithms (grid
+  // ordered-commit candidates, multistart starts, archipelago island
+  // phases, pagmo_de/pagmo_pso_gen batch fitness generations); a worker
+  // count that would be silently ignored on a serial algorithm is a
+  // misconfiguration the dialog names.
+  if(!entry->executor && request.workers > 1) {
+    *error = QStringLiteral(
+        "the worker count %1 has no effect on the serial algorithm '%2' "
+        "and is rejected; the parallelizable selections are grid, "
+        "multistart, archipelago and pagmo_de/pagmo_pso_gen (batch "
+        "fitness). Set the worker count back to 1 or pick a "
+        "parallelizable algorithm.")
+            .arg(request.workers)
+            .arg(request.algorithm);
+    return false;
+  }
+  // The W-P population knob gate (the pagmo-library entries; the
+  // per-kernel minimums stay the core adapter's run-time authority).
+  if(entry->library == QLatin1String("pagmo") && request.pagmoPopulation < 1) {
+    *error = QStringLiteral("the pagmo population size must be at least one");
+    return false;
+  }
   if(request.algorithm == QLatin1String("multistart")) {
     if(request.multistartK < 1) {
       *error = QStringLiteral("the multistart start count must be at least one");
@@ -1161,6 +1185,9 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   }
   config.arch_seed = request.archSeed;
   config.pagmo_seed = request.pagmoSeed;
+  // The W-P population knob: forwarded onto every pagmo algorithm (the
+  // certified default 20 keeps every pre-wave request byte-identical).
+  config.pagmo_population = static_cast<std::size_t>(request.pagmoPopulation);
   // The §5.1 MBH-restart surface: consumed only by the pagmo_mbh kernel
   // (every other algorithm ignores the fields); the defaults above are the
   // certified e2e defaults.

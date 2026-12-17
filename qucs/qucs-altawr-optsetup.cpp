@@ -947,6 +947,10 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     }
     out << ", \"seed\": " << state.archSeed << "},\n";
     out << "  \"pagmo_seed\": " << state.pagmoSeed << ",\n";
+    // The W-P population knob (registry-driven, format 1 extension):
+    // OPTIONAL on parse (an absent member keeps the certified default 20,
+    // so pre-wave setup files load unchanged).
+    out << "  \"pagmo_population\": " << state.pagmoPopulation << ",\n";
     // The additive §5.1 MBH-restart block (registry-driven, format 1
     // extension): OPTIONAL on parse (an absent member keeps the certified
     // defaults, so pre-overhaul setup files load unchanged).
@@ -1170,6 +1174,14 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
     if(settings.pagmoSeed > quint64(0xffffffffULL)) {
       throw setupError(
           "setup 'pagmo_seed' must fit the 32-bit pagmo seed range");
+    }
+    // The W-P population knob (OPTIONAL, absent = the certified default 20;
+    // a positive integer, the per-kernel minimums stay the core adapter's
+    // run-time authority).
+    settings.pagmoPopulation =
+        optionalUnsigned(root, "pagmo_population", 20, "setup");
+    if(settings.pagmoPopulation < 1) {
+      throw setupError("setup 'pagmo_population' must be a positive integer");
     }
     // The additive §5.1 MBH-restart block (registry-driven, format 1
     // extension): every member OPTIONAL, absent = the certified default.

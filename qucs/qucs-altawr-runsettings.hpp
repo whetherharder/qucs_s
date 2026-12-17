@@ -64,6 +64,10 @@ struct AltawrRunSettings {
   QList<quint64> archPopSizes;
   quint64 archSeed = 0;
   quint64 pagmoSeed = 0;
+  // The W-P population knob (registry-driven; the key is OPTIONAL on load:
+  // an absent key keeps the certified default 20). Consumed by every pagmo
+  // algorithm.
+  quint64 pagmoPopulation = 20;
   // The §5.1 MBH-restart surface (registry-driven, additive; every key
   // OPTIONAL on load: an absent key keeps the certified default, so
   // pre-overhaul stored states load unchanged). Consumed only by the
