@@ -25,10 +25,20 @@
 # Usage (PowerShell; run AFTER setup-toolchain.ps1 in the same shell or a
 # fresh one — the machine PATH has everything):
 #   powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\build-msi.ps1 *> msi-evidence\build-msi.log
+#
+# Full-functionality build (opt-in, 17.12.2026 W-J window): with
+# -FullFunctionality (or ALTAWR_MSI_FULL=1) the optional AltAWR backends are
+# compiled in — NLopt + pagmo (the whole certified algorithm registry of the
+# Run dialog: 14 entries instead of Grid/Random) and the OpenBLAS solver
+# backend — from the prefixes setup-toolchain.ps1 -FullFunctionality builds
+# (Boost.Serialization, oneTBB, OpenBLAS) and the pinned NLopt/pagmo clones
+# (FetchContent source-dir overrides, the certified docker gate's recipe).
+# The default run is byte-for-byte the previous behaviour.
 param(
     [string]$Src = "C:\Work\AltAwr\qucs_s",
     [string]$AltawrCore = "C:\Work\AltAwr\altawr-core",
     [string]$Work = "C:\Work\AltAwr\msi-build",
+    [switch]$FullFunctionality = ($env:ALTAWR_MSI_FULL -eq '1'),
     # ngspice 46 is gone from sourceforge (moved to old-releases); 47 is the
     # current release with the same Spice64 layout — the bundle carries it
     [string]$NgspiceUrl = "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47_64.7z"
@@ -71,6 +81,51 @@ $SSPrefix = "C:\tools\suitesparse"
 if (-not (Test-Path "$SSPrefix\lib\libklu.a")) { Die "SuiteSparse KLU prefix missing at $SSPrefix (run setup-toolchain.ps1)" }
 $env:CMAKE_PREFIX_PATH = "$SSPrefix;$env:CMAKE_PREFIX_PATH"
 
+# ---- full-functionality dependencies (opt-in) ------------------------------
+# -DALTAWR_ENABLE_NLOPT=ON / -DALTAWR_ENABLE_PAGMO=ON make the fork's CMake
+# FetchContent the pinned NLopt / pagmo sources and require Boost
+# (serialization) + TBB; the sources are handed over as source-dir overrides
+# (the fork's CMake still asserts the pinned commits) so the configure never
+# depends on the network. OpenBLAS is auto-detected: its prefix, when present,
+# turns the dense solver backend on for BOTH roles (the core's and the fork's
+# find_path/find_library both scan CMAKE_PREFIX_PATH).
+$FullArgs = @()
+$FullSrcDir = "C:\Work\AltAwr\toolchain-dl\full-src"
+$BoostPrefix = "C:\tools\boost"
+$TbbPrefix = "C:\tools\tbb"
+$OpenblasPrefix = "C:\tools\openblas"
+if ($FullFunctionality) {
+    if (-not (Test-Path "$BoostPrefix\lib")) { Die "Boost prefix missing at $BoostPrefix (run setup-toolchain.ps1 -FullFunctionality)" }
+    $bser = @(Get-ChildItem "$BoostPrefix\lib" -Filter "libboost_serialization*.a")
+    if ($bser.Count -eq 0) { Die "libboost_serialization*.a missing under $BoostPrefix\lib" }
+    if (-not (Test-Path "$TbbPrefix\lib\cmake\TBB\TBBConfig.cmake")) { Die "oneTBB CMake package missing at $TbbPrefix (run setup-toolchain.ps1 -FullFunctionality)" }
+    foreach ($pair in @(@("nlopt-src", "7d04da19236148f9ae9d8dfa470a2264f5d2aa33"),
+                       @("pagmo-src", "f3f3932ea2bd4fce0aa7a07bb1626561ef8b84b9"))) {
+        $d = Join-Path $FullSrcDir $pair[0]
+        if (-not (Test-Path "$d\CMakeLists.txt")) { Die "pinned source $d missing (run setup-toolchain.ps1 -FullFunctionality)" }
+        $h = (& git -C $d rev-parse HEAD).Trim()
+        if ($h -ne $pair[1]) { Die "pinned source $d is at $h, expected $($pair[1])" }
+    }
+    $env:CMAKE_PREFIX_PATH = "$OpenblasPrefix;$TbbPrefix;$BoostPrefix;$env:CMAKE_PREFIX_PATH"
+    $FullArgs = @("-DALTAWR_ENABLE_NLOPT=ON",
+                  "-DALTAWR_ENABLE_PAGMO=ON",
+                  # pagmo's own default is a SHARED library; the fork's CMake
+                  # leaves that default alone, so without this the GUI exe would
+                  # import libpagmo.dll (observed on the first full build). The
+                  # altawr core's own cmake/OptimizationDependencies.cmake pins
+                  # the static build - same here: no extra DLL in the payload.
+                  "-DPAGMO_BUILD_STATIC_LIBRARY=ON",
+                  "-DBOOST_ROOT=$BoostPrefix",
+                  "-DBoost_NO_SYSTEM_PATHS=ON",
+                  "-DTBB_DIR=$TbbPrefix\lib\cmake\TBB",
+                  "-DFETCHCONTENT_SOURCE_DIR_NLOPT=$FullSrcDir\nlopt-src",
+                  "-DFETCHCONTENT_SOURCE_DIR_PAGMO_SOURCE=$FullSrcDir\pagmo-src")
+    $ob = if (Test-Path "$OpenblasPrefix\lib\libopenblas.a") { "ON ($OpenblasPrefix)" } else { "OFF (prefix not provisioned)" }
+    Say "mode: full functionality - ALTAWR_ENABLE_NLOPT=ON, ALTAWR_ENABLE_PAGMO=ON (Boost $BoostPrefix, oneTBB $TbbPrefix, pinned NLopt/pagmo sources in $FullSrcDir); ALTAWR_WITH_SOLVER_OPENBLAS auto -> $ob"
+} else {
+    Say "mode: default - ALTAWR_ENABLE_NLOPT/PAGMO OFF (Grid/Random only in the Run dialog), solver backends as configured below"
+}
+
 $VerFile = (Get-Content "$Src\VERSION" -Raw).Trim()
 $MajorMinor = ($VerFile -split "\.")[0..1] -join "."
 $Version = "$MajorMinor.99"
@@ -95,7 +150,7 @@ $suiteArgs = @("-S", $Src, "-B", "$Work\build", "-G", "Ninja",
                "-DALTAWR_CORE_DIR=$AltawrCore",
                # sparse-default REV 2 on Windows: klu in, the runtime default
                # chain resolves it automatically (klu > openblas > eigen > own)
-               "-DALTAWR_WITH_SOLVER_KLU=ON") + $LauncherArgs
+               "-DALTAWR_WITH_SOLVER_KLU=ON") + $LauncherArgs + $FullArgs
 if (Test-Path "$zlibBundle\include\zlib.h") {
     Say "zlib hints from offline bundle: $zlibBundle"
     $suiteArgs += @("-DZLIB_INCLUDE_DIR=$zlibBundle\include",
@@ -122,13 +177,79 @@ if (-not $SolverLine -or
     Die "klu solver backend NOT compiled in ($($SolverLine.Line)) — check the vendored SuiteSparse prefix at $SSPrefix"
 }
 Say "solver backends: $($SolverLine.Line)"
+# gate (full functionality): the suite configure must have found the Boost
+# serialization component the pagmo adapter links (fail-fast instead of a
+# silently reduced algorithm registry)
+if ($FullFunctionality) {
+    $boostLine = $cfg | Select-String "Found Boost:"
+    if (-not $boostLine) { Die "Boost (serialization) NOT found by the suite configure - check $BoostPrefix (setup-toolchain.ps1 -FullFunctionality)" }
+    Say "boost: $($boostLine.Line)"
+    $nloptSrcLine = $cfg | Select-String "nlopt" | Select-Object -First 3
+    $nloptSrcLine | ForEach-Object { Say "configure: $($_.Line)" }
+}
 
 Say "cmake build"
 & $CmakeExe --build "$Work\build" --parallel
 if ($LASTEXITCODE -ne 0) { Die "cmake build exit $LASTEXITCODE" }
+# gate (full functionality): the GUI binary of the build tree (unstripped)
+# must actually carry the optimizer libraries - the registry table of the
+# Run dialog lists all 14 entries regardless, only the linked code makes the
+# nlopt/pagmo entries `available`; nm on the symbol table is the proof.
+if ($FullFunctionality) {
+    $nmExe = Join-Path (Split-Path $gccExe) "nm.exe"
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $sym = (& $nmExe "$Work\build\qucs\qucs-s.exe" | Out-String)
+    $ErrorActionPreference = $prevEap
+    $nloptSym = @([regex]::Matches($sym, '\s[0-9a-f]+\s+[Tt]\s+(nlopt_create|nlopt_set_min_objective|nlopt_optimize|nlopt_set_xtol_rel)\b') |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $pagmoSym = ([regex]::Matches($sym, '\s[0-9a-f]+\s+[Tt]\s+_ZN5pagmo')).Count
+    $tbbSym = ([regex]::Matches($sym, '\s[0-9a-f]+\s+[Tt]\s+_ZN3tbb')).Count
+    $bserSym = ([regex]::Matches($sym, '\s[0-9a-f]+\s+[Tt]\s+_ZN5boost13serialization')).Count
+    $obSym = @([regex]::Matches($sym, '\s[0-9a-f]+\s+[Tt]\s+(zgetrf_|zgetrs_|openblas_set_num_threads|openblas_get_config)\b') |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $obWant = if (Test-Path "$OpenblasPrefix\lib\libopenblas.a") { 4 } else { 0 }
+    if ($obSym.Count -ne $obWant) { Die "openblas solver backend mismatch: nm found $($obSym.Count)/$obWant symbols ($($obSym -join ', '))" }
+    if ($nloptSym.Count -lt 4) { Die "nlopt code NOT linked into qucs-s.exe (nm found: $($nloptSym -join ', '))" }
+    if ($pagmoSym -lt 10) { Die "pagmo code NOT linked into qucs-s.exe (nm pagmo:: symbols: $pagmoSym)" }
+    if ($tbbSym -lt 10) { Die "tbb code NOT linked into qucs-s.exe (nm tbb:: symbols: $tbbSym)" }
+    if ($bserSym -lt 10) { Die "boost::serialization code NOT linked into qucs-s.exe (nm symbols: $bserSym)" }
+    Say "AltAWR optimization backends: nlopt + pagmo linked into qucs-s.exe (nm: nlopt_* $($nloptSym.Count)/4, pagmo:: $pagmoSym, tbb:: $tbbSym, boost::serialization $bserSym symbols); openblas solver backend: $($obSym.Count)/4 symbols ($($obSym -join ', '))"
+    $deps = @(Get-ChildItem "$Work\build\_deps" -Recurse -Include "libnlopt*.a", "libpagmo*.a" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) ($($_.Length) B)" })
+    Say "fetched-dependency libraries: $($deps -join ', ')"
+}
 Say "cmake install"
 & $CmakeExe --build "$Work\build" --target install
 if ($LASTEXITCODE -ne 0) { Die "cmake install exit $LASTEXITCODE" }
+# Full functionality: the FetchContent subprojects (NLopt, pagmo) carry their
+# own install() rules, and `--target install` on the superproject executes
+# them into the bundle prefix as well - development files (headers, the
+# static archives, CMake packages) that must not ship in the product payload
+# (observed: libpagmo.a alone is 72 MB). The default build never had them.
+if ($FullFunctionality) {
+    $devPaths = @("$Bundle\include\pagmo", "$Bundle\lib\cmake\nlopt", "$Bundle\lib\cmake\pagmo",
+                  "$Bundle\lib\pkgconfig\nlopt.pc", "$Bundle\lib\libnlopt.a", "$Bundle\lib\libpagmo.a")
+    $removed = @()
+    foreach ($p in $devPaths) {
+        if (Test-Path $p) { Remove-Item $p -Recurse -Force; $removed += $p }
+    }
+    foreach ($h in @(Get-ChildItem "$Bundle\include" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "nlopt*" })) {
+        Remove-Item $h.FullName -Force; $removed += $h.FullName
+    }
+    Say "payload sweep: removed $($removed.Count) FetchContent development path(s): $((($removed | ForEach-Object { $_.Substring($Bundle.Length + 1) }) -join ', '))"
+    # ...and the directories they lived in, when the sweep left them empty
+    # (the default payload has no include\, lib\cmake\ or lib\pkgconfig\)
+    foreach ($d in @("$Bundle\include", "$Bundle\lib\cmake", "$Bundle\lib\pkgconfig")) {
+        if ((Test-Path $d) -and @(Get-ChildItem $d -Force).Count -eq 0) {
+            Remove-Item $d -Force; Say "payload sweep: removed the empty directory $($d.Substring($Bundle.Length + 1))"
+        }
+    }
+    $stray = @(Get-ChildItem "$Bundle\lib" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq ".a" }) +
+        @(Get-ChildItem "$Bundle\include\pagmo", "$Bundle\lib\cmake\nlopt", "$Bundle\lib\cmake\pagmo" -ErrorAction SilentlyContinue) +
+        @(Get-ChildItem "$Bundle\include" -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "nlopt*" })
+    if ($stray.Count -gt 0) { Die "development files still in the payload: $((($stray | ForEach-Object { $_.FullName.Substring($Bundle.Length + 1) }) -join ', '))" }
+    if (Test-Path "$Bundle\bin\libpagmo.dll") { Die "libpagmo.dll in the payload - pagmo was not built static (PAGMO_BUILD_STATIC_LIBRARY)" }
+}
 Get-ChildItem "$Bundle\bin\*.exe" | ForEach-Object { & $StripExe $_.FullName }
 
 # ---- 2. deploy Qt6 runtime DLLs next to the exes (upstream's exe set/flags)
@@ -213,7 +334,9 @@ $workerArgs = @("-S", $AltawrCore, "-B", "$Work\build-worker",
                 "-DCMAKE_EXE_LINKER_FLAGS=-static -static-libgcc -static-libstdc++",
                 # same solver set as the master GUI: klu statically linked
                 # (libklu.a et al. from the vendored prefix) — both roles of
-                # one MSI present the identical solver backends
+                # one MSI present the identical solver backends. The optimizer
+                # adapters (NLopt/pagmo) are a master-role concern only: the
+                # worker evaluates, it never optimizes.
                 "-DALTAWR_WITH_SOLVER_KLU=ON") + $LauncherArgs
 $zlibBundle = "C:\Work\AltAwr\offline-bundle\zlib-mingw"
 if (Test-Path "$zlibBundle\include\zlib.h") {
