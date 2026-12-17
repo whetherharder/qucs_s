@@ -1780,14 +1780,138 @@ void runProjectTreeScenarios(const QString& lpfSchPath)
   }
 }
 
+// The COAX -> COAXI2 scenarios (Filt6resT2 slice): the core importer
+// translates the Qucs-S COAX cross-section into the certified COAXI2 element
+// (the mapping and its golden values live in the altawr repository,
+// core/qucs_s_importer.hpp). The bridge itself carries no COAX logic: the
+// export passes the element through, the fork snapshot layer treats COAX
+// like any other non-editable model, and the optimizer update plan reports
+// the kind read-only ("unmatched") while the schematic round trip stays
+// byte-identical.
+void runCoaxScenarios(const QString& schPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+
+  // ---- export: the COAX arrives as coaxi2 with the solved electrical
+  // parameters (golden values er=2.29, D=2.95 mm, d=0.9 mm, rho=0.022e-6,
+  // L=1500 mm: Z=47.03750664095813, A=0.12559810210205452, F=1e8) ---------
+  const QString jsonPath = dir.filePath("coax.altawr.json");
+  QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("coax export succeeds (error: %1)").arg(error));
+  if (!error.isEmpty()) return;
+  const QString jsonText = readFileOrDie(jsonPath);
+  check(jsonText.contains(QLatin1String("\"coaxi2\"")),
+        "exported JSON names the coaxi2 kind");
+
+  bool ok = false;
+  checkNear(elementParameterSi(jsonText, QLatin1String("TL1"),
+                               QLatin1String("Z"), &ok),
+            47.03750664095813, "coax Z golden value (ohm)");
+  check(ok, "exported JSON has the coaxi2 Z parameter");
+  ok = false;
+  checkNear(elementParameterSi(jsonText, QLatin1String("TL1"),
+                               QLatin1String("A"), &ok),
+            0.12559810210205452, "coax A golden value (dB/m)");
+  ok = false;
+  checkNear(elementParameterSi(jsonText, QLatin1String("TL1"),
+                               QLatin1String("K"), &ok),
+            2.29, "coax K mirrors er");
+  ok = false;
+  checkNear(elementParameterSi(jsonText, QLatin1String("TL1"),
+                               QLatin1String("L"), &ok),
+            1.5, "coax L travels as saved (meter)");
+  ok = false;
+  checkNear(elementParameterSi(jsonText, QLatin1String("TL1"),
+                               QLatin1String("F"), &ok),
+            1e8, "coax F is the AWR default spec frequency");
+
+  // ---- the core contract: the fork export loads through the strict core
+  // canonical importer and re-writes byte-identically ----------------------
+  altawr::core::Schematic coreSchematic;
+  bool coreOk = false;
+  try {
+    coreSchematic = altawr::core::parseCanonicalSchematic(
+        jsonText.toStdString());
+    coreOk = true;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core parse of the coax export: %s\n",
+                 e.what());
+    ++failures;
+    ++checks;
+  }
+  check(coreOk, "core importer accepts the coax export");
+  if (coreOk) {
+    try {
+      checkEqString(
+          QString::fromStdString(altawr::core::canonical(coreSchematic)),
+          jsonText, "core writer re-writes the coax export byte-stable");
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "FAIL: core canonical write: %s\n", e.what());
+      ++failures;
+      ++checks;
+    }
+  }
+
+  // ---- the optimizer update plan: coaxi2 is read-only pass-through -------
+  const QString schText = readFileOrDie(schPath);
+  QList<AltawrComponentSnapshot> components;
+  error.clear();
+  check(altawrSnapshotsFromSchematicText(schText, &components, &error),
+        "coax snapshots parse the schematic");
+  const AltawrComponentSnapshot* coax = nullptr;
+  for (const AltawrComponentSnapshot& snapshot : components) {
+    if (snapshot.name == QLatin1String("TL1")) coax = &snapshot;
+  }
+  check(coax != nullptr, "snapshots contain the COAX record");
+  if (coax != nullptr) {
+    checkEqString(coax->model, QLatin1String("COAX"), "TL1 model is COAX");
+  }
+  QList<AltawrCanonicalElement> elements;
+  check(altawrParseCanonicalElements(jsonText, &elements, &error),
+        "coax export parses into canonical elements");
+  const AltawrImportPlan plainPlan =
+      altawrPlanCanonicalImport(elements, components);
+  checkEqInt(plainPlan.updates.size(), 0,
+             "coax plan has no updates");
+  checkEqInt(plainPlan.unmatched.size(), 1,
+             "the coaxi2 element is reported read-only (unmatched)");
+  check(hasUnmatched(plainPlan, QLatin1String("TL1")),
+        "TL1 lands in the not-matched list");
+  QString roundTripText;
+  check(altawrApplyPlanToSchematicText(schText, plainPlan, &roundTripText,
+                                       &error),
+        "coax apply succeeds");
+  check(roundTripText == schText,
+        "coax round trip keeps the schematic byte-identical");
+
+  // A patched coaxi2 value does NOT become an update: the kind stays
+  // read-only until a certified edit path exists.
+  const QString patchedJson = patchCanonicalParameter(
+      jsonText, QLatin1String("TL1"), QLatin1String("Z"), 50.0);
+  QList<AltawrCanonicalElement> patchedElements;
+  check(altawrParseCanonicalElements(patchedJson, &patchedElements, &error),
+        "patched coax JSON parses");
+  const AltawrImportPlan patchedPlan =
+      altawrPlanCanonicalImport(patchedElements, components);
+  checkEqInt(patchedPlan.updates.size(), 0,
+             "a patched coaxi2 Z yields no schematic update");
+  check(hasUnmatched(patchedPlan, QLatin1String("TL1")),
+        "the patched coaxi2 element stays in the not-matched list");
+}
+
 int main(int argc, char *argv[])
 {
   QCoreApplication app(argc, argv);
-  if(argc < 8) {
+  if(argc < 9) {
     std::fprintf(stderr, "usage: altawr_bridge_test <lumped.sch> "
                          "<msub_mlin.sch> <lpf_opt.sch> <msub_mlin_opt.sch> "
                          "<lpf_opt_bad.sch> <r_opt.sch> "
-                         "<msub_mlin_lopt.sch>\n");
+                         "<msub_mlin_lopt.sch> <coax_coaxi2.sch>\n");
     return 2;
   }
   runLumpedScenarios(QString::fromLocal8Bit(argv[1]));
@@ -1797,6 +1921,7 @@ int main(int argc, char *argv[])
                   QString::fromLocal8Bit(argv[5]));
   runResistorScenarios(QString::fromLocal8Bit(argv[6]));
   runMlinLengthScenarios(QString::fromLocal8Bit(argv[7]));
+  runCoaxScenarios(QString::fromLocal8Bit(argv[8]));
   runProjectTreeScenarios(QString::fromLocal8Bit(argv[1]));
 
   if(failures != 0) {
@@ -1812,7 +1937,9 @@ int main(int argc, char *argv[])
               "text round trip, import-back on marked files, malformed and "
               "out-of-bounds fail-fast; resistor export with ohm metadata, "
               "R import-back and re-export; MLIN OptL length marking export, "
-              "L import-back and re-export; project tree + named graphs: "
+              "L import-back and re-export; COAX->coaxi2 pass-through: "
+              "export golden values, core byte-stable round trip, read-only "
+              "update plan, byte-identical schematic round trip; project tree + named graphs: "
               "export carries the tree, core importer accepts and re-writes "
               "byte-stable, display-page restore round trip, fail-fasts)\n",
               checks);

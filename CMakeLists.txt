@@ -288,6 +288,10 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/engine/detail/solver_backend.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
+    # COAXI2 (core PR #108, altawr main 47bfa7c): mna.cpp and hybrid.cpp
+    # reference the coaxi2 engine symbols, so the closed-form source must be
+    # compiled into the bridge alongside them.
+    "${ALTAWR_CORE_DIR}/src/engine/coaxi2.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin_geometry.cpp"
@@ -632,7 +636,8 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_opt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/r_opt.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_lopt.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_lopt.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_coaxi2.sch")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of
   # Opt-marked schematics is consumed by the real altawr core canonical JSON
@@ -654,6 +659,7 @@ inline constexpr std::string_view kAwrExprGrammar =
       "${ALTAWR_CORE_DIR}/src/engine/detail/mna.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/coaxi2.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin_geometry.cpp"
