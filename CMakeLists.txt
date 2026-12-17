@@ -99,6 +99,25 @@ add_subdirectory( qucs )
 # upstream: no altawr sources are compiled and the menu items stay absent.
 set(ALTAWR_CORE_DIR "" CACHE PATH
     "Path to the altawr repository (provides the canonical schematic importer)")
+# The submodule binding (user directive 17.12.2026: the forks in use connect
+# the altawr core as a submodule; a change that needs a different core
+# commit updates the submodule pointer in the SAME PR — the pin travels
+# with the code that needs it). An empty ALTAWR_CORE_DIR defaults to the
+# altawr-core submodule checkout, so `git submodule update --init` + cmake
+# is the whole setup; an explicit non-empty ALTAWR_CORE_DIR still wins (the
+# certified path-based gates keep working unchanged). A fresh clone without
+# `git submodule update --init` builds exactly like upstream, with a named
+# notice.
+if(NOT ALTAWR_CORE_DIR)
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/altawr-core/src/core/qucs_s_importer.hpp")
+    set(ALTAWR_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/altawr-core")
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.gitmodules")
+    message(STATUS
+        "AltAWR bridge: the altawr-core submodule is not initialized "
+        "(run: git submodule update --init); building without the AltAWR "
+        "bridge, exactly like upstream")
+  endif()
+endif()
 
 # The Run AltAWR optimization dialog lists NLopt LN_SBPLX only when the
 # altawr e2e core was compiled with its NLopt adapter (ALTAWR_WITH_NLOPT).

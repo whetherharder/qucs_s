@@ -127,23 +127,34 @@ as Eigen 3.4.0 vendored into the altawr core:
   (`klu_z_factor`/`klu_z_solve`, BTF+AMD defaults) — the same KLU 2.3.2
   the S9 Linux measurements used.
 
-### altawr-core delivery discipline (git, pinned sha)
+### altawr-core delivery discipline (git submodule, pinned sha)
 
 The VM must ALWAYS build against a PINNED altawr core — today's
 S9-vs-bridge link skew (bridge built against pre-S9 core API; core tree
-drifted) is the proof. Transport (user directive, 16.12.2026): **git, not
-tarballs** — a shallow fetch of the exact pinned sha from the private
-`whetherharder/altawr` (deploy key on the VM), never a default-main clone:
+drifted) is the proof. Binding (user directive, 17.12.2026): the altawr
+core is a **git submodule of the fork** (`altawr-core`, URL
+`git@github.com:whetherharder/altawr.git` — the same ssh remote the VM
+already pushes both repos through; a host without that key edits the
+checkout's URL or adds a `url.*.insteadOf` rewrite, the pin is unaffected).
+The path-based `ALTAWR_CORE_DIR`/`-AltawrCore` overrides still exist and
+win when set explicitly, but they are no longer the setup.
+
+The rule that makes pins travel: **a change that needs a different core
+commit updates the submodule pointer in the SAME PR** — the pin is part of
+the change, reviewed and gated together with it (never a dangling «works
+against whatever main is today»). The fork's CMake defaults
+`ALTAWR_CORE_DIR` to the submodule checkout, so:
 
 ```powershell
-git init C:\Work\AltAwr\altawr-core
-git -C C:\Work\AltAwr\altawr-core remote add origin https://github.com/whetherharder/altawr.git
-git -C C:\Work\AltAwr\altawr-core fetch --depth 1 origin <pinned-sha>
-git -C C:\Work\AltAwr\altawr-core checkout FETCH_HEAD
+git clone --recurse-submodules -b altawr/base git@github.com:whetherharder/qucs_s.git C:\Work\AltAwr\qucs_s
+# already covered by --recurse-submodules; for an existing checkout:
+git -C C:\Work\AltAwr\qucs_s submodule update --init
 ```
 
-The resolved sha goes into the evidence. The one-off tarball used for the
-current build (6c85cbd) is retired once this rebuild completes.
+The resolved submodule sha goes into the evidence (`git submodule status`).
+History: the one-off tarball (6c85cbd) was retired by the git-fetch
+discipline (16.12.2026); the git-fetch discipline is superseded by the
+submodule binding above.
 
 Rationale: this VM's virtual CPUID advertises XSAVE without OSXSAVE, so
 every msys2-runtime 3.6.x `fork()` crashes — the MSYS2/pacman path is
@@ -236,9 +247,11 @@ VM window.
 ## 6. Running it on the VM (the one-window cycle)
 
 ```powershell
-# 0. sources: fork branch (public -> git clone) + altawr core (pinned sha,
-#    shallow fetch from the private repo — see §2 discipline)
-git clone --recurse-submodules -b altawr/base https://github.com/whetherharder/qucs_s.git C:\Work\AltAwr\qucs_s
+# 0. sources: fork branch with the altawr-core SUBMODULE pinned in the
+#    branch (see §2 discipline; --recurse-submodules covers it; a manual
+#    `git submodule update --init` does it for an existing checkout)
+git clone --recurse-submodules -b altawr/base git@github.com:whetherharder/qucs_s.git C:\Work\AltAwr\qucs_s
+git -C C:\Work\AltAwr\qucs_s submodule status   # the pinned core sha -> evidence
 
 # 1. toolchain (once; persists on the VM disk; no msys2/fork involved;
 #    also builds the vendored SuiteSparse KLU prefix C:\tools\suitesparse
