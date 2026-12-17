@@ -27,6 +27,25 @@
 #
 # Usage (elevated PowerShell; *> redirect captures everything):
 #   powershell -ExecutionPolicy Bypass -File setup-toolchain.ps1 *> msi-evidence\setup-toolchain.log
+#
+# Full-functionality kit (opt-in, 17.12.2026 W-J window): the default run
+# provisions exactly the kit of the previous windows. With
+# -FullFunctionality (or the machine env ALTAWR_MSI_FULL=1) steps 6b-6e add
+# what build-msi.ps1's -DALTAWR_ENABLE_NLOPT=ON / -DALTAWR_ENABLE_PAGMO=ON /
+# -DALTAWR_WITH_SOLVER_OPENBLAS=ON configure needs (see build-msi.ps1):
+#   C:\tools\boost     Boost 1.86.0 headers + static Boost.Serialization (b2)
+#   C:\tools\tbb        oneTBB 2021.13.0, static (CMake)
+#   C:\tools\openblas   OpenBLAS 0.3.28, static single-thread C LAPACK (CMake)
+#   <Tmp>\full-src      the pinned NLopt 2.10.0 / pagmo 2.20.0 clones the
+#                       fork's FetchContent consumes through
+#                       FETCHCONTENT_SOURCE_DIR_<NAME> (the certified docker
+#                       gate's recipe)
+# No prebuilt binaries exist for THIS kit's ABI (Qt's paired MinGW-w64 13.1.0
+# is msvcrt + posix threads; today's MSYS2 packages are UCRT / GCC 15), so
+# the kit's own compiler builds everything. Every step is idempotent.
+param(
+    [switch]$FullFunctionality = ($env:ALTAWR_MSI_FULL -eq '1')
+)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -358,6 +377,216 @@ if (-not (Test-Path "$SSPrefix\lib\libklu.a")) {
     Remove-Item $SSBuild -Recurse -Force -ErrorAction SilentlyContinue
 } else { Step "SuiteSparse KLU prefix already present ($SSPrefix)" }
 
+# ---- 6b-6e. Full-functionality prefixes (opt-in: -FullFunctionality) --------
+# See the header. Each step is skipped when its installed artifact exists.
+if ($FullFunctionality) {
+    $env:PATH = "$MingwBin;$CmakeRoot\bin;$NinjaDir;$env:PATH"
+    $Cmake = "$CmakeRoot\bin\cmake.exe"
+    $Ninja = "$NinjaDir\ninja.exe"
+    $Jobs = [Environment]::ProcessorCount
+    $FullSrc = Join-Path $Tmp "full-src"
+    New-Item -ItemType Directory -Force -Path $FullSrc | Out-Null
+    # PS 5.1: a `2>&1`/`*>` redirection of a native command turns its first
+    # stderr line into a terminating NativeCommandError under Stop - every
+    # redirected native call below runs under Continue, the exit code is the
+    # verdict and the full output goes to a per-step log next to the archive.
+    function Invoke-NativeLogged([string]$log, [scriptblock]$run, [string]$what) {
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & $run *> $log } finally { $ErrorActionPreference = $prev }
+        if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE), see $log" }
+    }
+
+    # ---- 6b. Boost 1.86.0: headers + the static Boost.Serialization ------
+    # find_package(Boost COMPONENTS serialization) of the pagmo configure.
+    # b2 (the official build) with the kit's gcc; link=static (no Boost DLL
+    # in the payload), runtime-link=shared (the suite links libstdc++-6.dll
+    # dynamically, like every Qt exe in the bundle). The archive hash is the
+    # official one (archives.boost.io/release/1.86.0/source/boost_1_86_0.7z.json).
+    $BoostPrefix = "$ToolsDir\boost"
+    $BOOST_VER = "1.86.0"
+    $BOOST_SHA256 = "413ee9d5754d0ac5994a3bf70c3b5606b10f33824fdd56cf04d425f2fc6bb8ce"
+    $BoostArc = Join-Path $Tmp "boost_1_86_0.7z"
+    $BoostSrc = Join-Path $Tmp "boost_1_86_0"
+    $BoostStamp = Join-Path $BoostPrefix "altawr-boost.stamp"
+    if ((Test-Path $BoostStamp) -and
+        @(Get-ChildItem "$BoostPrefix\lib" -Filter "libboost_serialization*.a" -ErrorAction SilentlyContinue).Count -gt 0) {
+        Step "Boost $BOOST_VER prefix already present ($BoostPrefix)"
+    } else {
+        if (-not (Test-Path $BoostArc)) {
+            Get-File "https://archives.boost.io/release/$BOOST_VER/source/boost_1_86_0.7z" $BoostArc
+        }
+        $h = (Get-FileHash $BoostArc -Algorithm SHA256).Hash.ToLower()
+        if ($h -ne $BOOST_SHA256) {
+            Remove-Item $BoostArc -Force
+            throw "boost archive sha256 mismatch ($h != $BOOST_SHA256) - deleted, rerun"
+        }
+        Step "boost_1_86_0.7z sha256 ok ($BOOST_SHA256)"
+        if (-not (Test-Path "$BoostSrc\bootstrap.bat")) {
+            Remove-Item $BoostSrc -Recurse -Force -ErrorAction SilentlyContinue
+            Step "extracting Boost -> $BoostSrc"
+            & $7zr x -y -o"$Tmp" $BoostArc | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "boost extraction failed" }
+        }
+        $b2Log = Join-Path $Tmp "boost-build.log"
+        if (-not (Test-Path "$BoostSrc\b2.exe")) {
+            Step "boost bootstrap (toolset gcc = the kit's compiler)"
+            Push-Location $BoostSrc
+            try { Invoke-NativeLogged $b2Log { cmd.exe /c "bootstrap.bat gcc" } "boost bootstrap" }
+            finally { Pop-Location }
+        }
+        Step "b2: --with-serialization link=static runtime-link=shared -j$Jobs -> $BoostPrefix (log: $b2Log)"
+        Push-Location $BoostSrc
+        try {
+            Invoke-NativeLogged $b2Log {
+                & "$BoostSrc\b2.exe" "--prefix=$BoostPrefix" "--with-serialization" "toolset=gcc" `
+                    "variant=release" "link=static" "runtime-link=shared" "threading=multi" `
+                    "architecture=x86" "address-model=64" "-j$Jobs" "install"
+            } "boost build"
+        } finally { Pop-Location }
+        $bser = @(Get-ChildItem "$BoostPrefix\lib" -Filter "libboost_serialization*.a")
+        if ($bser.Count -eq 0) { throw "libboost_serialization not installed under $BoostPrefix\lib" }
+        "boost $BOOST_VER archive sha256 $BOOST_SHA256 lib $($bser[0].Name)" | Set-Content $BoostStamp -Encoding ascii
+        Step "Boost installed: $($bser[0].FullName)"
+    }
+
+    # ---- 6c. oneTBB 2021.13.0, static --------------------------------------
+    # find_package(TBB REQUIRED) of the pagmo configure (config mode: the
+    # oneTBB CMake package). Static so the payload carries no tbb12.dll.
+    $TbbPrefix = "$ToolsDir\tbb"
+    $TBB_VER = "2021.13.0"
+    $TBB_SHA256 = "3ad5dd08954b39d113dc5b3f8a8dc6dc1fd5250032b7c491eb07aed5c94133e1"
+    $TbbArc = Join-Path $Tmp "oneTBB-$TBB_VER.tar.gz"
+    $TbbSrc = Join-Path $FullSrc "oneTBB-$TBB_VER"
+    if (-not (Test-Path "$TbbPrefix\lib\cmake\TBB\TBBConfig.cmake")) {
+        if (-not (Test-Path $TbbArc)) {
+            Get-File "https://github.com/oneapi-src/oneTBB/archive/refs/tags/v$TBB_VER.tar.gz" $TbbArc
+        }
+        $h = (Get-FileHash $TbbArc -Algorithm SHA256).Hash.ToLower()
+        if ($h -ne $TBB_SHA256) {
+            Remove-Item $TbbArc -Force
+            throw "oneTBB archive sha256 mismatch ($h != $TBB_SHA256) - deleted, rerun"
+        }
+        Step "oneTBB-$TBB_VER.tar.gz sha256 ok ($TBB_SHA256)"
+        if (-not (Test-Path "$TbbSrc\CMakeLists.txt")) {
+            Remove-Item $TbbSrc -Recurse -Force -ErrorAction SilentlyContinue
+            tar -xzf $TbbArc -C $FullSrc
+            if ($LASTEXITCODE -ne 0) { throw "oneTBB extraction failed" }
+        }
+        $TbbBuild = Join-Path $Tmp "tbb-build"
+        $tbbLog = Join-Path $Tmp "tbb-build.log"
+        Remove-Item $TbbBuild -Recurse -Force -ErrorAction SilentlyContinue
+        Step "building oneTBB $TBB_VER (static) -> $TbbPrefix (log: $tbbLog)"
+        Invoke-NativeLogged $tbbLog {
+            & $Cmake -S $TbbSrc -B $TbbBuild -G Ninja "-DCMAKE_MAKE_PROGRAM=$Ninja" `
+                "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_INSTALL_PREFIX=$TbbPrefix" `
+                -DBUILD_SHARED_LIBS=OFF -DTBB_TEST=OFF -DTBB_EXAMPLES=OFF `
+                -DTBB_STRICT=OFF -DTBB_ENABLE_IPO=OFF
+        } "oneTBB configure"
+        Invoke-NativeLogged $tbbLog { & $Cmake --build $TbbBuild --parallel $Jobs } "oneTBB build"
+        Invoke-NativeLogged $tbbLog { & $Cmake --install $TbbBuild } "oneTBB install"
+        Remove-Item $TbbBuild -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path "$TbbPrefix\lib\cmake\TBB\TBBConfig.cmake")) { throw "oneTBB CMake package not installed" }
+    } else { Step "oneTBB prefix already present ($TbbPrefix)" }
+
+    # ---- 6d. the pinned NLopt 2.10.0 / pagmo 2.20.0 source clones ---------
+    # Consumed by build-msi.ps1 through FETCHCONTENT_SOURCE_DIR_<NAME> (the
+    # fork's CMake still asserts the commit), like the certified docker gate.
+    function Ensure-PinnedClone([string]$url, [string]$dir, [string]$commit) {
+        if (-not (Test-Path "$dir\.git")) {
+            Step "git clone $url -> $dir"
+            & git clone --quiet $url $dir
+            if ($LASTEXITCODE -ne 0) { throw "clone failed: $url" }
+        }
+        $head = (& git -C $dir rev-parse HEAD).Trim()
+        if ($head -ne $commit) {
+            Step "git checkout --detach $commit (in $dir)"
+            & git -C $dir checkout --detach $commit
+            if ($LASTEXITCODE -ne 0) { throw "checkout $commit failed in $dir" }
+            $head = (& git -C $dir rev-parse HEAD).Trim()
+        }
+        if ($head -ne $commit) { throw "HEAD $head != pin $commit in $dir" }
+        Step "$(Split-Path $dir -Leaf) @ $head"
+    }
+    Ensure-PinnedClone "https://github.com/stevengj/nlopt.git" (Join-Path $FullSrc "nlopt-src") `
+        "7d04da19236148f9ae9d8dfa470a2264f5d2aa33"
+    Ensure-PinnedClone "https://github.com/esa/pagmo2.git" (Join-Path $FullSrc "pagmo-src") `
+        "f3f3932ea2bd4fce0aa7a07bb1626561ef8b84b9"
+
+    # ---- 6e. OpenBLAS 0.3.28, static, single-threaded, C LAPACK ----------
+    # The dense solver backend (-DALTAWR_WITH_SOLVER_OPENBLAS=ON): cblas.h +
+    # f77blas.h + libopenblas. Built by the kit's compiler (the official
+    # prebuilt x64 binaries are MSYS2 UCRT builds - a different CRT). No
+    # Fortran: LAPACK from the f2c'd C sources (C_LAPACK), NUM_THREADS=1 ->
+    # USE_THREAD=0 (no pthread link; the backend pins one thread anyway),
+    # TARGET=NEHALEM (SSE4.2, any x86-64 CPU; no runtime kernel dispatch -
+    # this VM's CPUID is known to be broken). OpenBLAS declares
+    # cmake_minimum_required(VERSION 2.8.5), which CMake 4 refuses: the
+    # documented CMAKE_POLICY_VERSION_MINIMUM=3.5 override is scoped to this
+    # configure only. ctest/CMakeLists.txt (always added with CBLAS) reads
+    # ${CMAKE_Fortran_COMPILER_ID} in an if(): with NOFORTRAN it is empty and
+    # current CMake rejects the argument list - a dummy value (GNU, inside
+    # the OpenBLAS build tree only) keeps that legacy test well-formed.
+    # Optional: a failure here only
+    # leaves the backend OFF (build-msi.ps1 auto-detects the prefix).
+    $OpenblasPrefix = "$ToolsDir\openblas"
+    $OPENBLAS_VER = "0.3.28"
+    $OPENBLAS_SHA256 = "f1003466ad074e9b0c8d421a204121100b0751c96fc6fcf3d1456bd12f8a00a1"
+    $ObArc = Join-Path $Tmp "OpenBLAS-$OPENBLAS_VER.tar.gz"
+    $ObSrc = Join-Path $FullSrc "OpenBLAS-$OPENBLAS_VER"
+    if (-not (Test-Path "$OpenblasPrefix\lib\libopenblas.a")) {
+        try {
+            if (-not (Test-Path $ObArc)) {
+                Get-File "https://github.com/OpenMathLib/OpenBLAS/releases/download/v$OPENBLAS_VER/OpenBLAS-$OPENBLAS_VER.tar.gz" $ObArc
+            }
+            $h = (Get-FileHash $ObArc -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $OPENBLAS_SHA256) {
+                Remove-Item $ObArc -Force
+                throw "OpenBLAS archive sha256 mismatch ($h != $OPENBLAS_SHA256)"
+            }
+            Step "OpenBLAS-$OPENBLAS_VER.tar.gz sha256 ok ($OPENBLAS_SHA256)"
+            if (-not (Test-Path "$ObSrc\CMakeLists.txt")) {
+                Remove-Item $ObSrc -Recurse -Force -ErrorAction SilentlyContinue
+                tar -xzf $ObArc -C $FullSrc
+                if ($LASTEXITCODE -ne 0) { throw "OpenBLAS extraction failed" }
+            }
+            $ObBuild = Join-Path $Tmp "openblas-build"
+            $obLog = Join-Path $Tmp "openblas-build.log"
+            Remove-Item $ObBuild -Recurse -Force -ErrorAction SilentlyContinue
+            Step "building OpenBLAS $OPENBLAS_VER (static, 1 thread, C LAPACK, NEHALEM) -> $OpenblasPrefix (log: $obLog)"
+            Invoke-NativeLogged $obLog {
+                & $Cmake -S $ObSrc -B $ObBuild -G Ninja "-DCMAKE_MAKE_PROGRAM=$Ninja" `
+                    "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_INSTALL_PREFIX=$OpenblasPrefix" `
+                    -DBUILD_STATIC_LIBS=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF `
+                    -DBUILD_BENCHMARKS=OFF -DNOFORTRAN=ON -DC_LAPACK=ON -DNUM_THREADS=1 `
+                    "-DTARGET=NEHALEM" "-DUSE_LOCKING=ON" `
+                    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
+                    "-DCMAKE_Fortran_COMPILER_ID=GNU"
+            } "OpenBLAS configure"
+            Invoke-NativeLogged $obLog { & $Cmake --build $ObBuild --parallel $Jobs } "OpenBLAS build"
+            Invoke-NativeLogged $obLog { & $Cmake --install $ObBuild } "OpenBLAS install"
+            Remove-Item $ObBuild -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path "$OpenblasPrefix\lib\libopenblas.a")) { throw "libopenblas.a not installed" }
+        } catch {
+            Step "WARN: OpenBLAS provisioning failed: $($_.Exception.Message) - the openblas solver backend stays OFF"
+        }
+    } else { Step "OpenBLAS prefix already present ($OpenblasPrefix)" }
+    # f77blas.h: OpenBLAS generates it only for NOT NOFORTRAN builds (CMake and
+    # Makefile.install alike) and installs it next to openblas_config.h. The
+    # altawr openblas backend (src/engine/detail/solver_openblas.cpp) includes
+    # it: the stock content (guard + openblas_config.h + common_interface.h)
+    # already carries the BLAS and LAPACK Fortran-interface prototypes the
+    # backend calls (zgetrf_/zgetrs_), so the kit regenerates exactly the
+    # project's recipe. Idempotent: written only when missing.
+    $F77Header = Join-Path $OpenblasPrefix "include\openblas\f77blas.h"
+    if ((Test-Path "$OpenblasPrefix\lib\libopenblas.a") -and -not (Test-Path $F77Header)) {
+        Step "generating f77blas.h -> $F77Header (OpenBLAS Makefile.install recipe)"
+        $ci = [IO.File]::ReadAllText((Join-Path $ObSrc "common_interface.h"))
+        $text = "#ifndef OPENBLAS_F77BLAS_H`n#define OPENBLAS_F77BLAS_H`n#include `"openblas_config.h`"`n" + $ci + "`n#endif`n"
+        [IO.File]::WriteAllText($F77Header, $text, (New-Object Text.ASCIIEncoding))
+    }
+}
+
 # ---- PATH (Machine, persisted for build-msi.ps1 and future shells) ------------
 $entries = @("$CmakeRoot\bin", $NinjaDir, $CcacheDirTools, "$QtBin\bin", $MingwBin,
              $DotnetDir, "$env:USERPROFILE\.dotnet\tools",
@@ -377,6 +606,20 @@ $env:CMAKE_PREFIX_PATH = $QtBin
 # ---- versions (evidence) -------------------------------------------------------
 Write-Host "`n===== toolchain versions ====="
 & "$MingwBin\gcc.exe" --version | Select-Object -First 1
+if ($FullFunctionality) {
+    Write-Host "full-functionality kit: -FullFunctionality"
+    foreach ($p in @("boost", "tbb", "openblas")) {
+        $d = "$ToolsDir\$p"
+        Write-Host ("  {0,-9} {1}" -f $p, $(if (Test-Path $d) { "present ($d)" } else { "NOT present" }))
+    }
+    if (Test-Path "$ToolsDir\boost\altawr-boost.stamp") { Get-Content "$ToolsDir\boost\altawr-boost.stamp" | ForEach-Object { "  $_" } }
+    if (Test-Path "$ToolsDir\tbb\include\oneapi\tbb\version.h") {
+        Select-String -Path "$ToolsDir\tbb\include\oneapi\tbb\version.h" -Pattern 'define TBB_VERSION_(MAJOR|MINOR) ' | ForEach-Object { "  $($_.Line.Trim())" }
+    }
+    Get-ChildItem "$ToolsDir\tbb\lib" -ErrorAction SilentlyContinue | ForEach-Object { "  tbb lib: $($_.Name) ($($_.Length) B)" }
+    Get-ChildItem "$ToolsDir\openblas\lib" -ErrorAction SilentlyContinue | ForEach-Object { "  openblas lib: $($_.Name) ($($_.Length) B)" }
+    Get-ChildItem (Join-Path $Tmp "full-src") -Directory -ErrorAction SilentlyContinue | ForEach-Object { "  pinned source: $($_.Name)" }
+} else { Write-Host "default kit (full-functionality prefixes not requested)" }
 & "$CmakeRoot\bin\cmake.exe" --version | Select-Object -First 1
 & "$NinjaDir\ninja.exe" --version
 & "$CcacheDirTools\ccache.exe" --version | Select-Object -First 1
