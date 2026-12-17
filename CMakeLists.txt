@@ -170,6 +170,8 @@ inline constexpr std::string_view kAwrExprGrammar =
     qucs/qucs-altawr-goalvis.cpp
     qucs/qucs-altawr-monitor.cpp
     qucs/qucs-altawr-optsetup.cpp
+    qucs/qucs-altawr-project.cpp
+    qucs/qucs-altawr-projecttree.cpp
     qucs/qucs-altawr-resultplot.cpp
     qucs/qucs-altawr-runopt.cpp
     qucs/qucs-altawr-rundialog.cpp
@@ -313,6 +315,23 @@ inline constexpr std::string_view kAwrExprGrammar =
   set_target_properties(qucs_altawr_bridge PROPERTIES AUTOMOC ON)
   target_link_libraries(qucs_altawr_bridge PUBLIC
       Qt6::Core Qt6::Widgets ZLIB::ZLIB)
+  # The W-L core run-history leaf embedded with the rest of the core
+  # sources (the optimizer's run path references altawr::history::RunWriter,
+  # so the bridge archive must carry it): the same three sources the
+  # altawr repository's altawr_history target compiles plus the vendored
+  # SQLite amalgamation it is pimpl'd over (sqlite3 stays an implementation
+  # detail; compiled without the warning set like the core's own leaf).
+  enable_language(C)
+  set(ALTAWR_BRIDGE_SQLITE_C "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1/sqlite3.c")
+  target_sources(qucs_altawr_bridge PRIVATE
+      "${ALTAWR_CORE_DIR}/src/history/history_db.cpp"
+      "${ALTAWR_CORE_DIR}/src/history/run_writer.cpp"
+      "${ALTAWR_CORE_DIR}/src/history/jsonl_import.cpp"
+      "${ALTAWR_BRIDGE_SQLITE_C}")
+  set_source_files_properties("${ALTAWR_BRIDGE_SQLITE_C}" PROPERTIES
+      COMPILE_OPTIONS "-w" COMPILE_DEFINITIONS "SQLITE_ENABLE_API_ARMOR=0")
+  target_include_directories(qucs_altawr_bridge PRIVATE
+      "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1")
   if(ALTAWR_ENABLE_NLOPT)
     enable_language(C)
     find_package(Git REQUIRED)

@@ -61,6 +61,8 @@
 #include "qucs-altawr-export.hpp"
 #include "qucs-altawr-monitordialog.hpp"
 #include "qucs-altawr-optsetup.hpp"
+#include "qucs-altawr-project.hpp"
+#include "qucs-altawr-projecttree.hpp"
 #include "qucs-altawr-resultview.hpp"
 #include "qucs-altawr-runopt.hpp"
 #include "qucs-altawr-rundialog.hpp"
@@ -591,6 +593,17 @@ void QucsApp::initView()
   octave = new OctaveWindow(octDock);
   this->addDockWidget(Qt::BottomDockWidgetArea, octDock);
   this->setCorner(Qt::BottomLeftCorner  , Qt::LeftDockWidgetArea);
+
+#if ALTAWR_BRIDGE
+  // ----------------------------------------------------------
+  // AltAWR project tree dock (W-O): the AWR-style named-object tree
+  // (Schematics / Datasets / Graphs) fed by the canonical JSON
+  // export/import.
+  altawrProjectDock = new AltawrProjectTreeDock(this);
+  this->addDockWidget(Qt::LeftDockWidgetArea, altawrProjectDock);
+  connect(altawrProjectDock, &AltawrProjectTreeDock::displayRequested,
+          this, &QucsApp::altawrOpenProjectDisplay);
+#endif
 
   // ............................................
 
@@ -1897,12 +1910,86 @@ void QucsApp::slotAltawrExportCanonicalJson()
   QString jsonPath = schPath + ".altawr.json";
   QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
   if(error.isEmpty()) {
+    // W-O: show the exported project tree (named schematics/datasets/
+    // graphs) in the AltAWR project dock, reading back the member the
+    // bridge wrote.
+    QFile exported(jsonPath);
+    if(exported.open(QIODevice::ReadOnly)) {
+      AltawrCanonicalProject project;
+      bool present = false;
+      QString projectError;
+      if(altawrParseCanonicalProject(QString::fromUtf8(exported.readAll()),
+                                     &project, &present, &projectError) &&
+         present) {
+        altawrShowProjectTree(project);
+      }
+    }
     QMessageBox::information(this, tr("Export AltAWR canonical JSON"),
         tr("Canonical JSON exported to:\n%1").arg(QDir::toNativeSeparators(jsonPath)));
   } else {
     QMessageBox::warning(this, tr("Export AltAWR canonical JSON"), error);
   }
 }
+
+#if ALTAWR_BRIDGE
+// --------------------------------------------------------------
+// AltAWR project tree dock (W-O): populates the dock from the parsed
+// canonical "project" member and shows the dock.
+void QucsApp::altawrShowProjectTree(const AltawrCanonicalProject& project)
+{
+  if(!altawrProjectDock)
+    return;
+  altawrProjectDock->setProject(project);
+  altawrProjectDock->setVisible(true);
+  altawrProjectDock->raise();
+}
+
+// --------------------------------------------------------------
+// Restores the named graph windows of the imported canonical project
+// member: one Data Display page per '#' name prefix, written next to the
+// current schematic. Existing pages of the same name are overwritten
+// (import restores the serialized project state).
+bool QucsApp::altawrRestoreProjectPages(const QString& schPath,
+                                        const AltawrCanonicalProject& project,
+                                        QStringList* restoredPages,
+                                        QString* error)
+{
+  QStringList pageNames;
+  const QStringList texts = altawrBuildDisplayTexts(project, &pageNames);
+  QFileInfo info(schPath);
+  for (int index = 0; index < texts.size(); ++index) {
+    const QString pagePath = info.path() + QDir::separator() +
+                             pageNames.at(index) + QStringLiteral(".dpl");
+    QFile page(pagePath);
+    if(!page.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      *error = tr("Cannot write %1: %2")
+                   .arg(QDir::toNativeSeparators(pagePath),
+                        page.errorString());
+      return false;
+    }
+    const QByteArray data = texts.at(index).toUtf8();
+    if(page.write(data) != data.size()) {
+      *error = tr("Cannot write %1: %2")
+                   .arg(QDir::toNativeSeparators(pagePath),
+                        page.errorString());
+      return false;
+    }
+    restoredPages->append(pageNames.at(index));
+  }
+  return true;
+}
+
+// --------------------------------------------------------------
+// Opens the display page an activated graph row lives on (the '#' name
+// prefix; slotChangePage creates the page when it does not exist yet).
+void QucsApp::altawrOpenProjectDisplay(const QString& displayBase)
+{
+  QucsDoc *Doc = getDoc();
+  if(!Doc || displayBase.isEmpty())
+    return;
+  slotChangePage(Doc->getDocName(), displayBase + QStringLiteral(".dpl"));
+}
+#endif // ALTAWR_BRIDGE
 
 // --------------------------------------------------------------
 // File -> Import AltAWR canonical JSON (patched)...
@@ -1969,6 +2056,21 @@ void QucsApp::slotAltawrImportCanonicalJson()
     return;
   }
 
+  // W-O: the canonical project member — the AWR-style tree with named
+  // graphs referencing their datasets by name. When the file carries one,
+  // the graph windows are restored below as Data Display pages next to
+  // this schematic and the project tree dock is populated; the value-
+  // apply flow is unchanged when the member is absent (legacy files).
+  AltawrCanonicalProject project;
+  bool projectPresent = false;
+  QString projectParseError;
+  if(!altawrParseCanonicalProject(jsonText, &project, &projectPresent,
+                                  &projectParseError)) {
+    statusBar()->showMessage(tr("Ready."));
+    QMessageBox::warning(this, title, projectParseError);
+    return;
+  }
+
   const AltawrImportPlan plan =
       altawrPlanCanonicalImport(elements, components);
 
@@ -1982,6 +2084,26 @@ void QucsApp::slotAltawrImportCanonicalJson()
     details += tr("not matched: %1 (%2): %3")
                    .arg(Unmatched.id, Unmatched.kind, Unmatched.reason) +
                QLatin1Char('\n');
+  }
+  // W-O: restore the named graph windows of the canonical project member
+  // (Data Display pages next to this schematic, traces bound to their
+  // datasets by name) and populate the project tree dock.
+  QStringList restoredPages;
+  if(projectPresent && !project.graphs.isEmpty()) {
+    QString restoreError;
+    if(!altawrRestoreProjectPages(Sch->getDocName(), project,
+                                  &restoredPages, &restoreError)) {
+      statusBar()->showMessage(tr("Ready."));
+      QMessageBox::warning(this, title, restoreError);
+      return;
+    }
+    altawrShowProjectTree(project);
+    for (const QString &page : restoredPages) {
+      details += tr("restored graph window page: %1.dpl")
+                     .arg(page) +
+                QLatin1Char('\n');
+      slotChangePage(Sch->getDocName(), page + QStringLiteral(".dpl"));
+    }
   }
   // information box with the optional "Show Details..." report attached
   auto reportBox = [&](const QString& text) {

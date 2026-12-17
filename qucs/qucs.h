@@ -27,6 +27,7 @@
 #include <QStack>
 #include <QString>
 #if ALTAWR_BRIDGE
+#include "qucs-altawr-project.hpp" // the AltAWR project-tree model (bridge builds only)
 #include "qucs-altawr-runopt.hpp" // the AltAWR bridge types (bridge builds only)
 #endif
 
@@ -46,6 +47,9 @@ class ContextMenuTabWidget;
 class TunerDialog;
 class tunerElement;
 class ExternSimDialog;
+#if ALTAWR_BRIDGE
+class AltawrProjectTreeDock; // the AltAWR project tree dock (bridge builds only)
+#endif
 
 class QLabel;
 class QAction;
@@ -124,6 +128,18 @@ public:
   bool altawrPrepareRunSchematic(const QString& title, QString* schPath,
                                  QString* schText,
                                  AltawrRunoptPreflight* preflight);
+  // AltAWR project tree + named graphs (W-O): the dock of the last
+  // exported/imported canonical project member.
+  void altawrShowProjectTree(const AltawrCanonicalProject& project);
+  // Restores the named graph windows of the imported canonical project
+  // member next to schPath (one Data Display page per '#' name prefix);
+  // returns false with *error when a page cannot be written.
+  bool altawrRestoreProjectPages(const QString& schPath,
+                                 const AltawrCanonicalProject& project,
+                                 QStringList* restoredPages, QString* error);
+  // Opens the display page of an activated graph row (the '#' prefix).
+  void altawrOpenProjectDisplay(const QString& displayBase);
+  AltawrProjectTreeDock *altawrProjectDock = nullptr;
 #endif
   // AltAWR bridge; the in-flight optimization progress dialog is unclosable:
   // Close/Escape route into the cooperative Stop request instead.
