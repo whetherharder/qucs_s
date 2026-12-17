@@ -42,6 +42,9 @@
 #include <QUrl>
 #include <QSettings>
 #include <QVariant>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QDebug>
 
 #include "main.h"
@@ -2494,6 +2497,21 @@ constexpr quint64 AltawrRunBudgetEvals = 200;
 bool altawrAttachNetlistProducer(QucsApp* app, AltawrRunoptRequest* request,
                                  const QString& title)
 {
+  // The simulator next to the application (the installed layout puts
+  // qucsator_rf beside qucs-s) unless the caller named one; when nothing
+  // is found the core's own resolution (ALTAWR_QUCSATOR_BIN) applies and
+  // its named fail-fast says so.
+  if(request->qucsatorBinary.isEmpty()) {
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    for(const QString& name : {QStringLiteral("qucsator_rf.exe"),
+                               QStringLiteral("qucsator_rf")}) {
+      const QString candidate = appDir.filePath(name);
+      if(QFile::exists(candidate)) {
+        request->qucsatorBinary = candidate;
+        break;
+      }
+    }
+  }
   Schematic* Sch = dynamic_cast<Schematic*>(app->getDoc());
   QString netlist;
   QString netlistError;
