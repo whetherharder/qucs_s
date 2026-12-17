@@ -24,8 +24,10 @@
 #include <QtGlobal>
 
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <variant>
+#include <vector>
 
 // The altawr repository headers are reached via its src/ include directory,
 // e.g. <core/qucs_s_importer.hpp> for src/core/qucs_s_importer.hpp.
@@ -33,6 +35,7 @@
 #include <core/qucs_s_importer.hpp>
 
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-project.hpp"
 
 // The fork-native "Opt" optimization marking (a trailing string property on
 // L/C/R/MLIN components, edited in the properties dialog; MLIN carries a
@@ -74,6 +77,65 @@ altawr::core::Unit unitForOptSuffix(const QString& baseSuffix)
   if (baseSuffix == QLatin1String("F")) return altawr::core::Unit::farad;
   if (baseSuffix == QLatin1String("Ohm")) return altawr::core::Unit::ohm;
   return altawr::core::Unit::meter; // "m"
+}
+
+// Converts the collected fork project model into the altawr core
+// ProjectTree (the canonical "project" member). The fork model uses the
+// canonical vocabulary one-to-one, so the conversion is mechanical; the
+// core validation (unique names, dataset references, axis names per graph
+// type) runs inside the canonical writer and surfaces as the export error.
+altawr::core::ProjectTree buildCoreProject(
+    const AltawrCanonicalProject& project)
+{
+  altawr::core::ProjectTree tree;
+  tree.name = project.name.toStdString();
+  const auto convertItems =
+      [](const QList<AltawrProjectItem>& items) {
+        std::vector<altawr::core::ProjectItem> out;
+        out.reserve(static_cast<std::size_t>(items.size()));
+        for (const AltawrProjectItem& item : items) {
+          out.push_back(altawr::core::ProjectItem{item.name.toStdString(),
+                                                  item.file.toStdString()});
+        }
+        return out;
+      };
+  tree.schematics = convertItems(project.schematics);
+  tree.datasets = convertItems(project.datasets);
+  tree.graphs.reserve(static_cast<std::size_t>(project.graphs.size()));
+  for (const AltawrNamedGraph& graph : project.graphs) {
+    altawr::core::NamedGraph coreGraph;
+    coreGraph.name = graph.name.toStdString();
+    const std::optional<altawr::core::GraphType> type =
+        altawr::core::graphTypeFromName(graph.graphType.toStdString());
+    if (!type) {
+      throw std::runtime_error(
+          QObject::tr("named graph %1: unknown graph type \"%2\"")
+              .arg(graph.name, graph.graphType)
+              .toStdString());
+    }
+    coreGraph.type = *type;
+    coreGraph.dataset = graph.dataset.toStdString();
+    coreGraph.axes.reserve(static_cast<std::size_t>(graph.axes.size()));
+    for (const AltawrGraphAxis& axis : graph.axes) {
+      altawr::core::GraphAxis coreAxis;
+      coreAxis.name = axis.name.toStdString();
+      coreAxis.log = axis.log;
+      coreAxis.auto_scale = axis.autoScale;
+      coreAxis.minimum = axis.minimum;
+      coreAxis.maximum = axis.maximum;
+      coreAxis.step = axis.step;
+      coreAxis.label = axis.label.toStdString();
+      coreGraph.axes.push_back(coreAxis);
+    }
+    coreGraph.traces.reserve(static_cast<std::size_t>(graph.traces.size()));
+    for (const AltawrGraphTrace& trace : graph.traces) {
+      coreGraph.traces.push_back(
+          altawr::core::GraphTrace{trace.expression.toStdString(),
+                                   trace.dataset.toStdString()});
+    }
+    tree.graphs.push_back(std::move(coreGraph));
+  }
+  return tree;
 }
 
 // Parses the Opt text of one marking into canonical metadata. Throws
@@ -254,6 +316,18 @@ QString altawrBridgeExportCanonicalJson(const QString& schPath,
       element->parameter_metadata.push_back(
           buildOptMetadata(mark, liveSi, *target));
     }
+
+    // W-O: the AWR-parity project tree — named schematics/datasets/graphs
+    // collected from the schematic's project directory, the graphs read
+    // from the Data Display pages and bound to their datasets by name
+    // (the sample data stays in the .dat files). The tree travels as the
+    // additive optional top-level "project" member of the canonical JSON.
+    AltawrCanonicalProject project;
+    QString projectError;
+    if (!altawrCollectProject(schPath, &project, &projectError)) {
+      return projectError;
+    }
+    schematic.project = buildCoreProject(project);
 
     const std::string json = altawr::core::canonical(schematic);
 

@@ -23,8 +23,16 @@
 
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-project.hpp"
+
+// The altawr core is the canonical schema contract owner: the round trip
+// below asserts the fork-exported "project" member loads (and re-writes
+// byte-stable) through the core importer/writer, exactly like the
+// altawr_opt_e2e_test consumes the core sources.
+#include <core/canonical_json_importer.hpp>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1470,6 +1478,308 @@ void runMlinLengthScenarios(const QString& schPath)
                 QLatin1String("mm"), "re-exported TL1 L display unit");
 }
 
+// ---- W-O: the project tree + named graphs round trip -----------------------
+
+// The <Qucs Dataset ...> text of one S-curve dataset (the certified
+// appendDepBlock shape of qucs-altawr-resultplot.cpp, reduced to one
+// variable over a fixed frequency grid).
+QString sampleDatasetText()
+{
+  QString out = QStringLiteral("<Qucs Dataset 0.0.18>\n");
+  out += QStringLiteral("<indep frequency 3>\n");
+  out += QStringLiteral("  1e+09\n  1.5e+09\n  2e+09\n");
+  out += QStringLiteral("</indep>\n");
+  out += QStringLiteral("<dep S[1,1] frequency>\n");
+  out += QStringLiteral("  0.3 -0.4\n  0.1 -0.2\n  -0.05 -0.1\n");
+  out += QStringLiteral("</dep>\n");
+  return out;
+}
+
+// The <Diagrams> section of the sample display page: one rectangular graph
+// with a manual log y axis and two traces (one bound to a second dataset
+// by name), one Smith graph on the page default dataset.
+QString sampleDiagramsSection()
+{
+  return QStringLiteral(
+      "<Rect 0 0 600 400 3 #c0c0c0 1 010 1 1e+09 1e+08 2e+09 "
+      "0 -20 5 0 1 0 0 0 0 0 0 1 \"\" \"\" \"\">\n"
+      "\t<\"S[1,1]\" #cc0000 1 3 0 0 0 0>\n"
+      "\t<\"S[2,1]:lpf_opt\" #0000cc 1 3 0 0 0 0>\n"
+      "  </Rect>\n"
+      "<Smith 0 0 400 400 3 #c0c0c0 1 000 1 0 0 0 1 0 0 0 1 0 0 0 "
+      "315 0 225 \"\" \"\" \"\">\n"
+      "\t<\"S[1,1]\" #006600 1 3 0 0 0 0>\n"
+      "  </Smith>\n");
+}
+
+QString sampleDisplayPageText()
+{
+  QString out = QStringLiteral("<Qucs Schematic 26.1.1>\n");
+  out += QStringLiteral("<Properties>\n");
+  out += QStringLiteral("  <View=0,0,800,600,1,0,0>\n");
+  out += QStringLiteral("  <Grid=10,10,0>\n");
+  out += QStringLiteral("  <DataSet=lpf_graphs.dat>\n");
+  out += QStringLiteral("  <DataDisplay=lpf_graphs.sch>\n");
+  out += QStringLiteral("  <OpenDisplay=1>\n");
+  out += QStringLiteral("  <showFrame=0>\n");
+  out += QStringLiteral("</Properties>\n");
+  out += QStringLiteral("<Symbol>\n</Symbol>\n");
+  out += QStringLiteral("<Components>\n</Components>\n");
+  out += QStringLiteral("<Wires>\n</Wires>\n");
+  out += QStringLiteral("<Diagrams>\n");
+  out += sampleDiagramsSection();
+  out += QStringLiteral("</Diagrams>\n");
+  out += QStringLiteral("<Paintings>\n</Paintings>\n");
+  return out;
+}
+
+// The display text builder of the import direction must re-parse into the
+// same named-graph model (the semantic equality the round trip asserts).
+void checkSameGraphs(const QList<AltawrNamedGraph>& expected,
+                     const QList<AltawrNamedGraph>& actual,
+                     const QString& what)
+{
+  checkEqInt(actual.size(), expected.size(),
+             what + " — graph count");
+  const int count = qMin(expected.size(), actual.size());
+  for (int i = 0; i < count; ++i) {
+    const AltawrNamedGraph& lhs = expected.at(i);
+    const AltawrNamedGraph& rhs = actual.at(i);
+    const QString label = QStringLiteral("%1[%2]").arg(what).arg(i);
+    checkEqString(rhs.name, lhs.name, label + " — name");
+    checkEqString(rhs.graphType, lhs.graphType, label + " — type");
+    checkEqString(rhs.dataset, lhs.dataset, label + " — dataset");
+    checkEqInt(static_cast<long long>(rhs.axes.size()),
+               static_cast<long long>(lhs.axes.size()),
+               label + " — axis count");
+    for (int a = 0; a < qMin(lhs.axes.size(), rhs.axes.size()); ++a) {
+      const QString axisLabel = QStringLiteral("%1 axis %2")
+                                    .arg(label).arg(lhs.axes.at(a).name);
+      checkEqString(rhs.axes.at(a).name, lhs.axes.at(a).name,
+                    axisLabel + " — name");
+      check(rhs.axes.at(a).log == lhs.axes.at(a).log,
+            axisLabel + " — log");
+      check(rhs.axes.at(a).autoScale == lhs.axes.at(a).autoScale,
+            axisLabel + " — auto");
+      checkNear(rhs.axes.at(a).minimum, lhs.axes.at(a).minimum,
+                axisLabel + " — minimum");
+      checkNear(rhs.axes.at(a).maximum, lhs.axes.at(a).maximum,
+                axisLabel + " — maximum");
+      checkNear(rhs.axes.at(a).step, lhs.axes.at(a).step,
+                axisLabel + " — step");
+      checkEqString(rhs.axes.at(a).label, lhs.axes.at(a).label,
+                    axisLabel + " — label");
+    }
+    checkEqInt(static_cast<long long>(rhs.traces.size()),
+               static_cast<long long>(lhs.traces.size()),
+               label + " — trace count");
+    for (int t = 0; t < qMin(lhs.traces.size(), rhs.traces.size()); ++t) {
+      checkEqString(rhs.traces.at(t).expression, lhs.traces.at(t).expression,
+                    QStringLiteral("%1 trace %2 — expression")
+                        .arg(label).arg(t));
+      checkEqString(rhs.traces.at(t).dataset, lhs.traces.at(t).dataset,
+                    QStringLiteral("%1 trace %2 — dataset")
+                        .arg(label).arg(t));
+    }
+  }
+}
+
+// The project tree items of one round (sorted file enumeration plus the
+// synthesized dataset entries) — the equality the round trip asserts.
+void checkSameItems(const QList<AltawrProjectItem>& expected,
+                    const QList<AltawrProjectItem>& actual,
+                    const QString& what)
+{
+  checkEqInt(static_cast<long long>(actual.size()),
+             static_cast<long long>(expected.size()),
+             what + " — item count");
+  for (int i = 0; i < qMin(expected.size(), actual.size()); ++i) {
+    checkEqString(actual.at(i).name, expected.at(i).name,
+                  QStringLiteral("%1[%2] — name").arg(what).arg(i));
+    checkEqString(actual.at(i).file, expected.at(i).file,
+                  QStringLiteral("%1[%2] — file").arg(what).arg(i));
+  }
+}
+
+void runProjectTreeScenarios(const QString& lpfSchPath)
+{
+  // The project the export reads: <tmp>/myproj_prj with the certified
+  // lumped LPF schematic, two datasets and a display page with two named
+  // graphs (the '#'-prefix naming convention).
+  QTemporaryDir scratch;
+  check(scratch.isValid(), "project scenario scratch dir is valid");
+  const QString projectDir = scratch.path() + QStringLiteral("/myproj_prj");
+  check(QDir().mkpath(projectDir), "project dir created");
+  const QString schPath = projectDir + QStringLiteral("/lpf.sch");
+  {
+    QFile out(schPath);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "project lpf.sch opens for writing");
+    out.write(readFileOrDie(lpfSchPath).toUtf8());
+  }
+  for (const QString& dataset : (QStringList{QStringLiteral("lpf.dat"),
+                                             QStringLiteral("lpf_opt.dat")})) {
+    QFile out(projectDir + QLatin1Char('/') + dataset);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          QStringLiteral("%1 opens for writing").arg(dataset));
+    out.write(sampleDatasetText().toUtf8());
+  }
+  {
+    QFile out(projectDir + QStringLiteral("/lpf_graphs.dpl"));
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "project lpf_graphs.dpl opens for writing");
+    out.write(sampleDisplayPageText().toUtf8());
+  }
+
+  // ---- export: the canonical JSON carries the project tree --------------
+  const QString exportPath = projectDir + QStringLiteral("/lpf.sch.altawr.json");
+  QString error = altawrBridgeExportCanonicalJson(schPath, exportPath);
+  check(error.isEmpty(),
+        QStringLiteral("project export succeeds (error: %1)").arg(error));
+  if (!error.isEmpty()) return;
+  const QString exportText = readFileOrDie(exportPath);
+
+  AltawrCanonicalProject project;
+  bool present = false;
+  error.clear();
+  check(altawrParseCanonicalProject(exportText, &project, &present, &error),
+        QStringLiteral("fork parser reads the export (error: %1)")
+            .arg(error));
+  check(present, "export carries the project member");
+  checkEqString(project.name, QLatin1String("myproj"),
+                "project name is the _prj-stripped directory name");
+  checkSameItems(QList<AltawrProjectItem>{
+                     AltawrProjectItem{QLatin1String("lpf"),
+                                       QLatin1String("lpf.sch")}},
+                 project.schematics, "exported schematics");
+  checkSameItems(QList<AltawrProjectItem>{
+                     AltawrProjectItem{QLatin1String("lpf"),
+                                       QLatin1String("lpf.dat")},
+                     AltawrProjectItem{QLatin1String("lpf_opt"),
+                                       QLatin1String("lpf_opt.dat")},
+                     AltawrProjectItem{QLatin1String("lpf_graphs"),
+                                       QLatin1String("lpf_graphs.dat")},
+                 },
+                 project.datasets, "exported datasets (synthesis appended)");
+
+  // The core contract: the fork-written member loads through the strict
+  // core importer and re-writes byte-identically.
+  altawr::core::Schematic coreSchematic;
+  bool coreOk = false;
+  try {
+    coreSchematic = altawr::core::parseCanonicalSchematic(
+        exportText.toStdString());
+    coreOk = true;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core parse of the fork export: %s\n",
+                 e.what());
+    ++failures;
+  }
+  check(coreOk, "core importer accepts the fork export");
+  if (coreOk) {
+    check(coreSchematic.project.has_value(),
+          "core importer sees the project member");
+    checkEqString(QString::fromStdString(coreSchematic.project->name),
+                  QLatin1String("myproj"), "core project name");
+    checkEqInt(static_cast<long long>(coreSchematic.project->graphs.size()),
+               2, "core project carries both graphs");
+    if (coreSchematic.project.has_value()) {
+      try {
+        checkEqString(
+            QString::fromStdString(altawr::core::canonical(coreSchematic)),
+            exportText, "core writer re-writes the fork export byte-stable");
+      } catch (const std::exception& e) {
+        std::fprintf(stderr, "FAIL: core canonical write: %s\n", e.what());
+        ++failures;
+        ++checks;
+      }
+    }
+  }
+
+  // ---- import: display pages rebuilt from the parsed project -----------
+  QStringList pageNames;
+  const QStringList pageTexts = altawrBuildDisplayTexts(project, &pageNames);
+  checkEqInt(static_cast<long long>(pageTexts.size()), 1,
+             "the sample project restores one display page");
+  checkEqInt(static_cast<long long>(pageNames.size()), 1,
+             "restored page name count");
+  if (pageTexts.isEmpty()) return;
+  checkEqString(pageNames.first(), QLatin1String("lpf_graphs"),
+                "restored page is the '#' prefix");
+
+  // Round trip: a fresh project directory with the restored page re-exports
+  // into the same tree and graph signatures.
+  const QString roundDir = scratch.path() + QStringLiteral("/myproj_prj");
+  check(QDir().mkpath(roundDir), "round dir created");
+  {
+    QFile out(roundDir + QStringLiteral("/lpf.sch"));
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "round lpf.sch opens for writing");
+    out.write(readFileOrDie(lpfSchPath).toUtf8());
+  }
+  for (const QString& dataset : (QStringList{QStringLiteral("lpf.dat"),
+                                             QStringLiteral("lpf_opt.dat")})) {
+    QFile out(roundDir + QLatin1Char('/') + dataset);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          QStringLiteral("round %1 opens for writing").arg(dataset));
+    out.write(sampleDatasetText().toUtf8());
+  }
+  {
+    QFile out(roundDir + QStringLiteral("/lpf_graphs.dpl"));
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "restored lpf_graphs.dpl opens for writing");
+    out.write(pageTexts.first().toUtf8());
+  }
+  const QString roundExportPath =
+      roundDir + QStringLiteral("/lpf.sch.altawr.json");
+  error = altawrBridgeExportCanonicalJson(
+      roundDir + QStringLiteral("/lpf.sch"), roundExportPath);
+  check(error.isEmpty(),
+        QStringLiteral("round-trip re-export succeeds (error: %1)")
+            .arg(error));
+  if (!error.isEmpty()) return;
+  AltawrCanonicalProject round;
+  bool roundPresent = false;
+  check(altawrParseCanonicalProject(readFileOrDie(roundExportPath), &round,
+                                    &roundPresent, &error),
+        QStringLiteral("fork parser reads the re-export (error: %1)")
+            .arg(error));
+  check(roundPresent, "re-export carries the project member");
+
+  // Semantic equality of the tree: name, schematics, datasets, graphs
+  // (names/types/datasets/axes/traces) all survive export -> import ->
+  // export; the graph data itself never leaves the .dat files.
+  checkEqString(round.name, project.name, "round-trip project name");
+  checkSameItems(project.schematics, round.schematics,
+                 "round-trip schematics");
+  checkSameItems(project.datasets, round.datasets, "round-trip datasets");
+  checkSameGraphs(project.graphs, round.graphs, "round-trip graphs");
+  checkEqInt(static_cast<long long>(project.graphs.size()), 2,
+             "both sample graphs survive the round trip");
+
+  // ---- fail-fast: the fork parser names broken project members ---------
+  const int memberPosition = exportText.indexOf(QStringLiteral(",\"project\":"));
+  check(memberPosition > 0, "export text contains the project member marker");
+  if (memberPosition > 0) {
+    bool brokenPresent = true;
+    AltawrCanonicalProject broken;
+    error.clear();
+    const QString brokenText =
+        exportText.left(memberPosition) + QLatin1Char('}');
+    check(altawrParseCanonicalProject(brokenText, &broken, &brokenPresent,
+                                      &error) && !brokenPresent,
+          "a legacy file without the member parses with present=false");
+    error.clear();
+    const QString badType = QString(exportText).replace(
+        QStringLiteral("\"graph_type\":\"rectangular\""),
+        QStringLiteral("\"graph_type\":\"bode\""));
+    check(!altawrParseCanonicalProject(badType, &broken, &brokenPresent,
+                                       &error) &&
+              error.contains(QLatin1String("unknown graph type")),
+          QStringLiteral("unknown graph type fails fast (%1)").arg(error));
+  }
+}
+
 int main(int argc, char *argv[])
 {
   QCoreApplication app(argc, argv);
@@ -1487,6 +1797,7 @@ int main(int argc, char *argv[])
                   QString::fromLocal8Bit(argv[5]));
   runResistorScenarios(QString::fromLocal8Bit(argv[6]));
   runMlinLengthScenarios(QString::fromLocal8Bit(argv[7]));
+  runProjectTreeScenarios(QString::fromLocal8Bit(argv[1]));
 
   if(failures != 0) {
     std::printf("altawr_bridge_test: %d/%d checks FAILED\n", failures,
@@ -1501,7 +1812,9 @@ int main(int argc, char *argv[])
               "text round trip, import-back on marked files, malformed and "
               "out-of-bounds fail-fast; resistor export with ohm metadata, "
               "R import-back and re-export; MLIN OptL length marking export, "
-              "L import-back and re-export)\n",
+              "L import-back and re-export; project tree + named graphs: "
+              "export carries the tree, core importer accepts and re-writes "
+              "byte-stable, display-page restore round trip, fail-fasts)\n",
               checks);
   return 0;
 }
