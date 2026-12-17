@@ -147,6 +147,9 @@ QString storedParamText(const AltawrRunSettings& settings, const QString& key)
   if (key == QLatin1String("pagmo_seed")) {
     return QString::number(settings.pagmoSeed);
   }
+  if (key == QLatin1String("pagmo_population")) {
+    return QString::number(settings.pagmoPopulation);
+  }
   if (key == QLatin1String("mbh_inner_algorithm")) {
     return settings.mbhInnerAlgorithm;
   }
@@ -615,6 +618,7 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   settings.archPopSizes = parallelRequest.archPopSizes;
   settings.archSeed = parallelRequest.archSeed;
   settings.pagmoSeed = parallelRequest.pagmoSeed;
+  settings.pagmoPopulation = parallelRequest.pagmoPopulation;
   settings.mbhInnerAlgorithm = parallelRequest.mbhInnerAlgorithm;
   settings.mbhInnerGenerations = parallelRequest.mbhInnerGenerations;
   settings.mbhStop = parallelRequest.mbhStop;
@@ -1320,6 +1324,12 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
           return false;
         }
         request->pagmoSeed = value;
+      } else if (param.key == QLatin1String("pagmo_population")) {
+        if (value < 1) {
+          *error = tr("%1 must be at least one.").arg(param.label);
+          return false;
+        }
+        request->pagmoPopulation = value;
       } else if (param.key == QLatin1String("mbh_inner_generations")) {
         if (value < 1) {
           *error = tr("%1 must be at least one.").arg(param.label);

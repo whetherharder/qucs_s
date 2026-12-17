@@ -165,6 +165,11 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
              static_cast<qulonglong>(settings.archSeed));
   map.insert(QStringLiteral("pagmoSeed"),
              static_cast<qulonglong>(settings.pagmoSeed));
+  // The W-P population knob (registry-driven, additive): stored on every
+  // save; loads of pre-wave states fall back to the certified default 20
+  // (the key is optional on load).
+  map.insert(QStringLiteral("pagmoPopulation"),
+             static_cast<qulonglong>(settings.pagmoPopulation));
   // The §5.1 MBH-restart surface (registry-driven, additive): every store
   // writes the map; loads of pre-overhaul states fall back to the certified
   // defaults (the key is optional on load).
@@ -406,6 +411,20 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
     *error = QStringLiteral(
         "the stored pagmo seed must fit the 32-bit pagmo seed range");
     return false;
+  }
+  // The W-P population knob (optional on load: absent = the certified
+  // default 20; present = a positive integer, the per-kernel minimums stay
+  // the core adapter's run-time authority).
+  const QVariant storedPopulation = map.value(QStringLiteral("pagmoPopulation"));
+  if(storedPopulation.isValid()) {
+    bool populationOk = false;
+    const qulonglong population = storedPopulation.toULongLong(&populationOk);
+    if(!populationOk || population < 1) {
+      *error = QStringLiteral(
+          "the stored pagmo population must be a positive integer");
+      return false;
+    }
+    settings.pagmoPopulation = population;
   }
   // The §5.1 MBH-restart surface (registry-driven, additive): every member
   // optional, absent = the certified default (pre-overhaul states load

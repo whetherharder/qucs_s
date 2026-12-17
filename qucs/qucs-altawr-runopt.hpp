@@ -301,6 +301,12 @@ struct AltawrRunoptRequest {
   QList<quint64> archPopSizes;  // empty = the default 20 per island
   quint64 archSeed = 0;         // archipelago master seed
   quint64 pagmoSeed = 0;        // pagmo kernels master seed (32-bit range)
+  // The W-P population knob (registry-driven): forwarded onto the core's
+  // E2eConfig::pagmo_population for EVERY pagmo algorithm (the certified
+  // default 20 reproduces the pre-field runs bitwise; the per-kernel
+  // minimums are the adapter gates: de >= 5, pso_gen >= 1, sga >= 2,
+  // sade/de1220 >= 7).
+  quint64 pagmoPopulation = 20;
   // The §5.1 MBH-restart surface (registry-driven, additive): consumed only
   // when algorithm == "pagmo_mbh"; every other algorithm ignores these
   // fields and keeps its byte-identical legacy behavior. The defaults are

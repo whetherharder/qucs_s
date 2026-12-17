@@ -199,6 +199,17 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/emp_patcher/emp_patcher.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/e2e_core.cpp"
     "${ALTAWR_CORE_DIR}/src/tools/opt_checkpoint.cpp"
+    # The run-history sink (wave W-L, core PR #100): e2e_core and
+    # optimization.cpp reference history::RunWriter, so the bridge compiles
+    # the same three history sources (plus the vendored sqlite amalgamation)
+    # the core's altawr_history library carries. The fork bridge compiles
+    # the core sources directly, so a new core dependency must be mirrored
+    # here — the W-P fork gate caught the stale list as undefined
+    # history::RunWriter symbols.
+    "${ALTAWR_CORE_DIR}/src/history/history_db.cpp"
+    "${ALTAWR_CORE_DIR}/src/history/run_writer.cpp"
+    "${ALTAWR_CORE_DIR}/src/history/jsonl_import.cpp"
+    "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1/sqlite3.c"
     # The remote worker stack (parallel-remote GUI slice): the control-side
     # transport, protocol, circuit codec and RemoteBackend — the same four
     # sources the altawr repository's altawr_remote library compiles
@@ -218,8 +229,15 @@ inline constexpr std::string_view kAwrExprGrammar =
       # whose headers resolve their siblings against the qucs source dir
       "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
   target_include_directories(qucs_altawr_bridge SYSTEM PUBLIC
-      "${ALTAWR_PEGLIB_DIR}")
+      "${ALTAWR_PEGLIB_DIR}"
+      # the vendored sqlite amalgamation's headers (the history writer).
+      "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
+  # The sqlite defaults of the core's altawr_sqlite library (the shared
+  # multi-process contract relies on the serialized threadsafe default).
+  set_source_files_properties(
+      "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1/sqlite3.c"
+      PROPERTIES COMPILE_DEFINITIONS "SQLITE_ENABLE_API_ARMOR=0")
   # Sparse-default REV 2 core (results/sparse-default-20261216/REVIEW.md):
   # ONE multi-backend binary — the bridge compiles detail/mna.cpp and
   # detail/solver_backend.cpp directly, so the runtime registry (and the

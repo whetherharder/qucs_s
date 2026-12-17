@@ -786,7 +786,9 @@ void runAlgorithmList()
     hasRandom |= entry.name == QStringLiteral("random");
     hasNlopt |= entry.name == QStringLiteral("nlopt_ln_sbplx");
     if (entry.name == QStringLiteral("grid")) {
-      gridEntryOk = entry.params.isEmpty() && !entry.executor &&
+      // The W-P surface: grid carries the executor flag (the workers > 1
+      // ordered-commit candidate dispatch) and still no tunables.
+      gridEntryOk = entry.params.isEmpty() && entry.executor &&
                     entry.available;
     }
     // The fork entry mirrors the core registry's canonical spelling: the
@@ -827,9 +829,32 @@ void runAlgorithmList()
   }
   check(hasLuksanLbfgs, "the registry lists the certified nlopt_LD_LBFGS");
   check(hasMbh, "the registry lists the certified pagmo_mbh wrapper");
-  check(mbhParamCount == 5,
-        "pagmo_mbh declares its five certified tunables (seed + inner "
-        "algorithm/generations/stop/perturb)");
+  check(mbhParamCount == 6,
+        "pagmo_mbh declares its six certified tunables (seed + population "
+        "+ inner algorithm/generations/stop/perturb)");
+  // The W-P batch-fitness entries: the registry-driven combo lists them
+  // with the executor flag set (the workers > 1 batch surface) and the
+  // population descriptor present.
+  for (const char* batchName : {"pagmo_de", "pagmo_pso_gen"}) {
+    bool found = false;
+    for (const AltawrRunoptAlgorithmEntry& entry : entries) {
+      if (entry.name == QLatin1String(batchName)) {
+        found = true;
+        check(entry.executor,
+              QStringLiteral("%1 carries the executor flag (the batch "
+                             "workers surface)").arg(entry.name).toUtf8().constData());
+        bool hasPopulation = false;
+        for (const AltawrRunoptAlgorithmParam& param : entry.params) {
+          hasPopulation |= param.key == QStringLiteral("pagmo_population");
+        }
+        check(hasPopulation,
+              QStringLiteral("%1 declares the pagmo_population "
+                             "descriptor").arg(entry.name).toUtf8().constData());
+      }
+    }
+    check(found, QStringLiteral("the registry lists the certified %1 "
+                                "batch kernel").arg(batchName).toUtf8().constData());
+  }
 #if defined(ALTAWR_WITH_PAGMO)
   for (const AltawrRunoptAlgorithmEntry& entry : entries) {
     if (entry.name == QStringLiteral("pagmo_mbh")) {
@@ -1142,11 +1167,15 @@ void runAlgorithmFailFasts()
     checkContains(errorText,
                   "must not exceed the worker count",
                   "the P_total error names the budget rule");
-    // Grid (non-executor) is free to oversubscribe its threads.
+    // The W-P surface: grid is an executor entry too (ordered-commit
+    // candidates), so the P_total rule covers it the same way.
     AltawrRunoptRequest gridRequest = request;
     gridRequest.algorithm = QStringLiteral("grid");
+    check(!altawrValidateParallelConfig(gridRequest, &errorText),
+          "the P_total rule fires on the grid executor (W-P)");
+    gridRequest.freqThreads = 2;
     check(altawrValidateParallelConfig(gridRequest, &errorText),
-          "a non-executor algorithm is free of the P_total rule: " +
+          "the grid executor validates inside its worker budget: " +
               errorText.toStdString());
 #else
     check(!altawrValidateParallelConfig(request, &errorText),
@@ -4194,10 +4223,25 @@ void runParallelConfigValidation()
   checkContains(error, "must not exceed the worker count",
                 "parallel: the P_total error names the rule");
 
-  // Grid ignores the executor layout: any positive pair validates.
+  // The W-P surface: grid is an executor entry (ordered-commit candidates),
+  // so the P_total rule binds it exactly like multistart; the workers > 1
+  // count on a SERIAL algorithm is rejected outright naming the
+  // parallelizable set; workers = 1 keeps freq_threads unrestricted.
   request.algorithm = QStringLiteral("grid");
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: grid workers=2 with freq_threads=4 hits the P_total rule");
+  checkContains(error, "must not exceed the worker count",
+                "parallel: the grid P_total error names the rule");
+  request.algorithm = QStringLiteral("random");
+  check(!altawrValidateParallelConfig(request, &error),
+        "parallel: workers=2 on the serial random search is rejected");
+  checkContains(error, "has no effect on the serial algorithm 'random'",
+                "parallel: the serial guard names the algorithm");
+  request.workers = 1;
+  request.freqThreads = 8;
   check(altawrValidateParallelConfig(request, &error),
-        "parallel: grid runs any positive pair: " + error.toStdString());
+        "parallel: workers=1 keeps freq_threads unrestricted: " +
+            error.toStdString());
 
   // The multistart parameters.
   request.algorithm = QStringLiteral("multistart");
