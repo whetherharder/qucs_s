@@ -786,7 +786,9 @@ void runAlgorithmList()
     hasRandom |= entry.name == QStringLiteral("random");
     hasNlopt |= entry.name == QStringLiteral("nlopt_ln_sbplx");
     if (entry.name == QStringLiteral("grid")) {
-      gridEntryOk = entry.params.isEmpty() && !entry.executor &&
+      // The W-P surface: grid carries the executor flag (the workers > 1
+      // ordered-commit candidate dispatch) and still no tunables.
+      gridEntryOk = entry.params.isEmpty() && entry.executor &&
                     entry.available;
     }
     // The fork entry mirrors the core registry's canonical spelling: the
@@ -1171,8 +1173,9 @@ void runAlgorithmFailFasts()
     gridRequest.algorithm = QStringLiteral("grid");
     check(!altawrValidateParallelConfig(gridRequest, &errorText),
           "the P_total rule fires on the grid executor (W-P)");
+    gridRequest.freqThreads = 2;
     check(altawrValidateParallelConfig(gridRequest, &errorText),
-          "a non-executor algorithm is free of the P_total rule: " +
+          "the grid executor validates inside its worker budget: " +
               errorText.toStdString());
 #else
     check(!altawrValidateParallelConfig(request, &errorText),
