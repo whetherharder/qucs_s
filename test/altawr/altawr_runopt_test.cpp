@@ -1644,6 +1644,23 @@ void runLuksanRuns(const QString& schPath)
               "evaluation)");
     check(std::isfinite(report.bestCost) && report.bestCost > 0.0,
           std::string("Luksan: the ") + algorithm + " run has a best cost");
+    // The termination truth (the W-J2 reopen check found a run the GUI
+    // reported as "Optimization finished" while Details showed
+    // Termination: library_error, NLopt result code -1): an error
+    // termination is NOT a success, and neither is a best point worse than
+    // the start. The gates mirror the core's own e2e gates (altawr#107:
+    // summary.best_cost <= summary.initial_cost,
+    // summary.termination != "library_error").
+    check(report.termination != QLatin1String("library_error"),
+          std::string("Luksan: the ") + algorithm +
+              " run does not terminate with library_error (termination: " +
+              report.termination.toStdString() + ", detail: " +
+              report.terminationDetail.toStdString() + ")");
+    check(report.bestCost <= report.initialCost,
+          std::string("Luksan: the ") + algorithm +
+              " run's best cost does not exceed the start cost (start " +
+              std::to_string(report.initialCost) + ", best " +
+              std::to_string(report.bestCost) + ")");
   }
   // The registry availability flags agree with the now-enabled family.
   for (const AltawrRunoptAlgorithmEntry& entry :

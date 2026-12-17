@@ -2308,10 +2308,13 @@ int altawrApplyPlan(Schematic* Sch, const AltawrRunoptReport& report)
   return applied;
 }
 
-// The shared tail of Run and Continue: the checkpoint lifecycle of the
-// finished run (stopped/budget-terminated writes or refreshes the
-// checkpoint, any other termination completes and clears one), the applied
-// plan, and the identical report dialog. Returns false (with the dialog
+// The shared tail of Run and Continue: the truth gate of the finished run
+// (a "library_error" termination or a best point worse than the start is a
+// failure — reported with the critical styling and NEVER applied to the
+// schematic), the checkpoint lifecycle of the finished run
+// (stopped/budget-terminated writes or refreshes the checkpoint, any other
+// termination completes and clears one), the applied plan (a failure
+// applies nothing), and the report dialog. Returns false (with the dialog
 // shown) when the checkpoint could not be written — the caller stops.
 bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
                      const QString& schPath,
@@ -2322,6 +2325,24 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
 {
   const bool stopped = report.termination == QLatin1String("cancelled");
   const bool budget = report.termination == QLatin1String("budget_exhausted");
+  // The truth gate (W-J2): the report's termination and costs decide the
+  // outcome, not merely the absence of a cancellation. Two outcomes are
+  // failures and are never dressed up as success nor applied to the
+  // schematic:
+  //  - "library_error": the optimizer library itself failed (the adapter
+  //    maps every unrecognized NLopt result code, e.g. the Luksan NLOPT_FAILURE
+  //    of the unscaled-SI-domain defect, onto it);
+  //  - a best point WORSE than the evaluated start (bestCost > initialCost):
+  //    the run never improved the nominals, so "cost X -> Y" with Y > X and
+  //    an applied corner point would mask the failure (exactly what the W-J2
+  //    reopen check showed the user).
+  // The comparison mirrors the core's own e2e gates (altawr#107:
+  // summary.best_cost <= summary.initial_cost,
+  // summary.termination != "library_error").
+  const bool libraryError =
+      report.termination == QLatin1String("library_error");
+  const bool worseThanStart = report.bestCost > report.initialCost;
+  const bool failed = libraryError || worseThanStart;
   QString checkpointNote;
   if(stopped || budget) {
     QString checkpointError;
@@ -2338,7 +2359,9 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   }
   app->altawrUpdateContinueAction();
 
-  const int applied = altawrApplyPlan(Sch, report);
+  // A failed run changes nothing: the import-back plan is dropped, the
+  // schematic stays exactly as it was before the run.
+  const int applied = failed ? 0 : altawrApplyPlan(Sch, report);
 
   QString details;
   details += QucsApp::tr("Engine: %1").arg(report.engine) + QLatin1Char('\n');
@@ -2371,6 +2394,8 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   }
   if(report.changes.isEmpty())
     details += QucsApp::tr("No component value changed.") + QLatin1Char('\n');
+  else if(failed)
+    details += QucsApp::tr("Import-back plan (NOT applied):") + QLatin1Char('\n');
   for (const AltawrRunoptChange &Change : report.changes) {
     details += QucsApp::tr("%1 (%2): %3 -> %4")
                    .arg(Change.componentName, Change.propertyName,
@@ -2384,7 +2409,32 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   }
 
   QString headline;
-  if(stopped) {
+  if(failed) {
+    // The failure headline names the termination code and says plainly that
+    // nothing reached the schematic. The critical icon is the standard error
+    // styling of the codebase.
+    QString reason;
+    if(libraryError)
+      reason = QucsApp::tr(
+          "the optimizer library reported an error "
+          "(termination: library_error).");
+    else
+      reason = QucsApp::tr(
+          "the best point found (cost %1) is worse than the start "
+          "(cost %2).")
+          .arg(QString::number(report.bestCost, 'g', 10),
+               QString::number(report.initialCost, 'g', 10));
+    if(!report.terminationDetail.isEmpty())
+      reason += QLatin1Char('\n') +
+          QucsApp::tr("Termination detail: %1").arg(report.terminationDetail);
+    headline = QucsApp::tr(
+        "Optimization FAILED after %1 evaluation(s): %2"
+        "\nNothing was applied to the schematic; the document is unchanged."
+        "\n%3")
+        .arg(report.evaluations)
+        .arg(reason)
+        .arg(checkpointNote);
+  } else if(stopped) {
     headline = QucsApp::tr(
         "Optimization stopped at %1 evaluation(s); the best point found so "
         "far was applied (cost %2 -> %3)."
@@ -2410,8 +2460,9 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
         .arg(report.changes.size())
         .arg(checkpointNote);
   }
-  QMessageBox box(QMessageBox::Information, title, headline,
-                  QMessageBox::Ok, app);
+  const QMessageBox::Icon boxIcon =
+      failed ? QMessageBox::Critical : QMessageBox::Information;
+  QMessageBox box(boxIcon, title, headline, QMessageBox::Ok, app);
   box.setDetailedText(details.trimmed());
   box.exec();
 
