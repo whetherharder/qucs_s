@@ -694,13 +694,14 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
   monitorSCheck->setChecked(settings.monitor.plotSCurves);
   // The registry-driven parameter rows of the stored algorithm, rebuilt
   // LAST (the combo selection was set above with blocked signals): the
-  // stored values win over any in-session edits (the map clears), the
-  // executor rule (no live S curves on the multistart/archipelago master
-  // commits) wins over a stored S-curve preference — the same order the
+  // stored values win over any in-session edits (the memory clears and
+  // the rebuild does NOT re-capture the outgoing editors), the executor
+  // rule (no live S curves on the multistart/archipelago master commits)
+  // wins over a stored S-curve preference — the same order the
   // pre-overhaul constructor applied.
   lastParamValues_.clear();
   appliedSettings_ = settings;
-  rebuildAlgorithmParams();
+  rebuildAlgorithmParams(false);
 }
 
 void AltawrRunDialog::rebuildGoalRows(const QList<AltawrRunoptGoal>& goals)
@@ -1053,21 +1054,25 @@ bool AltawrRunDialog::parseMonitor(AltawrMonitorSetup* setup,
   return altawrValidateMonitorSetup(*setup, error);
 }
 
-void AltawrRunDialog::rebuildAlgorithmParams()
+void AltawrRunDialog::rebuildAlgorithmParams(bool captureSessionEdits)
 {
   if (algorithmParamsForm == nullptr) {
     return;
   }
   // The in-session per-algorithm edit memory: snapshot the LIVE editor map
   // before clearing, so switching algorithms away and back restores the
-  // values the user typed (a stored-state apply clears the map first —
-  // the stored values win there).
-  for (auto it = paramEditors_.cbegin(); it != paramEditors_.cend(); ++it) {
-    const QString& key = it.key();
-    if (auto* edit = qobject_cast<QLineEdit*>(it.value())) {
-      lastParamValues_.insert(key, edit->text().trimmed());
-    } else if (auto* combo = qobject_cast<QComboBox*>(it.value())) {
-      lastParamValues_.insert(key, combo->currentText());
+  // values the user typed. applySettings passes false — its cleared
+  // memory must stay cleared, otherwise this snapshot would re-enter the
+  // old editor values and silently override the stored state being
+  // applied.
+  if (captureSessionEdits) {
+    for (auto it = paramEditors_.cbegin(); it != paramEditors_.cend(); ++it) {
+      const QString& key = it.key();
+      if (auto* edit = qobject_cast<QLineEdit*>(it.value())) {
+        lastParamValues_.insert(key, edit->text().trimmed());
+      } else if (auto* combo = qobject_cast<QComboBox*>(it.value())) {
+        lastParamValues_.insert(key, combo->currentText());
+      }
     }
   }
   // Clear the previous algorithm's rows and DESTROY the old editors

@@ -120,8 +120,12 @@ class AltawrRunDialog : public QDialog {
   // editors are destroyed SYNCHRONOUSLY and the live set is registered in
   // paramEditors_ — parsing and applying reference that map directly, so
   // a stale editor set can never shadow the visible one (the W-E MSI
-  // reopen-defect mechanism, DEFECT 1 of 2026-12-17).
-  void rebuildAlgorithmParams();
+  // reopen-defect mechanism, DEFECT 1 of 2026-12-17). With
+  // captureSessionEdits (the combo-change default) the current editor
+  // values snapshot into the in-session memory first; applySettings
+  // passes false — a stored apply must not re-enter the values it is
+  // about to override.
+  void rebuildAlgorithmParams(bool captureSessionEdits = true);
   // Parses the per-algorithm parameter rows of the current selection into
   // the request's typed fields (fail-fast per row, the error names the row
   // label; the gate rules mirror the core's validation). Reads the live
