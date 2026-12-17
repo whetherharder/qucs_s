@@ -115,18 +115,24 @@ class AltawrRunDialog : public QDialog {
   // Rebuilds the registry-driven per-algorithm parameter panel for the
   // current algorithmCombo selection: one labeled row per descriptor of
   // the selected certified algorithm (the row editors carry
-  // "altawrParam_<key>" object names), pre-filled with the given stored
-  // values when present (defaults otherwise).
+  // "altawrParam_<key>" object names), pre-filled from the in-session edit
+  // memory / the last applied stored state (defaults otherwise). The old
+  // editors are destroyed SYNCHRONOUSLY and the live set is registered in
+  // paramEditors_ — parsing and applying reference that map directly, so
+  // a stale editor set can never shadow the visible one (the W-E MSI
+  // reopen-defect mechanism, DEFECT 1 of 2026-12-17).
   void rebuildAlgorithmParams();
   // Parses the per-algorithm parameter rows of the current selection into
   // the request's typed fields (fail-fast per row, the error names the row
-  // label; the gate rules mirror the core's validation). Pure; shared by
-  // the validation and the collection paths.
+  // label; the gate rules mirror the core's validation). Reads the live
+  // paramEditors_ map only. Pure; shared by the validation and the
+  // collection paths.
   bool parseAlgorithmParams(AltawrRunoptRequest* request, QString* error) const;
   // The typed value of one parameter row as stored/applied (empty = the
-  // descriptor default applies).
+  // descriptor default applies); read from the live editor map.
   QString paramRowText(const QString& key) const;
-  // Fills one parameter row from its stored spelling (empty = the default).
+  // Fills one parameter row from its stored spelling (empty = the default);
+  // writes the live editor map only.
   void applyParamRow(const AltawrRunoptAlgorithmParam& param,
                      const QString& text);
 
@@ -163,8 +169,25 @@ class AltawrRunDialog : public QDialog {
   // The registry-driven per-algorithm parameter panel: the form is cleared
   // and rebuilt from the selected entry's descriptors on every combo
   // change (one row per tunable: seed, population sizes, mbh inner
-  // gens/stop/perturb, multistart k, archipelago topology, ...).
+  // gens/stop/perturb, multistart k, archipelago topology, ...). The
+  // panel builds EXACTLY ONCE per dialog lifetime for the prefill path
+  // (applySettings) plus once per later explicit applySettings / combo
+  // change; the teardown destroys the old editors synchronously, so a
+  // stale set can never outlive the rebuild as a findChild-visible
+  // zombie (the W-E MSI DEFECT 1 mechanism: deleteLater posted from the
+  // constructor fires only when exec()'s nested loop level returns,
+  // leaving the dead set as a live child for the whole dialog lifetime).
   QFormLayout* algorithmParamsForm = nullptr;
+  // The LIVE editor set of the parameter panel, keyed by the registry
+  // parameter key: the ONLY lookup path for parsing and applying (never
+  // findChild, whose first-match order can pick a stale, pending-deletion
+  // editor over the visible one). Rebuilt with the panel.
+  QMap<QString, QWidget*> paramEditors_;
+  // True once the parameter panel exists; the constructor's tail uses it
+  // to keep the panel at exactly ONE build for the prefill path
+  // (applySettings already rebuilt it; the tail covers the no-prefill
+  // default selection).
+  bool panelBuilt_ = false;
   // The in-session per-algorithm edit memory: switching algorithms away
   // and back restores the values the user typed (key -> row spelling).
   // Cleared when a stored state is applied (the stored values win).

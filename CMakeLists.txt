@@ -329,7 +329,15 @@ inline constexpr std::string_view kAwrExprGrammar =
     set(NLOPT_GUILE OFF CACHE BOOL "" FORCE)
     set(NLOPT_JAVA OFF CACHE BOOL "" FORCE)
     set(NLOPT_SWIG OFF CACHE BOOL "" FORCE)
-    set(NLOPT_LUKSAN OFF CACHE BOOL "" FORCE)
+    # The LGPL Luksan family is ENABLED (DEFECT 2 fix, 2026-12-17): the
+    # certified LD_LBFGS/LD_VAR1/LD_VAR2 registry entries run only when the
+    # fetched NLopt carries the Luksan solvers — with OFF the combo listed
+    # them and the run failed mid-flight ("produced no best evaluation").
+    # Mirrors the altawr core's own pinned-NLopt build (S10 enablement,
+    # 2026-12-15; the family is audited deterministic). LGPL applies to the
+    # fetched build only and is informational — the fork is not distributed
+    # (user decision, 2025-12-15).
+    set(NLOPT_LUKSAN ON CACHE BOOL "" FORCE)
     set(NLOPT_TESTS OFF CACHE BOOL "" FORCE)
     set(BUILD_SHARED_LIBS OFF)
     include(FetchContent)

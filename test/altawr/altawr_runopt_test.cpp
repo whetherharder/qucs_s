@@ -106,6 +106,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QFormLayout>
+#include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -1373,6 +1375,258 @@ void runAlgorithmSwitchChain()
             chained.resumeAlgoChain.at(0) == QStringLiteral("grid") &&
             chained.resumeAlgoChain.at(1) == QStringLiteral("pagmo_mbh"),
         "the recorded chain seeds the resumed request");
+}
+
+// The VISIBLE editor of one parameter row: the widget the user sees and
+// types into, located through the form layout (label text match) — NOT
+// through findChild-by-objectName, whose first-match order in the
+// pre-fix code could land on a stale, pending-deletion editor set.
+QWidget* visibleParamField(QDialog& dialog, const QString& label)
+{
+  auto* group = dialog.findChild<QGroupBox*>(
+      QStringLiteral("altawrAlgorithmParamsGroup"));
+  if (group == nullptr) {
+    return nullptr;
+  }
+  auto* form = qobject_cast<QFormLayout*>(group->layout());
+  if (form == nullptr) {
+    return nullptr;
+  }
+  for (int row = 0; row < form->rowCount(); ++row) {
+    QLayoutItem* labelItem = form->itemAt(row, QFormLayout::LabelRole);
+    QLayoutItem* fieldItem = form->itemAt(row, QFormLayout::FieldRole);
+    if (labelItem == nullptr || fieldItem == nullptr) {
+      continue; // spanning rows (the no-tunables notice) have no label
+    }
+    QWidget* labelWidget = labelItem->widget();
+    QWidget* fieldWidget = fieldItem->widget();
+    if (labelWidget == nullptr || fieldWidget == nullptr) {
+      continue;
+    }
+    if (auto* text = qobject_cast<QLabel*>(labelWidget)) {
+      if (text->text() == label) {
+        return fieldWidget;
+      }
+    }
+  }
+  return nullptr;
+}
+
+// The count of editors registered under one parameter object name in the
+// dialog's child tree: 1 is the invariant (a second, stale set was the
+// W-E MSI reopen-defect mechanism).
+int editorSetCount(QDialog& dialog, const QString& key)
+{
+  return dialog.findChildren<QWidget*>(
+             QStringLiteral("altawrParam_") + key)
+      .size();
+}
+
+// The W-E MSI reopen defect (reproduced 3x on the installed product:
+// archipelago islands 8 typed, 6 ran): a stored-state prefill built the
+// parameter panel (applySettings) and the constructor tail built it
+// AGAIN; the first editor set died via deleteLater — which, posted from
+// the constructor (outside/under exec()'s loop level), never fires
+// during the dialog's lifetime — so the dead set stayed a live child,
+// the findChild-first-match parse read the DEAD editors, and the user's
+// typed edits in the visible set were silently discarded.
+//
+// What headless CAN assert (and these checks FAIL on the pre-fix code):
+// the structural invariants that eliminate the mechanism class —
+//   * exactly one editor per parameter key in the child tree after a
+//     stored-state reopen (pre-fix: 2 sets, the deferred deletions
+//     never run headless either);
+//   * typed edits on the VISIBLE layout editor reaching the request and
+//     the collected settings (pre-fix the visible editor and the parsed
+//     editor were different objects);
+//   * the no-tunables notice never stacking across algorithm switches.
+// What headless CANNOT assert: exec()'s nested-loop DeferredDelete
+// timing itself (deletions posted at the constructor's loop level fire
+// only when exec() returns — the exact W-E MSI mid-exec divergence is
+// not reproducible without a real event loop). The fix removes that
+// mechanism class by construction: one guarded constructor build,
+// synchronous teardown (plain delete), and parsing/apply bound to the
+// live member editor map instead of findChild.
+void runReopenSemantics(const AltawrRunoptPreflight& preflight)
+{
+  QString errorText;
+  // A known clean stored state (Grid), so dialog A opens without
+  // parameter rows and the user's configuration below is the only source
+  // of the archipelago values.
+  {
+    AltawrRunSettings clean;
+    clean.gridStartHz = 100.0e6;
+    clean.gridStopHz = 1.0e9;
+    clean.gridPoints = 91;
+    clean.algorithm = QStringLiteral("grid");
+    clean.goals.append(defaultGoal());
+    QSettings store(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
+    altawrStoreRunSettings(store, clean);
+  }
+
+#if defined(ALTAWR_WITH_PAGMO)
+  // Dialog A: the user opens the dialog, picks Archipelago, types
+  // islands=6 into the VISIBLE field and accepts (the run stores the
+  // accepted settings — collectSettings + altawrStoreRunSettings, the
+  // exact slotRun tail).
+  AltawrRunSettings accepted;
+  {
+    AltawrRunDialog dialogA(preflight, QString(), nullptr);
+    auto* combo = dialogA.findChild<QComboBox*>(
+        QStringLiteral("altawrAlgorithmCombo"));
+    check(combo != nullptr, "reopen A: the algorithm combo exists");
+    const int archIndex = combo->findData(QStringLiteral("archipelago"));
+    check(archIndex >= 0, "reopen A: the combo lists Archipelago");
+    combo->setCurrentIndex(archIndex);
+    auto* islands = qobject_cast<QLineEdit*>(
+        visibleParamField(dialogA, QStringLiteral("Archipelago islands")));
+    check(islands != nullptr,
+          "reopen A: the visible islands editor exists in the form layout");
+    if (islands == nullptr) {
+      return;
+    }
+    islands->setText(QStringLiteral("6"));
+    accepted = dialogA.collectSettings();
+    check(accepted.algorithm == QStringLiteral("archipelago") &&
+              accepted.archIslands == 6,
+          "reopen A: the typed islands reach the collected settings");
+    QSettings store(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
+    altawrStoreRunSettings(store, accepted);
+  }
+
+  // Dialog B: the REOPEN — a fresh instance in the same process; the
+  // constructor prefill finds the stored state and builds the panel
+  // through applySettings. This is the exact path that double-built
+  // pre-fix.
+  AltawrRunDialog dialogB(preflight, QString(), nullptr);
+  // The structural invariant: exactly one editor per parameter key (the
+  // duplicate dead set is gone).
+  for (const char* key :
+       {"arch_islands", "arch_gens_per_barrier", "arch_local_algorithm",
+        "arch_pop_sizes", "arch_seed"}) {
+    check(editorSetCount(dialogB, QLatin1String(key)) == 1,
+          std::string("reopen B: exactly one editor set for '") + key +
+              "' (the stale set must not outlive the rebuild)");
+  }
+  // The visible field carries the stored islands; typing 8 into it must
+  // reach the request (pre-fix the parse read the stale set and returned
+  // the stored 6).
+  auto* visible = qobject_cast<QLineEdit*>(
+      visibleParamField(dialogB, QStringLiteral("Archipelago islands")));
+  check(visible != nullptr,
+        "reopen B: the visible islands editor exists in the form layout");
+  if (visible == nullptr) {
+    return;
+  }
+  check(visible->text() == QStringLiteral("6"),
+        "reopen B: the visible field prefills with the stored islands");
+  visible->setText(QStringLiteral("8"));
+  AltawrRunoptRequest reopened;
+  dialogB.fillRequest(&reopened);
+  check(reopened.algorithm == QStringLiteral("archipelago") &&
+            reopened.archIslands == 8,
+        "reopen B: the typed islands 8 reach the request (the pre-fix "
+        "defect ran the stale 6)");
+  QString errorText2;
+  check(altawrValidateParallelConfig(reopened, &errorText2),
+        "reopen B: the typed request passes the validation: " +
+            errorText2.toStdString());
+  const AltawrRunSettings collectedB = dialogB.collectSettings();
+  check(collectedB.archIslands == 8,
+        "reopen B: collectSettings reads the typed islands back");
+  // Switching away and back inside the same session: the in-session
+  // memory restores 8 and the parse still reads the live editor.
+  auto* comboB = dialogB.findChild<QComboBox*>(
+      QStringLiteral("altawrAlgorithmCombo"));
+  comboB->setCurrentIndex(comboB->findData(QStringLiteral("grid")));
+  comboB->setCurrentIndex(comboB->findData(QStringLiteral("archipelago")));
+  check(editorSetCount(dialogB, QStringLiteral("arch_islands")) == 1,
+        "reopen B: the algorithm round trip keeps exactly one editor set");
+  AltawrRunoptRequest roundTripped;
+  dialogB.fillRequest(&roundTripped);
+  check(roundTripped.archIslands == 8,
+        "reopen B: the in-session memory restores the typed islands");
+  // A repeated explicit applySettings keeps one editor set and the
+  // stored values win.
+  AltawrRunSettings again = collectedB;
+  again.archIslands = 5;
+  dialogB.applySettings(again);
+  check(editorSetCount(dialogB, QStringLiteral("arch_islands")) == 1,
+        "reopen B: a repeated applySettings keeps exactly one editor set");
+  dialogB.fillRequest(&reopened);
+  check(reopened.archIslands == 5,
+        "reopen B: the last applied stored state wins over the memory");
+#else
+  Q_UNUSED(preflight);
+#endif
+
+  // The no-tunables notice (the zombie label of the pre-fix mechanism):
+  // repeated switches onto a parameter-less algorithm keep exactly one
+  // notice label.
+  {
+    AltawrRunDialog dialog(preflight, QString(), nullptr);
+    auto* combo = dialog.findChild<QComboBox*>(
+        QStringLiteral("altawrAlgorithmCombo"));
+    const int gridIndex = combo->findData(QStringLiteral("grid"));
+    combo->setCurrentIndex(gridIndex);
+    combo->setCurrentIndex(gridIndex); // a second visit of the same entry
+    check(dialog.findChildren<QLabel*>(
+              QStringLiteral("altawrParamsEmptyLabel"))
+              .size() == 1,
+          "the no-tunables notice never stacks across rebuilds");
+  }
+}
+
+// The DEFECT 2 proof (W-E MSI window: LD_LBFGS listed in the combo, the
+// run died mid-flight "produced no best evaluation"): the registry's
+// Luksan entries actually RUN in this build — the fork's pinned NLopt
+// fetches with NLOPT_LUKSAN=ON now, matching the altawr core's own S10
+// enablement (audited deterministic family).
+void runLuksanRuns(const QString& schPath)
+{
+  AltawrRunoptPreflight preflight;
+  QString errorText;
+  check(altawrPreflightRunopt(readText(schPath),
+                              QFileInfo(schPath).fileName(),
+                              &preflight, &errorText),
+        "Luksan: pre-flight succeeds: " + errorText.toStdString());
+  if (failures != 0) return;
+  for (const char* algorithm :
+       {"nlopt_LD_LBFGS", "nlopt_LD_VAR1", "nlopt_LD_VAR2"}) {
+    AltawrRunoptRequest request;
+    request.schematicPath = schPath;
+    request.schematicText = readText(schPath);
+    request.gridStartHz = preflight.gridStartHz;
+    request.gridStopHz = preflight.gridStopHz;
+    request.gridPoints = preflight.gridPoints;
+    request.goals.append(defaultGoal());
+    request.algorithm = QLatin1String(algorithm);
+    request.maxEvals = 30;
+    AltawrRunoptReport report;
+    check(altawrRunOptimization(request, &report, &errorText),
+          std::string("Luksan: the ") + algorithm +
+              " run succeeds: " + errorText.toStdString());
+    if (failures != 0) return;
+    check(report.algorithm == QLatin1String(algorithm),
+          std::string("Luksan: the report names the run algorithm"));
+    check(report.evaluations > 0,
+          std::string("Luksan: the ") + algorithm +
+              " run evaluated (the pre-fix build died before any best "
+              "evaluation)");
+    check(std::isfinite(report.bestCost) && report.bestCost > 0.0,
+          std::string("Luksan: the ") + algorithm + " run has a best cost");
+  }
+  // The registry availability flags agree with the now-enabled family.
+  for (const AltawrRunoptAlgorithmEntry& entry :
+       altawrRunoptAlgorithmEntries()) {
+    if (entry.name == QStringLiteral("nlopt_LD_LBFGS") ||
+        entry.name == QStringLiteral("nlopt_LD_VAR1") ||
+        entry.name == QStringLiteral("nlopt_LD_VAR2")) {
+      check(entry.available,
+            "the registry lists " + entry.name.toStdString() +
+                " as available in this build");
+    }
+  }
 }
 
 // The edited dialog grid flows into the run: stop the grid at 500 MHz and
@@ -5460,6 +5714,20 @@ int main(int argc, char* argv[])
   runAlgorithmFailFasts();
   runAlgorithmPersistence();
   runAlgorithmSwitchChain();
+  {
+    AltawrRunoptPreflight reopenPreflight;
+    QString reopenError;
+    check(altawrPreflightRunopt(readText(runoptPath),
+                                QLatin1String(RunoptFixtureName),
+                                &reopenPreflight, &reopenError),
+          "reopen: pre-flight succeeds");
+    if(failures == 0) {
+      runReopenSemantics(reopenPreflight);
+    }
+  }
+#if defined(ALTAWR_WITH_NLOPT)
+  runLuksanRuns(runoptPath);
+#endif
   runHappyPath(runoptPath);
   runMultiGoal(runoptPath);
   runBudgetTerminated(runoptPath);
