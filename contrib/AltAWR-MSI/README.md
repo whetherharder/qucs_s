@@ -326,3 +326,91 @@ FetchContent):
 * ccache.exe is a native Windows binary (no msys2 runtime, nothing forks) —
   broken-CPUID safe by construction, like the whole native kit.
 
+
+## 9. Full-functionality build (the default)
+
+Since 17.12.2026 the FULL build is the default (user directive: «дефолтная
+сборка — полная»): running either script with no flags builds the MSI
+with ALL optional AltAWR backends compiled in:
+
+* `-DALTAWR_ENABLE_NLOPT=ON`, `-DALTAWR_ENABLE_PAGMO=ON` — the whole
+  certified algorithm registry of the Run dialog (14 entries instead of
+  Grid/Random);
+* the OpenBLAS solver backend (auto-detect by prefix; suite and worker).
+
+`-MinimalFunctionality` on either script (or the machine env
+`ALTAWR_MSI_MINIMAL=1`) opts out and restores the previous minimal MSI.
+The legacy `-FullFunctionality` switch / `ALTAWR_MSI_FULL=1` are accepted
+and now just mean the default, so older command lines keep working.
+
+### What `setup-toolchain.ps1` provisions (full kit, the default)
+
+Idempotent, everything is built by the kit's own Qt MinGW-w64 13.1.0
+compiler (no prebuilt binaries exist for this ABI/CRT — today's MSYS2
+packages are UCRT / GCC 15):
+
+* `C:\tools\boost` — Boost 1.86.0 (archive `boost_1_86_0.7z`, sha256
+  `413ee9d5754d0ac5994a3bf70c3b5606b10f33824fdd56cf04d425f2fc6bb8ce`,
+  official archives.boost.io manifest), `b2 --with-serialization
+  link=static runtime-link=shared` ->
+  `libboost_serialization-mgw13-mt-x64-1_86.a`;
+* `C:\tools\tbb` — oneTBB 2021.13.0, static (tarball `v2021.13.0`, sha256
+  `3ad5dd08954b39d113dc5b3f8a8dc6dc1fd5250032b7c491eb07aed5c94133e1` —
+  pin computed on the VM);
+* `C:\tools\openblas` — OpenBLAS 0.3.28, static, `NOFORTRAN=ON`,
+  `C_LAPACK=ON`, `NUM_THREADS=1`, `TARGET=NEHALEM` (tarball sha256
+  `f1003466ad074e9b0c8d421a204121100b0751c96fc6fcf3d1456bd12f8a00a1` —
+  pin computed on the VM). Needs `CMAKE_POLICY_VERSION_MINIMUM=3.5`
+  (OpenBLAS declares cmake_minimum_required 2.8.5) and a dummy
+  `CMAKE_Fortran_COMPILER_ID=GNU` (a legacy `if()` in ctest/); the
+  `f77blas.h` header is generated per the Makefile.install recipe
+  (guard + openblas_config.h + common_interface.h), since the
+  NOFORTRAN install does not install it;
+* `<Tmp>\full-src\nlopt-src` and `pagmo-src` — pinned clones
+  (NLopt 2.10.0 @ `7d04da19236148f9ae9d8dfa470a2264f5d2aa33`;
+  esa/pagmo2 2.20.0 @ `f3f3932ea2bd4fce0aa7a07bb1626561ef8b84b9`),
+  passed to configure via `FETCHCONTENT_SOURCE_DIR_NLOPT` /
+  `FETCHCONTENT_SOURCE_DIR_PAGMO_SOURCE` (no network FetchContent; the
+  fork's CMake verifies the commits anyway).
+
+### What `build-msi.ps1` adds (full kit, the default)
+
+* `-DPAGMO_BUILD_STATIC_LIBRARY=ON` (otherwise the GUI would import
+  libpagmo.dll), `BOOST_ROOT`, `TBB_DIR`;
+* the worker is built as before (no nlopt/pagmo — the worker only
+  computes); OpenBLAS is picked up via `CMAKE_PREFIX_PATH` in both
+  roles.
+
+### Gates
+
+* Boost found (configure);
+* after the build, `nm qucs-s.exe`: `nlopt_*` symbols (4 checkpoints),
+  `pagmo::`, `tbb::`, `boost::serialization` and openblas
+  (`zgetrf_`/`zgetrs_`/`openblas_get_config`/`openblas_set_num_threads`);
+* the payload sweep removes the FetchContent subprojects' dev files
+  (`include\pagmo`, `include\nlopt*.h(pp)`, `lib\cmake\nlopt|pagmo`,
+  `lib\libnlopt.a`, `lib\libpagmo.a`, `lib\pkgconfig\nlopt.pc` + empty
+  dirs) and requires a clean payload (no `*.a` in lib, no
+  libpagmo.dll);
+* gen-wxs yields the same 852 components as the default build.
+
+### Result on the VM (17.12.2026)
+
+MSI 35,375,696 B, sha256
+`938AB186317B0C80C6CF83FDD3C1CDE238BE2C1D7A42E8AA8401EDCE0D23F97F`;
+`verify-install.ps1` PASS 22/0; `tests-installed.ps1` PASS 9/0.
+
+### Known limitation
+
+None left. The former limitation — the fork's CMakeLists.txt built NLopt
+with `NLOPT_LUKSAN OFF ... FORCE`, so LD_LBFGS/LD_VAR1/LD_VAR2 appeared in
+the combo but did not work — was fixed in fork PR #28 (commit `8f2f1c23`):
+the line is now `set(NLOPT_LUKSAN ON CACHE BOOL "" FORCE)`, proven by the
+Luksan e2e run in the W-J fork gate (ctest 7/7, 910 checks).
+
+### Stage orchestration
+
+In the VM-local `stage-runner.ps1` the flag was passed as
+`$FullFunctionality = $true`; with the default-full inversion that line is
+a harmless no-op (the switch is accepted, the default is already full) —
+no stage-runner edit is required.
