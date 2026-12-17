@@ -26,25 +26,30 @@
 # fresh one — the machine PATH has everything):
 #   powershell -ExecutionPolicy Bypass -File contrib\AltAWR-MSI\build-msi.ps1 *> msi-evidence\build-msi.log
 #
-# Full-functionality build (opt-in, 17.12.2026 W-J window): with
-# -FullFunctionality (or ALTAWR_MSI_FULL=1) the optional AltAWR backends are
-# compiled in — NLopt + pagmo (the whole certified algorithm registry of the
-# Run dialog: 14 entries instead of Grid/Random) and the OpenBLAS solver
-# backend — from the prefixes setup-toolchain.ps1 -FullFunctionality builds
-# (Boost.Serialization, oneTBB, OpenBLAS) and the pinned NLopt/pagmo clones
-# (FetchContent source-dir overrides, the certified docker gate's recipe).
-# The default run is byte-for-byte the previous behaviour.
+# Full-functionality build (the DEFAULT since 17.12.2026 — user directive
+# "дефолтная сборка — полная"): the optional AltAWR backends are compiled in —
+# NLopt + pagmo (the whole certified algorithm registry of the Run dialog:
+# 14 entries instead of Grid/Random) and the OpenBLAS solver backend — from
+# the prefixes setup-toolchain.ps1 provisions by default (Boost.Serialization,
+# oneTBB, OpenBLAS) and the pinned NLopt/pagmo clones (FetchContent
+# source-dir overrides, the certified docker gate's recipe).
+# -MinimalFunctionality (or ALTAWR_MSI_MINIMAL=1) opts out and restores the
+# old minimal MSI; the legacy -FullFunctionality switch / ALTAWR_MSI_FULL=1
+# are accepted and now just mean the default.
 param(
     [string]$Src = "C:\Work\AltAwr\qucs_s",
     [string]$AltawrCore = "C:\Work\AltAwr\altawr-core",
     [string]$Work = "C:\Work\AltAwr\msi-build",
-    [switch]$FullFunctionality = ($env:ALTAWR_MSI_FULL -eq '1'),
+    [switch]$MinimalFunctionality = ($env:ALTAWR_MSI_MINIMAL -eq '1'),
+    [switch]$FullFunctionality,  # legacy: accepted, the default is already full
     # ngspice 46 is gone from sourceforge (moved to old-releases); 47 is the
     # current release with the same Spice64 layout — the bundle carries it
     [string]$NgspiceUrl = "https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47_64.7z"
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+# FULL is the default (user directive 17.12.2026); -MinimalFunctionality opts out.
+$FullFunctionality = -not $MinimalFunctionality
 
 $Out = Join-Path $Work "out"
 $Bundle = Join-Path $Work "qucs-suite"
@@ -95,14 +100,14 @@ $BoostPrefix = "C:\tools\boost"
 $TbbPrefix = "C:\tools\tbb"
 $OpenblasPrefix = "C:\tools\openblas"
 if ($FullFunctionality) {
-    if (-not (Test-Path "$BoostPrefix\lib")) { Die "Boost prefix missing at $BoostPrefix (run setup-toolchain.ps1 -FullFunctionality)" }
+    if (-not (Test-Path "$BoostPrefix\lib")) { Die "Boost prefix missing at $BoostPrefix (run setup-toolchain.ps1 — the full kit is the default)" }
     $bser = @(Get-ChildItem "$BoostPrefix\lib" -Filter "libboost_serialization*.a")
     if ($bser.Count -eq 0) { Die "libboost_serialization*.a missing under $BoostPrefix\lib" }
-    if (-not (Test-Path "$TbbPrefix\lib\cmake\TBB\TBBConfig.cmake")) { Die "oneTBB CMake package missing at $TbbPrefix (run setup-toolchain.ps1 -FullFunctionality)" }
+    if (-not (Test-Path "$TbbPrefix\lib\cmake\TBB\TBBConfig.cmake")) { Die "oneTBB CMake package missing at $TbbPrefix (run setup-toolchain.ps1 — the full kit is the default)" }
     foreach ($pair in @(@("nlopt-src", "7d04da19236148f9ae9d8dfa470a2264f5d2aa33"),
                        @("pagmo-src", "f3f3932ea2bd4fce0aa7a07bb1626561ef8b84b9"))) {
         $d = Join-Path $FullSrcDir $pair[0]
-        if (-not (Test-Path "$d\CMakeLists.txt")) { Die "pinned source $d missing (run setup-toolchain.ps1 -FullFunctionality)" }
+        if (-not (Test-Path "$d\CMakeLists.txt")) { Die "pinned source $d missing (run setup-toolchain.ps1 — the full kit is the default)" }
         $h = (& git -C $d rev-parse HEAD).Trim()
         if ($h -ne $pair[1]) { Die "pinned source $d is at $h, expected $($pair[1])" }
     }
@@ -182,7 +187,7 @@ Say "solver backends: $($SolverLine.Line)"
 # silently reduced algorithm registry)
 if ($FullFunctionality) {
     $boostLine = $cfg | Select-String "Found Boost:"
-    if (-not $boostLine) { Die "Boost (serialization) NOT found by the suite configure - check $BoostPrefix (setup-toolchain.ps1 -FullFunctionality)" }
+    if (-not $boostLine) { Die "Boost (serialization) NOT found by the suite configure - check $BoostPrefix (setup-toolchain.ps1 — the full kit is the default)" }
     Say "boost: $($boostLine.Line)"
     $nloptSrcLine = $cfg | Select-String "nlopt" | Select-Object -First 3
     $nloptSrcLine | ForEach-Object { Say "configure: $($_.Line)" }
