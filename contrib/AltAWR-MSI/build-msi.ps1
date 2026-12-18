@@ -350,7 +350,14 @@ $workerArgs = @("-S", $AltawrCore, "-B", "$Work\build-worker",
                 # one MSI present the identical solver backends. The optimizer
                 # adapters (NLopt/pagmo) are a master-role concern only: the
                 # worker evaluates, it never optimizes.
-                "-DALTAWR_WITH_SOLVER_KLU=ON") + $LauncherArgs
+                # MinGW kit, until the pinned core carries its own fix
+                # (altawr vm/mingw-muparserx-cstdint): the core's
+                # altawr_muparserx target needs <cstdint> force-included - the
+                # vendored mpTypes.h uses int64_t without including it and
+                # this kit's libstdc++ does not provide it transitively
+                # (suite side: CMakeLists.txt, altawr_fork_muparserx).
+                "-DALTAWR_WITH_SOLVER_KLU=ON",
+                "-DCMAKE_CXX_FLAGS=-include cstdint") + $LauncherArgs
 $zlibBundle = "C:\Work\AltAwr\offline-bundle\zlib-mingw"
 if (Test-Path "$zlibBundle\include\zlib.h") {
     Say "zlib hints from offline bundle: $zlibBundle"
