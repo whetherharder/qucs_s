@@ -1904,14 +1904,209 @@ void runCoaxScenarios(const QString& schPath)
         "the patched coaxi2 element stays in the not-matched list");
 }
 
+// The RCCOAX scenarios (core PR #110, altawr main d83751e): the shielded
+// coupled-line element enters the AltAWR world through the canonical JSON
+// schema and the AWR netlist importer, NOT through a Qucs-S component —
+// the core Qucs-S importer has no RCCOAX mapping yet (only COAX -> COAXI2),
+// so a raw RCCOAX schematic record must fail the export fast (no silent
+// drop), while a canonical element of kind "rccoax" round-trips byte-stable
+// through the strict core importer/writer and the fork plan layer keeps the
+// kind read-only ("unmatched", no Qucs-S component counterpart), exactly
+// like coaxi2.
+void runRccoaxScenarios(const QString& schPath, const QString& coaxSchPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+
+  // ---- the raw Qucs-S RCCOAX component: the snapshot layer sees it like
+  // any other component record, the core importer refuses the unknown model
+  // and the export fails fast ------------------------------------------
+  const QString schText = readFileOrDie(schPath);
+  QList<AltawrComponentSnapshot> components;
+  QString error;
+  check(altawrSnapshotsFromSchematicText(schText, &components, &error),
+        "rccoax snapshots parse the schematic");
+  const AltawrComponentSnapshot* rccoax = nullptr;
+  for (const AltawrComponentSnapshot& snapshot : components) {
+    if (snapshot.name == QLatin1String("RC1")) rccoax = &snapshot;
+  }
+  check(rccoax != nullptr, "snapshots contain the RCCOAX record");
+  if (rccoax != nullptr) {
+    checkEqString(rccoax->model, QLatin1String("RCCOAX"),
+                  "RC1 model is RCCOAX");
+  }
+
+  const QString refusedPath = dir.filePath("rccoax.altawr.json");
+  error.clear();
+  const QString exportError =
+      altawrBridgeExportCanonicalJson(schPath, refusedPath);
+  check(!exportError.isEmpty() && exportError.contains(QLatin1String("RCCOAX")),
+        QStringLiteral("the raw RCCOAX component fails the export fast "
+                       "(error: %1)").arg(exportError));
+
+  // ---- the canonical rccoax element: grown on the certified coax export
+  // (the fixture has no Qucs-S RCCOAX component to export), the kind
+  // round-trips byte-stable through the core --------------------------
+  const QString coaxJsonPath = dir.filePath("coax.altawr.json");
+  error.clear();
+  check(altawrBridgeExportCanonicalJson(coaxSchPath, coaxJsonPath).isEmpty(),
+        "the coax fixture exports (rccoax scenario base)");
+  const QString coaxJson = readFileOrDie(coaxJsonPath);
+  altawr::core::Schematic schematic;
+  bool coreOk = false;
+  try {
+    schematic = altawr::core::parseCanonicalSchematic(coaxJson.toStdString());
+    coreOk = true;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core parse of the coax base: %s\n", e.what());
+    ++failures;
+    ++checks;
+  }
+  check(coreOk, "the coax base parses as the core Schematic");
+  if (!coreOk) return;
+
+  altawr::core::Element rccoaxElement;
+  rccoaxElement.id = altawr::core::ElementId{std::string("RC1")};
+  rccoaxElement.kind = altawr::core::ElementKind::rccoax;
+  // The AWR RCCOAX record shape (core awr_netlist_importer): N is an
+  // integer count, L is a meter length.
+  rccoaxElement.parameters.push_back(
+      altawr::core::Parameter{std::string("N"),
+                              altawr::core::Value{altawr::core::Integer{1}}});
+  rccoaxElement.parameters.push_back(
+      altawr::core::Parameter{std::string("L"),
+                              altawr::core::Value{altawr::core::Real{
+                                  1.5, altawr::core::Unit::meter}}});
+
+  // Wire RC1 onto TL1's two nodes. The canonical circuit invariant demands
+  // one circuit.ports record per element port (validate(Circuit) fails on
+  // an "incomplete port list" otherwise), so the new element carries its
+  // own Port records with unique ids and the nodes shared with the coax
+  // line.
+  const altawr::core::Element* coax = nullptr;
+  for (const altawr::core::Element& candidate : schematic.circuit.elements) {
+    if (candidate.id.value == std::string("TL1")) coax = &candidate;
+  }
+  check(coax != nullptr && coax->ports.size() == 2,
+        "the coax base carries the two-port TL1");
+  if (coax == nullptr || coax->ports.size() != 2) return;
+  const auto portNode = [&](const std::string& portId) -> std::string {
+    for (const altawr::core::Port& port : schematic.circuit.ports) {
+      if (port.id.value == portId) return port.node.value;
+    }
+    return std::string();
+  };
+  const std::string nodeA = portNode(coax->ports[0].value);
+  const std::string nodeB = portNode(coax->ports[1].value);
+  check(!nodeA.empty() && !nodeB.empty(),
+        "the TL1 port records resolve to nodes");
+  if (nodeA.empty() || nodeB.empty()) return;
+  const char* rccoaxPortIds[2] = {"rcp1", "rcp2"};
+  for (int index = 0; index < 2; ++index) {
+    altawr::core::Port port;
+    port.id = altawr::core::PortId{std::string(rccoaxPortIds[index])};
+    port.element = altawr::core::ElementId{std::string("RC1")};
+    port.name = std::string(index == 0 ? "1" : "2");
+    port.node =
+        altawr::core::NodeId{std::string(index == 0 ? nodeA : nodeB)};
+    schematic.circuit.ports.push_back(port);
+    rccoaxElement.ports.push_back(
+        altawr::core::PortId{std::string(rccoaxPortIds[index])});
+  }
+  schematic.circuit.elements.push_back(rccoaxElement);
+
+  QString rccoaxJson;
+  try {
+    rccoaxJson =
+        QString::fromStdString(altawr::core::canonical(schematic));
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core canonical write of RC1: %s\n", e.what());
+    ++failures;
+    ++checks;
+  }
+  check(!rccoaxJson.isEmpty(), "the rccoax canonical builds");
+  if (rccoaxJson.isEmpty()) return;
+  check(rccoaxJson.contains(QLatin1String("\"rccoax\"")),
+        "the built canonical names the rccoax kind");
+  check(rccoaxJson.contains(QLatin1String("\"RC1\"")),
+        "the built canonical carries the RC1 element");
+
+  // ---- the core contract: the rccoax canonical loads through the strict
+  // core importer and re-writes byte-identically --------------------------
+  altawr::core::Schematic back;
+  coreOk = false;
+  try {
+    back = altawr::core::parseCanonicalSchematic(rccoaxJson.toStdString());
+    coreOk = true;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core parse of the rccoax canonical: %s\n",
+                 e.what());
+    ++failures;
+    ++checks;
+  }
+  check(coreOk, "core importer accepts the rccoax canonical");
+  if (coreOk) {
+    try {
+      checkEqString(
+          QString::fromStdString(altawr::core::canonical(back)),
+          rccoaxJson,
+          "core writer re-writes the rccoax canonical byte-stable");
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "FAIL: core canonical re-write: %s\n", e.what());
+      ++failures;
+      ++checks;
+    }
+  }
+
+  // ---- the optimizer update plan: rccoax is read-only pass-through ------
+  QList<AltawrCanonicalElement> elements;
+  error.clear();
+  check(altawrParseCanonicalElements(rccoaxJson, &elements, &error),
+        "rccoax canonical parses into canonical elements");
+  const AltawrImportPlan plainPlan =
+      altawrPlanCanonicalImport(elements, components);
+  checkEqInt(plainPlan.updates.size(), 0,
+             "the rccoax plan has no updates");
+  // TL1 (coaxi2) and RC1 (rccoax) both have no editable Qucs-S counterpart.
+  checkEqInt(plainPlan.unmatched.size(), 2,
+             "the coaxi2 and rccoax elements are reported read-only");
+  check(hasUnmatched(plainPlan, QLatin1String("RC1")),
+        "RC1 lands in the not-matched list");
+  QString roundTripText;
+  error.clear();
+  check(altawrApplyPlanToSchematicText(schText, plainPlan, &roundTripText,
+                                       &error),
+        "rccoax apply succeeds");
+  check(roundTripText == schText,
+        "rccoax round trip keeps the schematic byte-identical");
+
+  // A patched rccoax value does NOT become an update: the kind stays
+  // read-only until a certified edit path exists.
+  const QString patchedJson = patchCanonicalParameter(
+      rccoaxJson, QLatin1String("RC1"), QLatin1String("L"), 2.0);
+  QList<AltawrCanonicalElement> patchedElements;
+  check(altawrParseCanonicalElements(patchedJson, &patchedElements, &error),
+        "patched rccoax JSON parses");
+  const AltawrImportPlan patchedPlan =
+      altawrPlanCanonicalImport(patchedElements, components);
+  checkEqInt(patchedPlan.updates.size(), 0,
+             "a patched rccoax L yields no schematic update");
+  check(hasUnmatched(patchedPlan, QLatin1String("RC1")),
+        "the patched rccoax element stays in the not-matched list");
+}
+
 int main(int argc, char *argv[])
 {
   QCoreApplication app(argc, argv);
-  if(argc < 9) {
+  if(argc < 10) {
     std::fprintf(stderr, "usage: altawr_bridge_test <lumped.sch> "
                          "<msub_mlin.sch> <lpf_opt.sch> <msub_mlin_opt.sch> "
                          "<lpf_opt_bad.sch> <r_opt.sch> "
-                         "<msub_mlin_lopt.sch> <coax_coaxi2.sch>\n");
+                         "<msub_mlin_lopt.sch> <coax_coaxi2.sch> "
+                         "<rccoax_rlgc.sch>\n");
     return 2;
   }
   runLumpedScenarios(QString::fromLocal8Bit(argv[1]));
@@ -1922,6 +2117,8 @@ int main(int argc, char *argv[])
   runResistorScenarios(QString::fromLocal8Bit(argv[6]));
   runMlinLengthScenarios(QString::fromLocal8Bit(argv[7]));
   runCoaxScenarios(QString::fromLocal8Bit(argv[8]));
+  runRccoaxScenarios(QString::fromLocal8Bit(argv[9]),
+                     QString::fromLocal8Bit(argv[8]));
   runProjectTreeScenarios(QString::fromLocal8Bit(argv[1]));
 
   if(failures != 0) {
@@ -1939,7 +2136,10 @@ int main(int argc, char *argv[])
               "R import-back and re-export; MLIN OptL length marking export, "
               "L import-back and re-export; COAX->coaxi2 pass-through: "
               "export golden values, core byte-stable round trip, read-only "
-              "update plan, byte-identical schematic round trip; project tree + named graphs: "
+              "update plan, byte-identical schematic round trip; RCCOAX "
+              "pass-through: raw component export fails fast, core "
+              "byte-stable canonical round trip, read-only update plan, "
+              "byte-identical schematic round trip; project tree + named graphs: "
               "export carries the tree, core importer accepts and re-writes "
               "byte-stable, display-page restore round trip, fail-fasts)\n",
               checks);
