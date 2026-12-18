@@ -249,6 +249,21 @@ inline constexpr std::string_view kAwrExprGrammar =
     else()
       target_compile_options(altawr_fork_muparserx PRIVATE -Wall -Wextra
           -Wpedantic -Wno-unused-parameter)
+      # MinGW-w64 kits: the pristine upstream mpTypes.h uses int64_t
+      # (mpDefines.h: MUP_INT_TYPE) after including only <string> <iostream>
+      # <sstream> <vector> <map> <complex> - a transitive <stdint.h> that
+      # glibc provides but the MinGW-w64 libstdc++ headers do not. The TUs
+      # whose first include is mpTypes.h then fail with "'int64_t' does not
+      # name a type" (Qt's paired MinGW-w64 GCC 13.1.0, the altawr-win-dev MSI
+      # kit: 5 of the first 6 TUs of a flagless build-msi.ps1 run on
+      # altawr/base a9c05019 x core d83751e). Force the standard header for
+      # this target only - the same third-party scoping as
+      # -Wno-unused-parameter; the vendored tree stays pristine (the core's
+      # own altawr_muparserx carries the same fix: altawr
+      # vm/mingw-muparserx-cstdint).
+      if(MINGW)
+        target_compile_options(altawr_fork_muparserx PRIVATE -include cstdint)
+      endif()
     endif()
     set(ALTAWR_BRIDGE_EVALUATOR_ERA "muparserx")
   else()
