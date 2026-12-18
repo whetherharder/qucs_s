@@ -246,7 +246,12 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   variableTable->setRowCount(preflight.variables.size());
   for (int row = 0; row < preflight.variables.size(); ++row) {
     const AltawrRunoptVariable& variable = preflight.variables.at(row);
-    variableTable->setItem(row, 0, new QTableWidgetItem(variable.componentName));
+    // The variable-driven document mode (the A1 fix): an optimize variable
+    // of the AltAWR canonical document, not a schematic component property.
+    const QString componentCell = variable.variableDriven
+        ? tr("VAR (document)")
+        : variable.componentName;
+    variableTable->setItem(row, 0, new QTableWidgetItem(componentCell));
     variableTable->setItem(row, 1, new QTableWidgetItem(variable.parameter));
     variableTable->setItem(row, 2, new QTableWidgetItem(variable.valueText));
     variableTable->setItem(row, 3, new QTableWidgetItem(variable.minimumText));
@@ -471,6 +476,26 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   remoteEndpointsTable->setItem(0, RemoteStatusColumn,
                                 new QTableWidgetItem());
   updateRemoteEnablement();
+  // The additive infeasible-point policy (the A1 fix slice, the core's
+  // E2eConfig::infeasible_penalty): a variable-driven search box over AWR
+  // VAR bounds holds points whose derived parameters violate the engine
+  // domain (a negative RCCOAX length) — the real Filt6resT2 project dies
+  // at evaluation 15 without the policy. Default ON for the
+  // variable-driven document mode (where such points are expected), OFF
+  // for the certified element mode (bit-identical legacy default).
+  penaltyCheck =
+      new QCheckBox(tr("Price infeasible points as penalty"), parallelGroup);
+  penaltyCheck->setObjectName(
+      QStringLiteral("altawrInfeasiblePenaltyCheck"));
+  penaltyCheck->setChecked(!preflight.canonicalDocumentPath.isEmpty());
+  penaltyCheck->setToolTip(tr(
+      "Price domain-infeasible and engine-failed evaluations as a "
+      "total-reflection penalty record instead of terminating the run (the "
+      "phase-3 guard semantics; the provenance names infeasible-penalty). "
+      "A variable-driven document's VAR bounds can hold such points — an "
+      "RCCOAX length derived from in-bounds variables can go negative. "
+      "Unchecked keeps the certified terminal behavior."));
+  parallelForm->addRow(penaltyCheck);
   mainLayout->addWidget(parallelGroup);
 
   // Live monitoring (run-monitor extension): OFF by default — no core
@@ -503,10 +528,22 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   monitorSCheck = new QCheckBox(tr("S curves of the current best"), monitorGroup);
   monitorSCheck->setObjectName(QStringLiteral("altawrMonitorSCheck"));
   monitorSCheck->setToolTip(tr(
-      "Plots the exact S curves of the best evaluation found so far. The "
-      "curves come from the monitoring feed itself — no extra simulation is "
-      "spent. Not available for Multistart and Archipelago."));
+      "Plots the exact S curves of the best evaluation found so far. On "
+      "the serial algorithms the curves come from the monitoring feed "
+      "itself — no extra simulation is spent. For Multistart and "
+      "Archipelago (and for the variable-driven document mode with any "
+      "algorithm) the run re-evaluates the current best point out of band "
+      "on publish ticks (throttled to one evaluation per two seconds) "
+      "through the run's own engine — the core's documented consumer path "
+      "for feeds that carry no engine result."));
   monitorForm->addRow(monitorSCheck);
+  if(!preflight.canonicalDocumentPath.isEmpty()) {
+    // The variable-driven document mode re-evaluates the best out of band
+    // for every algorithm (see the tooltip): the live S curves work there
+    // even on the executor algorithms — default them ON so the live
+    // window shows the S response without extra clicks.
+    monitorSCheck->setChecked(true);
+  }
   mainLayout->addWidget(monitorGroup);
 
   QDialogButtonBox* buttons = new QDialogButtonBox(
@@ -1104,12 +1141,15 @@ void AltawrRunDialog::rebuildAlgorithmParams(bool captureSessionEdits)
   paramEditors_.clear();
   const AltawrRunoptAlgorithmEntry* entry = currentAlgorithmEntry(
       algorithmEntries, algorithmCombo);
-  // The live S-curve toggle needs the per-evaluation engine results of the
-  // monitoring feed, which the executor algorithms' master commits
-  // (multistart/archipelago, the registry's executor flag) do not carry
-  // (documented); disable it there.
+  // The live S-curve toggle: the executor algorithms' master commits
+  // (multistart/archipelago, the registry's executor flag) carry no
+  // per-evaluation engine result — EXCEPT in the variable-driven document
+  // mode, where the orchestration re-evaluates the current best out of
+  // band on publish ticks (the core's documented consumer path). Disable
+  // the toggle only for an element-mode executor run.
   const bool executor = entry != nullptr && entry->executor;
-  monitorSCheck->setEnabled(!executor);
+  const bool outOfBandReeval = !preflight.canonicalDocumentPath.isEmpty();
+  monitorSCheck->setEnabled(!executor || outOfBandReeval);
   if (!monitorSCheck->isEnabled()) {
     monitorSCheck->setChecked(false);
   }
@@ -1457,6 +1497,11 @@ void AltawrRunDialog::fillRequest(AltawrRunoptRequest* request) const
                             ? analysisCombo->currentData().toString()
                             : QString();
   request->goals = goals;
+  // The variable-driven document mode (the A1 fix): the request carries the
+  // document path (the run consumes the document, not a bridge re-export)
+  // and the infeasible-point policy checkbox of the parallel group.
+  request->canonicalDocumentPath = preflight.canonicalDocumentPath;
+  request->infeasiblePenalty = penaltyCheck->isChecked();
   request->algorithm = algorithmCombo->currentData().toString();
   bool budgetOk = false;
   const qulonglong budget =

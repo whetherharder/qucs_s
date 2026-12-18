@@ -117,6 +117,9 @@ bool altawrMonitorSCurvesFromEvaluation(
 AltawrMonitorAccumulator::AltawrMonitorAccumulator(AltawrMonitorSetup setup)
   : setup_(setup)
 {
+  // The performance readout clock (the live project-graphs slice): starts
+  // at the FIRST feed (the run's committed-evaluation clock, not the
+  // construction time — an idle accumulator reports zeros).
 }
 
 AltawrMonitorSnapshot AltawrMonitorAccumulator::currentSnapshot() const
@@ -131,6 +134,33 @@ AltawrMonitorSnapshot AltawrMonitorAccumulator::currentSnapshot() const
     snapshot.hasSCurves = true;
     snapshot.bestSCurves = bestSCurves_;
   }
+  // The performance readout (the owner's requirement: «там же должно быть
+  // указано число итераций в секунду» — mean and trailing-window rates
+  // plus the elapsed wall time). rateSamples_ keeps (elapsedMs,
+  // evaluations) per feed; the window is the trailing 10 s.
+  if(runClock_.isValid() && !rateSamples_.isEmpty()) {
+    const RateSample& last = rateSamples_.last();
+    const double elapsed = last.elapsedMs / 1000.0;
+    snapshot.elapsedSeconds = elapsed;
+    if(elapsed > 0.0) {
+      snapshot.meanEvalsPerSecond =
+          static_cast<double>(last.evaluations) / elapsed;
+    }
+    const qint64 windowMs = 10 * 1000;
+    const qint64 windowStart = last.elapsedMs - windowMs;
+    qsizetype windowIndex = 0;
+    while(windowIndex + 1 < rateSamples_.size() &&
+          rateSamples_.at(windowIndex + 1).elapsedMs <= windowStart) {
+      ++windowIndex;
+    }
+    const RateSample& base = rateSamples_.at(windowIndex);
+    const double windowSeconds = (last.elapsedMs - base.elapsedMs) / 1000.0;
+    if(windowSeconds > 0.0) {
+      snapshot.windowEvalsPerSecond =
+          static_cast<double>(last.evaluations - base.evaluations) /
+          windowSeconds;
+    }
+  }
   return snapshot;
 }
 
@@ -139,6 +169,11 @@ std::optional<AltawrMonitorSnapshot> AltawrMonitorAccumulator::feed(
     bool improved, double bestCost, const AltawrRunoptSCurves* sCurves)
 {
   ++evaluations_;
+  if(!runClock_.isValid()) {
+    runClock_.start();
+  }
+  rateSamples_.append(
+      {runClock_.elapsed(), static_cast<std::size_t>(evaluations_)});
   if(success && totalCost.has_value()) {
     scatterCurve_.append({static_cast<double>(evaluationIndex), *totalCost});
   }
@@ -159,6 +194,16 @@ std::optional<AltawrMonitorSnapshot> AltawrMonitorAccumulator::feed(
     return currentSnapshot();
   }
   return std::nullopt;
+}
+
+void AltawrMonitorAccumulator::adoptBestSCurves(
+    const AltawrRunoptSCurves& curves)
+{
+  if(!setup_.plotSCurves || curves.points.isEmpty()) {
+    return;
+  }
+  hasSCurves_ = true;
+  bestSCurves_ = curves;
 }
 
 AltawrMonitorSnapshot AltawrMonitorAccumulator::flush() const
@@ -273,6 +318,144 @@ bool altawrMonitorSDatasetText(const AltawrRunoptSCurves& curves,
       out += QLatin1String("  ") +
              datasetComplex(point.s[static_cast<std::size_t>(s)]) +
              QLatin1Char('\n');
+    }
+    out += QLatin1String("</dep>\n");
+  }
+  *text = out;
+  return true;
+}
+
+bool altawrLivePageDatasetText(const AltawrRunoptSCurves& curves,
+                               const QStringList& expressions,
+                               QString* text, QString* error)
+{
+  if(curves.points.isEmpty()) {
+    *error = QStringLiteral(
+        "the live S curves of the current best are empty; nothing to plot");
+    return false;
+  }
+  if(expressions.isEmpty()) {
+    *error = QStringLiteral("no trace expression requested; nothing to plot");
+    return false;
+  }
+
+  // The supported trace spellings of the AltAWR project pages, resolved to
+  // one of the four two-port S indices. Case-insensitive; the AWR page Eqn
+  // names (dB21 = dB(S[2,1]) etc.), the VSWR ports and the raw/absolute
+  // S(i,j) spellings of the certified measurement families.
+  const auto sIndex = [](const QString& expression,
+                         bool* ok) -> std::optional<int> {
+    const QString normalized = expression.simplified().remove(QLatin1Char(' '));
+    static const struct {
+      const char* name;
+      int index;
+    } names[] = {
+        {"dB11", AltawrS11Index}, {"dB21", AltawrS21Index},
+        {"dB12", AltawrS12Index}, {"dB22", AltawrS22Index},
+        {"VSWR1", AltawrS11Index}, {"VSWR2", AltawrS22Index},
+        {"VSWR(1)", AltawrS11Index}, {"VSWR(2)", AltawrS22Index},
+        {"VSWR(1,1)", AltawrS11Index}, {"VSWR(2,2)", AltawrS22Index},
+        {"S(1,1)", AltawrS11Index}, {"S(2,1)", AltawrS21Index},
+        {"S(1,2)", AltawrS12Index}, {"S(2,2)", AltawrS22Index},
+        {"S[1,1]", AltawrS11Index}, {"S[2,1]", AltawrS21Index},
+        {"S[1,2]", AltawrS12Index}, {"S[2,2]", AltawrS22Index},
+        {"|S(1,1)|", AltawrS11Index}, {"|S(2,1)|", AltawrS21Index},
+        {"|S(1,2)|", AltawrS12Index}, {"|S(2,2)|", AltawrS22Index},
+        {"DB(|S(1,1)|)", AltawrS11Index}, {"DB(|S(2,1)|)", AltawrS21Index},
+        {"DB(|S(1,2)|)", AltawrS12Index}, {"DB(|S(2,2)|)", AltawrS22Index},
+    };
+    for(const auto& candidate : names) {
+      if(normalized.compare(QLatin1String(candidate.name),
+                            Qt::CaseInsensitive) == 0) {
+        *ok = true;
+        return candidate.index;
+      }
+    }
+    *ok = false;
+    return std::nullopt;
+  };
+
+  struct TraceColumn {
+    QString variable;                          // the dataset <dep> name
+    QList<double> realValues;                  // real spellings
+    QList<std::complex<double>> complexValues; // raw S(i,j) spellings
+    bool complex = false;
+  };
+  QList<TraceColumn> columns;
+  for(const QString& expression : expressions) {
+    bool ok = false;
+    const std::optional<int> index = sIndex(expression, &ok);
+    if(!ok) {
+      *error = QStringLiteral(
+                   "the live project page traces '%1'; the supported live "
+                   "spellings are dB11/dB21/dB12/dB22, VSWR1/VSWR2, S(i,j) "
+                   "and |S(i,j)| / DB(|S(i,j)|)")
+                   .arg(expression);
+      return false;
+    }
+    TraceColumn column;
+    column.variable = expression.simplified().remove(QLatin1Char(' '));
+    column.complex = column.variable.startsWith(QLatin1String("S(")) ||
+                     column.variable.startsWith(QLatin1String("S["));
+    if(column.complex) {
+      column.complexValues.reserve(curves.points.size());
+      for(const AltawrRunoptSPoint& point : curves.points) {
+        column.complexValues.append(
+            point.s[static_cast<std::size_t>(*index)]);
+      }
+    } else {
+      const bool isDb = column.variable.startsWith(QLatin1String("DB"),
+                                                   Qt::CaseInsensitive) ||
+                        column.variable.startsWith(QLatin1String("dB"),
+                                                   Qt::CaseInsensitive);
+      const bool isVswr = column.variable.startsWith(QLatin1String("VSWR"),
+                                                     Qt::CaseInsensitive);
+      column.realValues.reserve(curves.points.size());
+      for(const AltawrRunoptSPoint& point : curves.points) {
+        const std::complex<double>& s =
+            point.s[static_cast<std::size_t>(*index)];
+        const double magnitude = std::abs(s);
+        if(isVswr) {
+          // The VSWR of the port magnitude; the total reflection of a
+          // penalty point (|S| = 1-1e-12) yields the huge one-way value
+          // the diagram still draws (the AWR convention).
+          const double denominator = 1.0 - std::min(magnitude, 1.0 - 1e-12);
+          column.realValues.append((1.0 + magnitude) / denominator);
+        } else if(isDb) {
+          column.realValues.append(altawrSMagnitudeDb(s));
+        } else {
+          column.realValues.append(magnitude);
+        }
+      }
+    }
+    columns.append(std::move(column));
+  }
+
+  QString out = QStringLiteral("<Qucs Dataset 0.0.18>\n");
+  out += QStringLiteral("<indep frequency %1>\n").arg(curves.points.size());
+  for(const AltawrRunoptSPoint& point : curves.points) {
+    out += QStringLiteral("  ") + datasetNumber(point.frequencyHz) +
+           QLatin1Char('\n');
+  }
+  out += QLatin1String("</indep>\n");
+  for(const TraceColumn& column : columns) {
+    out += QLatin1String("<dep ") + column.variable +
+           QLatin1String(" frequency>\n");
+    if(column.complex) {
+      for(const std::complex<double>& value : column.complexValues) {
+        out += QLatin1String("  ") + datasetComplex(value) + QLatin1Char('\n');
+      }
+    } else {
+      for(double value : column.realValues) {
+        if(!std::isfinite(value)) {
+          *error = QStringLiteral(
+                       "the live project page dataset carries a non-finite "
+                       "value for trace '%1'")
+                       .arg(column.variable);
+          return false;
+        }
+        out += QLatin1String("  ") + datasetNumber(value) + QLatin1Char('\n');
+      }
     }
     out += QLatin1String("</dep>\n");
   }

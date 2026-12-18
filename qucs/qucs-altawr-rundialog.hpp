@@ -223,6 +223,11 @@ class AltawrRunDialog : public QDialog {
   QPushButton* removeEndpointButton;
   QPushButton* probeEndpointsButton;
   bool remoteProbeRunning = false;
+  // The additive infeasible-point policy of the Parallel execution group
+  // (the A1 fix slice): default ON for the variable-driven document mode
+  // (where domain-infeasible points are expected), OFF for the certified
+  // element mode (bit-identical legacy default).
+  QCheckBox* penaltyCheck;
   // The live-monitoring section (run-monitor extension; OFF by default).
   QCheckBox* monitorCheck;
   QSpinBox* monitorEverySpin;

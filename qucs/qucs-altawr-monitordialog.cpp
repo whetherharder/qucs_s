@@ -337,6 +337,13 @@ AltawrMonitorDialog::AltawrMonitorDialog(const AltawrMonitorSetup& setup,
                            this);
   statusLabel->setObjectName(QStringLiteral("altawrMonitorStatusLabel"));
   layout->addWidget(statusLabel);
+  // The live performance readout (the owner's requirement: «там же должно
+  // быть указано число итераций в секунду и максимальное время итерации» —
+  // the mean and trailing-window rates plus the elapsed time, refreshed
+  // per publish from the snapshot's accumulator timings).
+  perfLabel = new QLabel(QObject::tr("evals/sec: —"), this);
+  perfLabel->setObjectName(QStringLiteral("altawrMonitorPerfLabel"));
+  layout->addWidget(perfLabel);
 
   // The plots stack vertically (Objective panel first, then the goal
   // panels) and scroll when the goal families exceed the window height.
@@ -411,7 +418,22 @@ void AltawrMonitorDialog::publishSnapshot(const AltawrMonitorSnapshot& snapshot)
           statusLabel->setText(QObject::tr("Evaluation %1")
                                    .arg(snapshot.evaluations));
         }
+        if(perfLabel != nullptr) {
+          const int minutes = static_cast<int>(snapshot.elapsedSeconds) / 60;
+          const int seconds =
+              static_cast<int>(snapshot.elapsedSeconds) % 60;
+          perfLabel->setText(QObject::tr(
+              "evals/sec: mean %1 | last 10 s %2 | elapsed %3:%4")
+              .arg(QString::number(snapshot.meanEvalsPerSecond, 'f', 2),
+                   QString::number(snapshot.windowEvalsPerSecond, 'f', 2))
+              .arg(minutes, 2, 10, QLatin1Char('0'))
+              .arg(seconds, 2, 10, QLatin1Char('0')));
+        }
         plot->applySnapshot(snapshot);
+        // The live project-graphs publisher (the main window's slot,
+        // connected by altawrRunAsync): refreshes the open display pages'
+        // live datasets with THIS snapshot on the GUI thread.
+        emit snapshotPublished(snapshot);
       },
       Qt::QueuedConnection);
 }

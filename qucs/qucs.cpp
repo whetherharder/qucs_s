@@ -1980,6 +1980,100 @@ bool QucsApp::altawrRestoreProjectPages(const QString& schPath,
 }
 
 // --------------------------------------------------------------
+// The live project-graphs publisher (the live project-graphs slice, qucs_s
+// nb/varopt-run-dialog): every publish tick of a monitored run refreshes
+// the OPEN display pages' live datasets with the current best's S response
+// and reloads the pages, so the PROJECT graphs bound to those datasets move
+// during the run — the owner requirement «графики проекта обновляются
+// живьём». The dataset files are the pages' OWN trace bindings
+// ("VSWR1:Filt554Res6sqT_CL" resolves to <page dir>/Filt554Res6sqT_CL.dat,
+// the qucs external-dataset convention), written under the page's own
+// variable names computed from the snapshot curves (altawrLivePageDatasetText
+// — the same queued-snapshot cadence as the live window, GUI thread).
+//
+// The final-result protection: a dataset file is written ONLY when it does
+// not exist yet or was created by THIS run (altawrLiveOwnedDatasets) — a
+// pre-existing user dataset (a qucsator simulation result, a placed
+// run artifact) is never clobbered; such a page keeps its data and the
+// final write lands exactly as before. Unsupported trace spellings drop
+// the whole page's dataset silently at the first tick (plotting is
+// auxiliary and must never stop the optimization or nag per tick).
+void QucsApp::altawrLiveProjectPageUpdate(const QString& schematicPath,
+                                          const AltawrMonitorSnapshot& snapshot)
+{
+#if ALTAWR_BRIDGE
+  if(!snapshot.hasSCurves || schematicPath.isEmpty())
+    return;
+  const QDir schematicDir(QFileInfo(schematicPath).absolutePath());
+  for(int index = 0; index < DocumentTab->count(); ++index) {
+    QWidget* tab = DocumentTab->widget(index);
+    if(tab == nullptr || isTextDocument(tab))
+      continue;
+    Schematic* page = dynamic_cast<Schematic*>(tab);
+    if(page == nullptr)
+      continue;
+    const QString pagePath = page->getDocName();
+    if(!pagePath.endsWith(QStringLiteral(".dpl"), Qt::CaseInsensitive))
+      continue;
+    // The trace expressions of the page's graphs, grouped by their bound
+    // dataset name (the "expression:dataset" spelling; a graph without the
+    // dataset suffix binds the page's own DataSet — not a live target).
+    QMap<QString, QStringList> datasetTraces;
+    for(Diagram* diagram : *page->a_Diagrams) {
+      for(Graph* graph : diagram->Graphs) {
+        const int separator = graph->Var.indexOf(QLatin1Char(':'));
+        if(separator <= 0)
+          continue;
+        const QString expression = graph->Var.left(separator).simplified();
+        const QString dataset = graph->Var.mid(separator + 1).simplified();
+        if(dataset.isEmpty() || expression.isEmpty())
+          continue;
+        if(!datasetTraces[dataset].contains(expression))
+          datasetTraces[dataset].append(expression);
+      }
+    }
+    for(auto entry = datasetTraces.constBegin();
+        entry != datasetTraces.constEnd(); ++entry) {
+      const QString datasetPath = schematicDir.filePath(
+          entry.key() + QStringLiteral(".dat"));
+      QFileInfo datasetInfo(datasetPath);
+      if(datasetInfo.exists() && !altawrLiveOwnedDatasets.contains(datasetPath))
+        continue; // never clobber a pre-existing dataset
+      QString text;
+      QString error;
+      if(!altawrLivePageDatasetText(snapshot.bestSCurves, entry.value(),
+                                    &text, &error)) {
+        continue; // an unsupported trace spelling drops the dataset
+      }
+      const bool owned = altawrLiveOwnedDatasets.contains(datasetPath);
+      QFile file(datasetPath);
+      if(!owned && datasetInfo.exists()) {
+        continue; // raced into existence between the check and here
+      }
+      if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        continue;
+      }
+      const QByteArray data = text.toUtf8();
+      if(file.write(data) != static_cast<qint64>(data.size())) {
+        continue;
+      }
+      altawrLiveOwnedDatasets.append(datasetPath);
+      // Reload the page's diagrams: the ':'-suffixed graphs read their
+      // dataset from the page directory (the freshness check compares
+      // lastModified, so the fresh write re-loads).
+      for(Diagram* diagram : *page->a_Diagrams) {
+        diagram->loadGraphData(datasetPath);
+      }
+      page->viewport()->update();
+    }
+  }
+#else
+  Q_UNUSED(schematicPath);
+  Q_UNUSED(snapshot);
+#endif // ALTAWR_BRIDGE
+}
+
+// --------------------------------------------------------------
 // Opens the display page an activated graph row lives on (the '#' name
 // prefix; slotChangePage creates the page when it does not exist yet).
 void QucsApp::altawrOpenProjectDisplay(const QString& displayBase)
@@ -2236,6 +2330,22 @@ bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
     live = new AltawrMonitorDialog(request.monitor, request.goals,
                                    request.gridStartHz, request.gridStopHz,
                                    app);
+    // The live project-graphs publisher (the live project-graphs slice,
+    // qucs_s nb/varopt-run-dialog): every snapshot the live window draws
+    // also refreshes the open display pages' live datasets (the current
+    // best's S response under the pages' own trace variable names), so the
+    // PROJECT graphs bound to those datasets move during the run. The
+    // connection is queued-in-thread (both sides live on the GUI thread;
+    // the dialog emits from applySnapshot on the GUI thread).
+    if(!request.canonicalDocumentPath.isEmpty() ||
+       !request.schematicPath.isEmpty()) {
+      QObject::connect(
+          live, &AltawrMonitorDialog::snapshotPublished, app,
+          [app, schematicPath = request.schematicPath](
+              const AltawrMonitorSnapshot& snapshot) {
+            app->altawrLiveProjectPageUpdate(schematicPath, snapshot);
+          });
+    }
     live->show();
   }
   if(liveOut != nullptr) {
@@ -2325,6 +2435,15 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
 {
   const bool stopped = report.termination == QLatin1String("cancelled");
   const bool budget = report.termination == QLatin1String("budget_exhausted");
+  // The variable-driven document mode (the A1 fix): the driven parameter
+  // values of the patched document do not map onto the schematic's
+  // component properties 1:1 and the checkpoint surface is the element
+  // mode's (a Continue run re-runs the pre-flight against the schematic) —
+  // the mode applies nothing to the schematic and writes no checkpoint;
+  // the best point's canonical form was published next to the schematic
+  // (altawr-run/<base>.patched.altawr.json) and the results live in the
+  // results view / live window.
+  const bool canonicalMode = !request.canonicalDocumentPath.isEmpty();
   // The truth gate (W-J2): the report's termination and costs decide the
   // outcome, not merely the absence of a cancellation. Two outcomes are
   // failures and are never dressed up as success nor applied to the
@@ -2344,7 +2463,13 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   const bool worseThanStart = report.bestCost > report.initialCost;
   const bool failed = libraryError || worseThanStart;
   QString checkpointNote;
-  if(stopped || budget) {
+  if(canonicalMode) {
+    if(stopped || budget) {
+      checkpointNote = QucsApp::tr(
+          "The variable-driven document mode writes no Continue checkpoint "
+          "in this slice (the checkpoint surface is the element mode's).\n");
+    }
+  } else if(stopped || budget) {
     QString checkpointError;
     if(!altawrWriteRunCheckpoint(schPath, request, preflight, report,
                                  report.priorEvaluations, &checkpointError)) {
@@ -2360,8 +2485,10 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   app->altawrUpdateContinueAction();
 
   // A failed run changes nothing: the import-back plan is dropped, the
-  // schematic stays exactly as it was before the run.
-  const int applied = failed ? 0 : altawrApplyPlan(Sch, report);
+  // schematic stays exactly as it was before the run. The variable-driven
+  // document mode has no import-back plan at all (see canonicalMode above).
+  const int applied = (failed || canonicalMode)
+      ? 0 : altawrApplyPlan(Sch, report);
 
   QString details;
   details += QucsApp::tr("Engine: %1").arg(report.engine) + QLatin1Char('\n');
@@ -2495,6 +2622,10 @@ void QucsApp::slotAltawrRunOptimization()
   AltawrRunoptPreflight preflight;
   if(!altawrPrepareRunSchematic(title, &schPath, &schText, &preflight))
     return;
+
+  // The live project-graphs publisher's ownership set: a fresh run owns
+  // only the dataset files it creates itself (the final-result protection).
+  altawrLiveOwnedDatasets.clear();
 
   AltawrRunDialog dialog(preflight, schPath, nullptr, this);
   if(dialog.exec() != QDialog::Accepted) {
@@ -2647,8 +2778,44 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
   QString error;
   if(!altawrPreflightRunopt(*schText, QFileInfo(*schPath).fileName(),
                             preflight, &error, preferredSp)) {
-    QMessageBox::warning(this, title, error);
-    return false;
+    // The variable-driven document mode (the A1 fix, qucs_s
+    // nb/varopt-run-dialog): the schematic's element-marking pre-flight
+    // failed, so offer the AltAWR canonical JSON document route — the
+    // variable-driven optimization surface of the core (PR #112). This is
+    // the real-project path: an AWR transcription page carries no element
+    // Opt marks (its variables live in the canonical document), and an AWR
+    // list-sweep .SP fails the certified linear profile on top. The offer
+    // is explicit, never silent: the failure text is shown either way.
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this, title,
+        tr("The schematic pre-flight failed:\n%1\n\n"
+           "Run a variable-driven AltAWR canonical JSON document instead? "
+           "(its optimize variables become the optimization axes; the "
+           "variables start at mean(min,max).)")
+            .arg(error),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if(answer != QMessageBox::Yes) {
+      statusBar()->showMessage(tr("Ready."));
+      return false;
+    }
+    const QString documentPath = QFileDialog::getOpenFileName(
+        this, tr("Run a variable-driven AltAWR canonical JSON document"),
+        lastDirOpenSave.isEmpty() ? QString(QDir::homePath())
+                                  : lastDirOpenSave,
+        tr("AltAWR canonical JSON (*.json);;All files (*)"));
+    if(documentPath.isEmpty()) {
+      statusBar()->showMessage(tr("Ready."));
+      return false;
+    }
+    QString documentError;
+    if(!altawrPreflightCanonicalRunopt(documentPath, preflight,
+                                       &documentError)) {
+      QMessageBox::warning(this, title, documentError);
+      statusBar()->showMessage(tr("Ready."));
+      return false;
+    }
+    statusBar()->showMessage(tr("Ready."));
+    return true;
   }
   return true;
 #else
