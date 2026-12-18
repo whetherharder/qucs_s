@@ -292,6 +292,15 @@ inline constexpr std::string_view kAwrExprGrammar =
     # reference the coaxi2 engine symbols, so the closed-form source must be
     # compiled into the bridge alongside them.
     "${ALTAWR_CORE_DIR}/src/engine/coaxi2.cpp"
+    # RCCOAX (core PR #110, altawr main d83751e): mna.cpp, hybrid.cpp and
+    # e2e_core.cpp reference the rccoax engine symbols (rccoaxParameters /
+    # rccoaxResolveSection / RccoaxLibrary::resolve), and awr_netlist_importer
+    # references the core-side geometry validator validateRccoaxGeometry — the
+    # two engine sources plus the core geometry source must be compiled into
+    # the bridge alongside them.
+    "${ALTAWR_CORE_DIR}/src/core/rccoax.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/rccoax.cpp"
+    "${ALTAWR_CORE_DIR}/src/engine/rccoax_library.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
     "${ALTAWR_CORE_DIR}/src/engine/mlin_geometry.cpp"
@@ -637,7 +646,8 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/r_opt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_lopt.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_coaxi2.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_coaxi2.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/rccoax_rlgc.sch")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of
   # Opt-marked schematics is consumed by the real altawr core canonical JSON
@@ -660,6 +670,8 @@ inline constexpr std::string_view kAwrExprGrammar =
       "${ALTAWR_CORE_DIR}/src/engine/ideal_rlc.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/awr_closed_form.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/coaxi2.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/rccoax.cpp"
+      "${ALTAWR_CORE_DIR}/src/engine/rccoax_library.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin_awr_model.cpp"
       "${ALTAWR_CORE_DIR}/src/engine/mlin_geometry.cpp"
