@@ -23,6 +23,7 @@
 
 #include "qucs-altawr-bridge.hpp"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -1197,6 +1198,34 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   config.mbh_stop = request.mbhStop;
   config.mbh_perturb = request.mbhPerturb;
   config.run_id = "qucs-s-runopt";
+  // The live-history wiring (live-history slice): every GUI run writes its
+  // JSONL log and the shared SQLite run history into
+  // `<schematic directory>/altawr-run/` — the same derive-from-schematic-
+  // path pattern as the optstate checkpoint file (altawrCheckpointPath),
+  // so a schematic's runs accumulate a live-queryable history next to the
+  // project (the owner's live-monitor requirement: the graph reads the
+  // database, not in-process callbacks). The log name is deterministic (the
+  // schematic's base name — the next run of the same schematic republishes
+  // it atomically); the history database is the ONE shared per-directory
+  // file altawr_history.db (run identity by rows, the W-L contract).
+  // OPTIONAL semantics: old states keep working — the paths are derived
+  // fresh per run (never stored in requests or checkpoints), and when the
+  // directory cannot be created (a read-only project directory) the run
+  // proceeds exactly as before — no log, no history, no failure.
+  {
+    const QFileInfo schematic(request.schematicPath);
+    const QString runDirectory =
+        schematic.absolutePath() + QStringLiteral("/altawr-run");
+    if (QDir().mkpath(runDirectory)) {
+      const QString base = schematic.completeBaseName().isEmpty()
+          ? QStringLiteral("run") : schematic.completeBaseName();
+      config.log = std::filesystem::path(
+          (runDirectory + QStringLiteral("/") + base +
+           QStringLiteral(".altawr-run.jsonl")).toStdString());
+      config.history_db = std::filesystem::path(
+          (runDirectory + QStringLiteral("/altawr_history.db")).toStdString());
+    }
+  }
   // Resume provenance chain (algorithm-composable Continue): only the
   // checkpoint-resumed requests carry it (altawrRequestFromCheckpoint
   // mirrors the core applyResumeCheckpoint seeding — the recorded chain

@@ -119,6 +119,7 @@
 
 #include <core/canonical_json_importer.hpp>
 #include <engine/awr_closed_form.hpp>
+#include <history/history_db.hpp>
 #include <optimizer/objective.hpp>
 #include <tools/opt_checkpoint.hpp>
 
@@ -5737,6 +5738,146 @@ void runRemoteFactoryBinding(const QString& schPath)
 }
 #endif
 
+// The live-history wiring (live-history slice): every run writes its JSONL
+// log and the shared SQLite run history into `<schematic dir>/altawr-run/`
+// (the derive-from-schematic-path pattern of the optstate checkpoint file).
+// Truth checks: the log publishes at the deterministic path with one line
+// per evaluation, the database holds the run row plus exactly that ladder
+// (dual-write), named parameters land per evaluation, a second run of the
+// same schematic accumulates into the same database (and republishes the
+// log), and the OPTIONAL semantics: a run from a read-only project
+// directory succeeds exactly as before (no altawr-run directory, no
+// failure) — the wiring never breaks a run.
+void runLiveHistoryPaths(const QString& schPath)
+{
+  const QString schText = readText(schPath);
+
+  QTemporaryDir project;
+  check(project.isValid(), "live-history: the project temp dir is valid");
+  const QString workPath = project.filePath(QStringLiteral("proj.sch"));
+  QFile::copy(schPath, workPath);
+  {
+    QFile work(workPath);
+    check(work.open(QIODevice::WriteOnly | QIODevice::Append),
+          "live-history: the schematic copy is writable");
+  }
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightRunopt(schText, QLatin1String(RunoptFixtureName),
+                              &preflight, &error),
+        "live-history: pre-flight succeeds");
+  if(failures != 0) return;
+
+  auto makeRequest = [&]() {
+    AltawrRunoptRequest request;
+    request.schematicPath = workPath;
+    request.schematicText = schText;
+    request.gridStartHz = preflight.gridStartHz;
+    request.gridStopHz = preflight.gridStopHz;
+    request.gridPoints = preflight.gridPoints;
+    request.goals.append(defaultGoal());
+    request.algorithm = QStringLiteral("grid");
+    request.maxEvals = 6; // a small deterministic budget
+    return request;
+  };
+
+  // 1) The first run: the wiring creates the directory, the log and the DB.
+  AltawrRunoptReport report;
+  QString runError;
+  check(altawrRunOptimization(makeRequest(), &report, &runError),
+        "live-history: the first run succeeds: " + runError.toStdString());
+  if(failures != 0) return;
+  const QString runDir = project.path() + QStringLiteral("/altawr-run");
+  const QString logPath =
+      runDir + QStringLiteral("/proj.altawr-run.jsonl");
+  const QString dbPath = runDir + QStringLiteral("/altawr_history.db");
+  check(QDir(runDir).exists(), "live-history: altawr-run/ created");
+  check(QFileInfo::exists(logPath),
+        "live-history: the JSONL log published at the derived path");
+  check(QFileInfo::exists(dbPath),
+        "live-history: the history database created at the derived path");
+
+  // The log is the per-evaluation archive: one line per evaluation.
+  const QStringList logLines =
+      readText(logPath).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  check(static_cast<quint64>(logLines.size()) == report.evaluations,
+        "live-history: one JSONL line per evaluation");
+
+  // The database is the truth of the same run (dual-write).
+  {
+    altawr::history::HistoryDb db(
+        std::filesystem::path(dbPath.toStdString()));
+    auto query = [&db](const std::string& sql) {
+      const auto rows = db.query(sql);
+      return rows.empty() ? std::optional<std::string>()
+                          : rows.front().front();
+    };
+    check(query("SELECT COUNT(*) FROM evaluations") ==
+              std::to_string(report.evaluations),
+          "live-history: the DB holds exactly the run's evaluations");
+    check(query("SELECT status FROM runs WHERE id=1") == std::string("completed"),
+          "live-history: the DB run row is completed");
+    check(query("SELECT run_id FROM runs WHERE id=1") ==
+              std::string("qucs-s-runopt"),
+          "live-history: the DB run row carries the GUI run id");
+    check(query("SELECT COUNT(*) FROM evaluations WHERE best_so_far=1")
+                  .has_value(),
+          "live-history: the best-so-far ladder is queryable");
+    check(query("SELECT COUNT(*) FROM evaluations_params") ==
+              std::to_string(
+                  static_cast<unsigned long long>(report.evaluations) *
+                  static_cast<unsigned long long>(preflight.variables.size())),
+          "live-history: named parameters stored per evaluation and variable");
+    check(query("SELECT COUNT(*) FROM evaluations WHERE evaluation_index "
+                ">= 1125899906842624") == std::string("0"),
+          "live-history: no provisional indices remain after the run");
+  }
+
+  // 2) The second run of the SAME schematic: the log is republished at the
+  // same deterministic path and the database accumulates the second run.
+  AltawrRunoptReport secondReport;
+  check(altawrRunOptimization(makeRequest(), &secondReport, &runError),
+        "live-history: the second run succeeds: " + runError.toStdString());
+  {
+    altawr::history::HistoryDb db(
+        std::filesystem::path(dbPath.toStdString()));
+    const auto rows = db.query("SELECT COUNT(*) FROM runs");
+    check(rows.front().front() == std::optional<std::string>("2"),
+          "live-history: the shared database accumulated both runs");
+  }
+  const QStringList secondLines =
+      readText(logPath).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  check(static_cast<quint64>(secondLines.size()) == secondReport.evaluations,
+        "live-history: the deterministic log path holds the latest run");
+
+  // 3) The OPTIONAL semantics: a read-only project directory runs exactly
+  // as before (no altawr-run/, no failure).
+  {
+    QTemporaryDir readOnly;
+    check(readOnly.isValid(), "live-history: the read-only temp dir is valid");
+    const QString roPath = readOnly.filePath(QStringLiteral("ro.sch"));
+    QFile::copy(schPath, roPath);
+    QFile::setPermissions(readOnly.path(),
+        QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+    AltawrRunoptRequest request = makeRequest();
+    request.schematicPath = roPath;
+    request.schematicText = schText;
+    AltawrRunoptReport ignored;
+    check(altawrRunOptimization(request, &ignored, &runError),
+          "live-history: a run in a read-only project directory succeeds: " +
+              runError.toStdString());
+    check(!QDir(readOnly.path() + QStringLiteral("/altawr-run")).exists(),
+          "live-history: no altawr-run/ appears in a read-only directory");
+    QFile::setPermissions(readOnly.path(),
+        QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+            QFileDevice::ExeOwner);
+  }
+  std::printf("  live-history paths: log+DB at <schematic dir>/altawr-run/, "
+              "%llu evaluations dual-written, read-only dir degrades cleanly\n",
+              static_cast<unsigned long long>(report.evaluations));
+}
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -5793,6 +5934,7 @@ int main(int argc, char* argv[])
   runMultiGoal(runoptPath);
   runBudgetTerminated(runoptPath);
   runEditedGrid(runoptPath);
+  runLiveHistoryPaths(runoptPath);
   runFailFasts(optPath, badPath, unmarkedPath, runoptPath);
   runGoalValidationFailFasts();
   runGoalWindowValidationFailFasts();
