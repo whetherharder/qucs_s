@@ -5878,6 +5878,260 @@ void runLiveHistoryPaths(const QString& schPath)
               static_cast<unsigned long long>(report.evaluations));
 }
 
+
+// ---- the variable-driven document mode (the A1 fix, the real-project
+// regression): the Run dialog owns the OPTIMIZE VARIABLES of an AltAWR
+// canonical JSON document. The REAL fixture is the Filt6resT2 mean
+// document (test/altawr/filt6resT2_mean.altawr.json): the PHASE-3
+// variable-form transcription of AWR schematic Filt554Res6sqT_CL — 9
+// optimize variables over 29, 51 equations, the 241-point 520..568 MHz
+// analysis grid. Exactly the document whose GUI run was impossible
+// before this slice (anomaly A1).
+
+void runVariableDrivenDocumentPreflight(const QString& canonicalPath)
+{
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightCanonicalRunopt(canonicalPath, &preflight, &error),
+        "varopt: the document pre-flight succeeds (" +
+            error.toStdString() + ")");
+  check(preflight.canonicalDocumentPath == canonicalPath,
+        "varopt: the pre-flight carries the document path");
+  check(preflight.variables.size() == 9,
+        "varopt: the real Filt6resT2 mean document carries 9 optimize "
+        "variables (got " +
+            std::to_string(preflight.variables.size()) + ")");
+  for(const AltawrRunoptVariable& variable : preflight.variables) {
+    check(variable.variableDriven && variable.model == QLatin1String("VAR"),
+          "varopt: every row is a variable-driven VAR row");
+    const double mean = variable.minimumSi +
+                        (variable.maximumSi - variable.minimumSi) / 2.0;
+    check(variable.valueSiValid &&
+              std::abs(variable.valueSi - mean) <=
+                  1e-12 * std::abs(mean),
+          "varopt: " + variable.parameter.toStdString() +
+              " prefills mean(min,max) (the owner's standing mean-init "
+              "rule)");
+  }
+  // The names and bounds of the real project (the AWR optimizer window),
+  // spot-checked on the two variables the phase-3 report documents.
+  const AltawrRunoptVariable* l11 = nullptr;
+  for(const AltawrRunoptVariable& variable : preflight.variables) {
+    if(variable.parameter == QLatin1String("L11")) l11 = &variable;
+  }
+  check(l11 != nullptr, "varopt: the document carries the L11 variable");
+  if(l11 != nullptr) {
+    check(l11->minimumSi == 0.0 && l11->maximumSi == 105.0 &&
+              l11->valueSi == 52.5,
+          "varopt: L11 binds the AWR bounds [0, 105] with the mean start "
+          "52.5");
+  }
+  check(preflight.gridStartHz == 520.0e6 && preflight.gridStopHz == 568.0e6 &&
+            preflight.gridPoints == 241,
+        "varopt: the document's analysis grid is the AWR 520..568 MHz / "
+        "241-point grid");
+  check(!preflight.analysisNotice.isEmpty(),
+        "varopt: the pre-flight names the variable-driven mode explicitly");
+}
+
+void runVariableDrivenDocumentFailFasts(const QString& workDir)
+{
+  const auto write = [&workDir](const char* name, const char* text) {
+    const QString path = workDir + QLatin1String("/") + QLatin1String(name);
+    QFile file(path);
+    file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+    file.write(text);
+    return path;
+  };
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(!altawrPreflightCanonicalRunopt(
+            write("varopt_no_vars.json",
+                  "{\"analysis\":{\"frequency_grid\":{\"type\":\"linear\","
+                  "\"start_hz\":1e6,\"stop_hz\":2e6,\"points\":11}},"
+                  "\"variables\":[{\"name\":\"a\",\"value\":{"
+                  "\"type\":\"real\",\"unit\":\"none\",\"value\":1}}]}"),
+            &preflight, &error),
+        "varopt: a document without optimize variables fails fast");
+  check(error.contains("no optimize variable"),
+        "varopt: the no-axis failure names the reason");
+  check(!altawrPreflightCanonicalRunopt(
+            write("varopt_bad_grid.json",
+                  "{\"analysis\":{\"frequency_grid\":{\"type\":\"linear\","
+                  "\"start_hz\":2e6,\"stop_hz\":2e6,\"points\":11}},"
+                  "\"variables\":[{\"name\":\"a\",\"value\":{"
+                  "\"type\":\"real\",\"unit\":\"none\",\"value\":1},"
+                  "\"optimization\":{\"optimize\":true,\"minimum\":{"
+                  "\"type\":\"real\",\"unit\":\"none\",\"value\":0},"
+                  "\"maximum\":{\"type\":\"real\",\"unit\":\"none\","
+                  "\"value\":5}}]}"),
+            &preflight, &error),
+        "varopt: a degenerate analysis grid fails fast");
+  check(!altawrPreflightCanonicalRunopt(
+            write("varopt_bad_bounds.json",
+                  "{\"analysis\":{\"frequency_grid\":{\"type\":\"linear\","
+                  "\"start_hz\":1e6,\"stop_hz\":2e6,\"points\":11}},"
+                  "\"variables\":[{\"name\":\"a\",\"value\":{"
+                  "\"type\":\"real\",\"unit\":\"none\",\"value\":1},"
+                  "\"optimization\":{\"optimize\":true,\"minimum\":{"
+                  "\"type\":\"real\",\"unit\":\"none\",\"value\":5},"
+                  "\"maximum\":{\"type\":\"real\",\"unit\":\"none\","
+                  "\"value\":0}}]}"),
+            &preflight, &error),
+        "varopt: inverted bounds fail fast naming the variable");
+  check(error.contains("a"), "varopt: the bounds failure names 'a'");
+}
+
+#if defined(ALTAWR_WITH_PAGMO)
+// The real-document RUN through the dialog's orchestration path: 9
+// optimize variables, the document input (grid overridden to a reduced
+// window for the headless budget), the infeasible-point policy ON
+// (Archipelago + the phase-3 guard semantics) and the live monitoring
+// with the out-of-band best-S re-evaluation — the exact demo
+// configuration, headless. Regression for anomaly A1: the variable-driven
+// GUI run starts, completes its budget and reports the 9-variable best
+// point.
+void runVariableDrivenDocumentRun(const QString& canonicalPath,
+                                  const QString& schematicPath)
+{
+  AltawrRunoptRequest request;
+  request.schematicPath = schematicPath; // the run-directory anchor
+  request.canonicalDocumentPath = canonicalPath;
+  request.gridStartHz = 520.0e6;
+  request.gridStopHz = 524.0e6;
+  request.gridPoints = 21;
+  // VSWR(1) < 1 on the reduced window: strictly positive at any real
+  // point (the squared violation of an unattainable target), so the run
+  // has improvements to find — the DB(|S21|) window of the demo goals is
+  // already met at the mean start on this reduced grid (initial cost 0
+  // leaves no strict improvement to publish).
+  // The VSWR(1) family with the unattainable target 1: strictly positive
+  // violation at any real point (VSWR >= 1), so the run has improvements
+  // to find and publish (the squared violation drives the best-cost
+  // ladder and the out-of-band best-S re-evaluation).
+  AltawrRunoptGoal goal;
+  goal.kind = AltawrRunoptGoalKind::Vswr;
+  goal.db = false;
+  goal.rowPort = 1;
+  goal.columnPort = 1;
+  goal.rule = AltawrRunoptRule::LessThan;
+  goal.target = 1.0;
+  goal.weight = 1.0;
+  request.goals.append(goal);
+  request.algorithm = QLatin1String("archipelago");
+  request.maxEvals = 40;
+  request.workers = 2;
+  request.archIslands = 2;
+  request.archGensPerBarrier = 1;
+  request.archLocalAlgorithm = QLatin1String("de");
+  request.infeasiblePenalty = true;
+  request.monitor.enabled = true;
+  request.monitor.everyEvaluations = 10;
+  request.monitor.plotBestCost = true;
+  request.monitor.plotSCurves = true;
+
+  AltawrRunoptReport report;
+  QString error;
+  int snapshots = 0;
+  bool liveSCurves = false;
+  const bool ok = altawrRunOptimization(
+      request, &report, &error, nullptr,
+      [&snapshots, &liveSCurves](const AltawrMonitorSnapshot& snapshot) {
+        ++snapshots;
+        if(snapshot.hasSCurves && !snapshot.bestSCurves.points.isEmpty())
+          liveSCurves = true;
+        check(snapshot.evaluations > 0,
+              "varopt live: the snapshot carries the committed count");
+        check(snapshot.elapsedSeconds >= 0.0,
+              "varopt live: the snapshot carries the elapsed time");
+      });
+  std::fprintf(stderr,
+               "liveS=%d\\n",
+               report.initialCost, report.bestCost,
+               report.termination.toUtf8().constData(),
+               int(report.evaluations), snapshots, int(liveSCurves));
+  std::fflush(stderr);
+  check(ok, "varopt: the variable-driven GUI run completes (" +
+                error.toStdString() + ")");
+  check(report.termination == QLatin1String("budget_exhausted"),
+        "varopt: the run exhausts its budget (got " +
+            report.termination.toStdString() + ")");
+  check(report.evaluations == 40,
+        "varopt: the run reports the full budget");
+  // The best point carries the 9 variable values — the summary caps list
+  // the fixed direct entries first (the relaxed canonical derivation) and
+  // the variable axes last, so the assertion is the tail count.
+  check(report.bestValuesSi.size() >= 9,
+        "varopt: the best point carries the variable values (got " +
+            std::to_string(report.bestValuesSi.size()) + ")");
+  check(report.initialCost > 0.0 && std::isfinite(report.bestCost),
+        "varopt: the run costs are finite");
+  check(snapshots >= 2,
+        "varopt live: the throttled publish produced snapshots (got " +
+            std::to_string(snapshots) + ")");
+  check(liveSCurves,
+        "varopt live: the out-of-band best-S re-evaluation reached the "
+        "snapshots (Archipelago carries no in-feed curves)");
+}
+#endif // ALTAWR_WITH_PAGMO
+
+// The live-page dataset generator (the project-graphs slice): the page
+// trace spellings (dB21, VSWR1) computed from synthetic curves, byte
+// conventions equal to the other live dataset writers.
+void runLivePageDatasetText()
+{
+  AltawrRunoptSCurves curves;
+  // Custom two-point curves with non-zero magnitudes on EVERY trace: the
+  // dB columns of a zero magnitude are the documented negative infinity
+  // (altawrSMagnitudeDb), which the live page generator names and refuses.
+  AltawrRunoptSPoint first;
+  first.frequencyHz = 520.0e6;
+  first.s[AltawrS11Index] = {0.5, 0.0};
+  first.s[AltawrS21Index] = {0.1, 0.0};
+  first.s[AltawrS12Index] = {0.1, 0.0};
+  first.s[AltawrS22Index] = {0.4, 0.0};
+  AltawrRunoptSPoint second;
+  second.frequencyHz = 568.0e6;
+  second.s[AltawrS11Index] = {0.25, 0.0};
+  second.s[AltawrS21Index] = {0.05, 0.0};
+  second.s[AltawrS12Index] = {0.05, 0.0};
+  second.s[AltawrS22Index] = {0.2, 0.0};
+  curves.points = {first, second};
+  check(curves.points.size() >= 2, "varopt live page: synthetic curves ready");
+  QString text;
+  QString error;
+  check(altawrLivePageDatasetText(
+            curves, {QLatin1String("dB21"), QLatin1String("VSWR1"),
+                     QLatin1String("S(1,1)")},
+            &text, &error),
+        "varopt live page: the dataset builds (" + error.toStdString() +
+            ")");
+  check(text.startsWith(QLatin1String("<Qucs Dataset")),
+        "varopt live page: the dataset spells the qucs header");
+  check(text.contains(QLatin1String("<dep dB21 frequency>")),
+        "varopt live page: the dB21 column binds the frequency axis");
+  check(text.contains(QLatin1String("<dep VSWR1 frequency>")),
+        "varopt live page: the VSWR1 column binds the frequency axis");
+  check(text.contains(QLatin1String("<dep S(1,1) frequency>")),
+        "varopt live page: the raw S column is complex");
+  // The dB21 value of the first synthetic sample: |S21| = 0.1 -> exactly
+  // -20 dB, spelled in the dataset's scientific convention (the same
+  // datasetNumber the other live writers use).
+  const double expected =
+      20.0 * std::log10(std::abs(curves.points.first().s[AltawrS21Index]));
+  check(expected == -20.0,
+        "varopt live page: the fixture spells an exact dB value");
+  check(text.contains(QLatin1String("-2.00000000000000000e+01")),
+        "varopt live page: the dB21 value matches 20*log10(|S21|)");
+  error.clear();
+  check(!altawrLivePageDatasetText(curves,
+                                   {QLatin1String("wombat")},
+                                   &text, &error),
+        "varopt live page: an unsupported trace fails fast");
+  check(error.contains("wombat"),
+        "varopt live page: the failure names the trace");
+}
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -5894,6 +6148,10 @@ int main(int argc, char* argv[])
   const QString unmarkedPath = QString::fromLocal8Bit(argv[4]);
   const QString dualPath = argc > 5 ? QString::fromLocal8Bit(argv[5])
                                     : QString();
+  // The real variable-driven document (the A1 regression fixture): the
+  // Filt6resT2 mean canonical JSON (argv[6]).
+  const QString varoptPath = argc > 6 ? QString::fromLocal8Bit(argv[6])
+                                      : QString();
   if(!dualPath.isEmpty()) {
     runMultiAnalysis(dualPath);
   }
@@ -5969,6 +6227,15 @@ int main(int argc, char* argv[])
   runMonitorDialogSmoke();
   runGoalVisMapping();
   runAcceptanceDryRun(runoptPath);
+  runLivePageDatasetText();
+  runVariableDrivenDocumentFailFasts(
+      QFileInfo(runoptPath).absolutePath());
+  if(!varoptPath.isEmpty()) {
+  runVariableDrivenDocumentPreflight(varoptPath);
+#if defined(ALTAWR_WITH_PAGMO)
+  runVariableDrivenDocumentRun(varoptPath, runoptPath);
+#endif
+  }
 
   if(failures != 0) {
     std::printf("altawr_runopt_test: %d/%d checks FAILED\n", failures,

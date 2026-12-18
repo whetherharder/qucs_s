@@ -38,11 +38,22 @@
 // One Opt-marked parameter of the current schematic, with the bounds spelled
 // in its Opt marking. Everything is in the parameter's display unit ("8 nH")
 // except the *Si doubles, which are SI.
+//
+// The variable-driven extension (qucs_s nb/varopt-run-dialog, the A1 fix):
+// variableDriven = true marks an OPTIMIZE VARIABLE of an AltAWR canonical
+// JSON document (the AWR VAR model, the core's PR #112 variable-driven
+// optimization) instead of an element parameter of the schematic. For a
+// variable-driven entry componentName stays empty, model is "VAR" and
+// parameter carries the variable name; the bounds are the document's SI
+// optimization bounds and valueSi is the MEAN of the bounds (the owner's
+// standing mean-init rule) — the run rewrites the document's variable
+// nominals to the same means, so the dialog prefill and the actual start
+// point agree.
 struct AltawrRunoptVariable {
   QString componentName;   // "L1"
-  QString model;           // "L" / "C" / "R" / "MLIN"
-  QString parameter;       // "L" / "C" / "R" / "W"
-  QString unitSuffix;      // "H" / "F" / "Ohm" / "m"
+  QString model;           // "L" / "C" / "R" / "MLIN" / "VAR"
+  QString parameter;       // "L" / "C" / "R" / "W" / the variable name
+  QString unitSuffix;      // "H" / "F" / "Ohm" / "m" / "" (variables)
   QString valueText;       // current property spelling, e.g. "15.53 nH"
   bool valueSiValid = false;
   double valueSi = 0.0;    // current value in SI (when valueSiValid)
@@ -50,6 +61,7 @@ struct AltawrRunoptVariable {
   QString maximumText;     // Opt maximum spelling, e.g. "30 nH"
   double minimumSi = 0.0;
   double maximumSi = 0.0;
+  bool variableDriven = false; // canonical optimize variable (see above)
 };
 
 // One .SP analysis of the current schematic (the multi-.SP extension,
@@ -82,6 +94,13 @@ struct AltawrRunoptPreflight {
   QString selectedAnalysis;
   QString analysisNotice;
   QList<AltawrRunoptVariable> variables;
+  // The variable-driven document mode (the A1 fix, qucs_s
+  // nb/varopt-run-dialog): non-empty when the pre-flight describes an AltAWR
+  // canonical JSON document's OPTIMIZE VARIABLES instead of the schematic's
+  // element Opt marks. The path names the document the run consumes
+  // (config.canonical input); the grid fields above carry the document's
+  // analysis grid. Empty = the element-marking mode (bit-identical legacy).
+  QString canonicalDocumentPath;
 };
 
 // Pre-flight of the Run AltAWR optimization: detects the .SP analyses and
@@ -105,6 +124,23 @@ bool altawrPreflightRunopt(
     const QString& schText, const QString& schematicName,
     AltawrRunoptPreflight* out, QString* error,
     const QString& preferredAnalysis = QString());
+
+// Pre-flight of the variable-driven document mode (the A1 fix, qucs_s
+// nb/varopt-run-dialog): reads an AltAWR canonical JSON document and
+// collects its OPTIMIZE VARIABLES (the core's PR #112 variable-driven
+// optimization surface) into the same pre-flight shape the element-marking
+// mode produces, so the Run dialog owns the variable-driven form with no
+// second code path: the variable table lists the optimize variables
+// (name / mean(min,max) / min / max — the owner's standing mean-init rule),
+// the grid group pre-fills from the document's analysis grid, and the run
+// consumes THE DOCUMENT (request.canonicalDocumentPath). Fails fast
+// (returns false with *error naming the file and field) when the file is
+// unreadable, not canonical JSON, carries no optimize variable, or its
+// analysis grid is degenerate. Pure; shared by the Run slot's document
+// picker and the headless altawr_runopt_test.
+bool altawrPreflightCanonicalRunopt(const QString& canonicalPath,
+                                    AltawrRunoptPreflight* out,
+                                    QString* error);
 
 // The goal rule of a goal row (AWR goal relations).
 enum class AltawrRunoptRule {
@@ -250,6 +286,24 @@ bool altawrIsCertifiedAlgorithmName(const QString& name);
 struct AltawrRunoptRequest {
   QString schematicPath;  // the saved .sch file (the export input)
   QString schematicText;  // the same file's text (the import-back reference)
+  // The variable-driven document mode (the A1 fix): non-empty when the run
+  // consumes an AltAWR canonical JSON document (its OPTIMIZE VARIABLES are
+  // the optimization axes) instead of the bridge export of the schematic.
+  // The document is copied into the run's temporary directory untouched
+  // (the original file is never written), the dialog grid overrides the
+  // document's analysis grid exactly like the element-mode grid override,
+  // every optimize variable's nominal is set to mean(min,max) (the owner's
+  // standing mean-init start rule), and the import-back plan is skipped
+  // (the driven parameter values of the patched document do not map onto
+  // the schematic's component properties 1:1). Empty = the element mode
+  // (bit-identical legacy).
+  QString canonicalDocumentPath;
+  // The additive infeasible-point policy (the core's
+  // E2eConfig::infeasible_penalty): price domain-infeasible / engine-failed
+  // evaluations as total-reflection penalty records instead of terminating
+  // the run (the phase-3 guard semantics). Default false = the certified
+  // terminal behavior (bit-identical legacy).
+  bool infeasiblePenalty = false;
   // Frequency grid of the run: the evaluation grid of the exported canonical
   // JSON is overridden with these values when they differ from the exported
   // .SP grid. A goal whose window is not explicit covers the whole grid.

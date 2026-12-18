@@ -366,6 +366,18 @@ inline constexpr std::string_view kAwrExprGrammar =
       # the vendored sqlite amalgamation's headers (the history writer).
       "${ALTAWR_CORE_DIR}/vendor/source/sqlite-3.45.1")
   target_compile_definitions(qucs_altawr_bridge PUBLIC ALTAWR_BRIDGE=1)
+  # The certified RCCOAX RLGC library shipped with the core (the
+  # AWR's-own-RLGC-tables route, docs/rccoax-rlgc-route.md; the file the
+  # provenance pins by fnv1a64 hash): the fork's Run dialog resolves it as
+  # the DEFAULT rccoax_library of a run whose circuit carries RCCOAX
+  # elements (qucs-altawr-runopt.cpp), so a real AWR transcription runs
+  # out of the box. The existence check stays at run time.
+  target_compile_definitions(qucs_altawr_bridge PRIVATE
+      ALTAWR_RCCOAX_LIBRARY_FILE="${ALTAWR_CORE_DIR}/tests/data/awr/rccoax/library/rccoax_rlgc_library.json")
+  # The installed copy the Run dialog resolves relative to the binary (the
+  # baked build-tree path exists only inside a build container).
+  install(FILES "${ALTAWR_CORE_DIR}/tests/data/awr/rccoax/library/rccoax_rlgc_library.json"
+      DESTINATION share/qucs-s/altawr)
   # The muParserX-era evaluator engine (private implementation detail of the
   # bridge, exactly like the core's altawr_core PRIVATE altawr_muparserx
   # link): the static target carries the engine symbols and the include
@@ -761,7 +773,8 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_opt_bad.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_lumped_ideal.sch"
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt_dual.sch")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/lpf_runopt_dual.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_mean.altawr.json")
   if(NOT MSVC)
     set_source_files_properties(
         "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/altawr_runopt_test.cpp"

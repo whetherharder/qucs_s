@@ -52,6 +52,7 @@
 
 #include "qucs-altawr-resultplot.hpp"
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QMetaType>
 #include <QString>
@@ -89,9 +90,21 @@ struct AltawrMonitorSnapshot {
   QList<AltawrMonitorPoint> scatterCurve;  // per successful commit
   // The S curves of the best-so-far commit, present only when
   // AltawrMonitorSetup::plotSCurves is set and the feed carried an engine
-  // result for the best commit so far.
+  // result for the best commit so far (or the out-of-band best-point
+  // re-evaluation of the live project-graphs slice adopted them).
   bool hasSCurves = false;
   AltawrRunoptSCurves bestSCurves;
+  // The performance readout of the run-monitor window (the live
+  // project-graphs slice, qucs_s nb/varopt-run-dialog — the owner's
+  // requirement: «там же должно быть указано число итераций в секунду»).
+  // elapsed is the wall time since the run's first feed; the mean rate is
+  // evaluations / elapsed; the window rate is the evaluations-per-second
+  // of the trailing 10 s (the shorter actual run when the run is younger,
+  // the mean rate until the second sample exists). All three default to a
+  // harmless 0 so a snapshot built outside a run stays valid.
+  double elapsedSeconds = 0.0;
+  double meanEvalsPerSecond = 0.0;
+  double windowEvalsPerSecond = 0.0;
 };
 
 Q_DECLARE_METATYPE(AltawrMonitorSnapshot)
@@ -132,6 +145,16 @@ class AltawrMonitorAccumulator {
   // once when the run ends (its finalFlush flag is set).
   AltawrMonitorSnapshot flush() const;
 
+  // The out-of-band best-point S curves of the live project-graphs slice:
+  // the multistart/archipelago master commits carry no engine result, so
+  // the orchestration re-evaluates the current best through the core's
+  // evaluateCanonicalS (throttled, worker thread) and adopts the curves
+  // here. They stay the current best's S — replaced by the next improving
+  // commit that carries an engine result or the next adopted
+  // re-evaluation. Serial paths never call this (their in-feed curves are
+  // the exact committed evaluations).
+  void adoptBestSCurves(const AltawrRunoptSCurves& curves);
+
  private:
   AltawrMonitorSnapshot currentSnapshot() const;
 
@@ -143,6 +166,14 @@ class AltawrMonitorAccumulator {
   QList<AltawrMonitorPoint> scatterCurve_;
   bool hasSCurves_ = false;
   AltawrRunoptSCurves bestSCurves_;
+  // The performance readout state (steady wall clock of the run; the feed
+  // history of the trailing window).
+  QElapsedTimer runClock_;
+  struct RateSample {
+    qint64 elapsedMs = 0;
+    quint64 evaluations = 0;
+  };
+  QList<RateSample> rateSamples_;
 };
 
 // Builds the live cost dataset text (the Qucs dataset format the native
@@ -161,6 +192,21 @@ bool altawrMonitorCostDatasetText(const AltawrMonitorSnapshot& snapshot,
 // one-<indep frequency N> + four-<dep> layout as the results dataset, with
 // the ".live" stage suffix (variables "S[i,j].live").
 bool altawrMonitorSDatasetText(const AltawrRunoptSCurves& curves,
+                               QString* text, QString* error);
+
+// The live project-page dataset (the live project-graphs slice, qucs_s
+// nb/varopt-run-dialog): one <indep frequency N> block plus one <dep> block
+// per requested TRACE EXPRESSION, computed from the current best's S
+// curves — the variables the AltAWR project display pages' graphs bind
+// (e.g. "dB21", "VSWR1", "S(1,1)"). Supported spellings, case-insensitive:
+// the AWR page Eqn names dB11/dB21/dB12/dB22 (dB magnitudes), VSWR1/VSWR2,
+// the raw complex S(1,1) / S[1,1] ... S(2,2) spellings, and the certified
+// measurement families |S(i,j)| and DB(|S(i,j)|). A dataset with zero
+// samples fails fast; an unsupported expression fails fast naming it (the
+// caller drops the trace, never the run). Byte-stable like the other live
+// dataset generators: identical input curves produce identical bytes.
+bool altawrLivePageDatasetText(const AltawrRunoptSCurves& curves,
+                               const QStringList& expressions,
                                QString* text, QString* error);
 
 #endif // QUCS_ALTAWR_MONITOR_HPP

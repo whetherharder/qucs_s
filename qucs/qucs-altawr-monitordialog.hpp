@@ -148,6 +148,9 @@ class AltawrMonitorDialog : public QDialog {
   double gridStopHz_ = 0.0;
   AltawrMonitorPlotBase* plot = nullptr;
   QLabel* statusLabel = nullptr;
+  QLabel* perfLabel = nullptr; // the live performance readout (the live
+                               // project-graphs slice): evals/sec mean and
+                               // trailing-window + elapsed
   QVBoxLayout* plotsLayout = nullptr; // the scroll content: live plots +
                                       // final panel
   QWidget* finalPanel = nullptr;
@@ -155,6 +158,12 @@ class AltawrMonitorDialog : public QDialog {
   QList<QLabel*> goalChipLabels; // the Objective panel's per-goal chips,
                                  // in goal order (cost appended at
                                  // completion)
+ signals:
+  // Emitted on the GUI thread from applySnapshot (the live project-graphs
+  // slice, qucs_s nb/varopt-run-dialog): the main window's project-page
+  // publisher listens and refreshes the open display pages' live datasets
+  // with the same snapshot the live window draws.
+  void snapshotPublished(const AltawrMonitorSnapshot& snapshot);
 };
 
 #endif // QUCS_ALTAWR_MONITORDIALOG_HPP

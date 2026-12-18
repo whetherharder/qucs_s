@@ -23,7 +23,9 @@
 
 #include "qucs-altawr-bridge.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -36,12 +38,14 @@
 #include <QtGlobal>
 
 #include <engine/detail/solver_backend.hpp>
+#include <engine/evaluation.hpp>
 #include <remote/remote_backend.hpp>
 #include <remote/socket.hpp>
 #include <tools/e2e_core.hpp>
 #include <tools/opt_checkpoint.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <utility>
 
 namespace {
@@ -467,6 +471,248 @@ bool overrideCanonicalGrid(const QString& jsonInPath, double startHz,
   return true;
 }
 
+// The variable-driven document mode (the A1 fix, qucs_s nb/varopt-run-dialog):
+// collects the OPTIMIZE VARIABLES of an AltAWR canonical JSON document onto
+// the same variable-row shape the element Opt marks produce, so the Run
+// dialog owns the variable-driven form with no second code path. The bounds
+// are the document's SI optimization bounds; valueSi is the MEAN of the
+// bounds (the owner's standing mean-init rule — the run input rewrites the
+// document's nominals to the same means, so prefill and start agree).
+// Returns false with *error naming the file and field on any structural
+// problem (unreadable, not JSON, no optimize variable, degenerate grid).
+bool collectCanonicalVariables(const QString& jsonText, const QString& path,
+                               QList<AltawrRunoptVariable>* variables,
+                               double* startHz, double* stopHz,
+                               quint64* points, QString* error)
+{
+  double gridStart = 0.0;
+  double gridStop = 0.0;
+  quint64 gridPoints = 0;
+  QString gridError;
+  if (!readCanonicalGrid(jsonText, &gridStart, &gridStop, &gridPoints,
+                         &gridError)) {
+    *error = QStringLiteral("%1: %2").arg(path, gridError);
+    return false;
+  }
+  if (!(gridStart >= 0.0) || gridStop <= gridStart || gridPoints < 2) {
+    *error = QStringLiteral(
+                 "%1: the analysis frequency grid is degenerate "
+                 "(%2..%3 Hz, %4 points; the certified profile requires "
+                 "0 <= start < stop and at least two points)")
+                 .arg(path, QString::number(gridStart),
+                      QString::number(gridStop),
+                      QString::number(gridPoints));
+    return false;
+  }
+
+  const QJsonDocument document = QJsonDocument::fromJson(jsonText.toUtf8());
+  const QJsonValue variablesValue =
+      document.object().value(QLatin1String("variables"));
+  if (!variablesValue.isArray()) {
+    *error = QStringLiteral(
+                 "%1: the document carries no variables member; the "
+                 "variable-driven run needs the core's PR #112 variables")
+                 .arg(path);
+    return false;
+  }
+  const QJsonArray entries = variablesValue.toArray();
+  for (int index = 0; index < entries.size(); ++index) {
+    const QJsonObject entry = entries.at(index).toObject();
+    const QString name = entry.value(QLatin1String("name")).toString();
+    if (name.isEmpty()) {
+      continue;
+    }
+    const QJsonObject optimization =
+        entry.value(QLatin1String("optimization")).toObject();
+    if (!optimization.value(QLatin1String("optimize")).toBool(false)) {
+      continue;
+    }
+    const QJsonObject minimum =
+        optimization.value(QLatin1String("minimum")).toObject();
+    const QJsonObject maximum =
+        optimization.value(QLatin1String("maximum")).toObject();
+    if (!minimum.value(QLatin1String("value")).isDouble() ||
+        !maximum.value(QLatin1String("value")).isDouble()) {
+      *error = QStringLiteral(
+                   "%1: the optimize variable '%2' carries no numeric SI "
+                   "minimum/maximum bounds")
+                   .arg(path, name);
+      return false;
+    }
+    const double minimumSi = minimum.value(QLatin1String("value")).toDouble();
+    const double maximumSi = maximum.value(QLatin1String("value")).toDouble();
+    if (!qIsFinite(minimumSi) || !qIsFinite(maximumSi) ||
+        minimumSi >= maximumSi) {
+      *error = QStringLiteral(
+                   "%1: the optimize variable '%2' has a degenerate domain "
+                   "[%3, %4]; the bounds must be finite with min < max")
+                   .arg(path, name, QString::number(minimumSi),
+                        QString::number(maximumSi));
+      return false;
+    }
+    AltawrRunoptVariable variable;
+    variable.variableDriven = true;
+    variable.model = QStringLiteral("VAR");
+    variable.parameter = name;
+    variable.minimumSi = minimumSi;
+    variable.maximumSi = maximumSi;
+    // The owner's standing mean-init rule: the dialog shows the start the
+    // run will use, and the run input rewrites the document's nominals to
+    // the same means.
+    const double meanSi = minimumSi + (maximumSi - minimumSi) / 2.0;
+    variable.valueSiValid = true;
+    variable.valueSi = meanSi;
+    variable.valueText = QString::number(meanSi, 'g', 10);
+    variable.minimumText = QString::number(minimumSi, 'g', 10);
+    variable.maximumText = QString::number(maximumSi, 'g', 10);
+    variables->append(variable);
+  }
+  if (variables->isEmpty()) {
+    *error = QStringLiteral(
+                 "%1: the document carries no optimize variable (variables "
+                 "with optimization.optimize = true); the variable-driven "
+                 "run has no axis to optimize")
+                 .arg(path);
+    return false;
+  }
+  *startHz = gridStart;
+  *stopHz = gridStop;
+  *points = gridPoints;
+  return true;
+}
+
+// Builds the run input of the variable-driven document mode: the document is
+// COPIED into the run's temporary directory (the original file is never
+// written), every optimize variable's nominal is set to mean(min,max) (the
+// owner's standing mean-init start rule) and the caller's grid override
+// (overrideCanonicalGrid) rewrites the analysis grid exactly like the
+// element mode does.
+bool altawrPrepareCanonicalRunInput(const AltawrRunoptRequest& request,
+                                    const QString& jsonIn, QString* error)
+{
+  QFile document(request.canonicalDocumentPath);
+  if (!document.open(QIODevice::ReadOnly)) {
+    *error = QStringLiteral("Cannot open %1: %2")
+                 .arg(QDir::toNativeSeparators(request.canonicalDocumentPath),
+                      document.errorString());
+    return false;
+  }
+  const QString jsonText = QString::fromUtf8(document.readAll());
+  document.close();
+
+  QJsonDocument parsed = QJsonDocument::fromJson(jsonText.toUtf8());
+  if (!parsed.isObject()) {
+    *error = QStringLiteral("%1 is not a JSON object")
+                 .arg(QDir::toNativeSeparators(
+                          request.canonicalDocumentPath));
+    return false;
+  }
+  QJsonObject root = parsed.object();
+  QJsonArray variables = root.value(QLatin1String("variables")).toArray();
+  for (int index = 0; index < variables.size(); ++index) {
+    QJsonObject entry = variables.at(index).toObject();
+    const QJsonObject optimization =
+        entry.value(QLatin1String("optimization")).toObject();
+    if (!optimization.value(QLatin1String("optimize")).toBool(false)) {
+      continue;
+    }
+    const QJsonObject minimum =
+        optimization.value(QLatin1String("minimum")).toObject();
+    const QJsonObject maximum =
+        optimization.value(QLatin1String("maximum")).toObject();
+    if (!minimum.value(QLatin1String("value")).isDouble() ||
+        !maximum.value(QLatin1String("value")).isDouble()) {
+      continue; // the pre-flight already rejected this document
+    }
+    const double minimumSi = minimum.value(QLatin1String("value")).toDouble();
+    const double maximumSi = maximum.value(QLatin1String("value")).toDouble();
+    const double meanSi = minimumSi + (maximumSi - minimumSi) / 2.0;
+    QJsonObject value = entry.value(QLatin1String("value")).toObject();
+    value.insert(QLatin1String("value"), meanSi);
+    entry.insert(QLatin1String("value"), value);
+    variables.replace(index, entry);
+  }
+  root.insert(QLatin1String("variables"), variables);
+  // The run consumes the SIMULATION model (circuit, analysis, variables,
+  // equations); the canonical "project" member is pure presentation
+  // metadata (the AWR project tree the import dock renders) and the
+  // core's canonical importer validates it strictly (graph -> dataset
+  // references must resolve inside the member, src/core/circuit.cpp).
+  // The phase-3 Filt6resT2 mean document's member references dataset
+  // names its own list does not carry (the VM GUI import tolerated that:
+  // the fork's dock parser is structural, the core's run import is
+  // strict) — a run from the document would fail on presentation data it
+  // never uses. Drop the member from the run input; the original file
+  // keeps it (the import dock flow is untouched).
+  root.remove(QLatin1String("project"));
+  parsed.setObject(root);
+
+  QFile out(jsonIn);
+  if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    *error = QStringLiteral("Cannot write %1: %2")
+                 .arg(jsonIn, out.errorString());
+    return false;
+  }
+  const QByteArray data = parsed.toJson(QJsonDocument::Compact);
+  if (out.write(data) != static_cast<qint64>(data.size())) {
+    *error = QStringLiteral("Cannot write %1: %2")
+                 .arg(jsonIn, out.errorString());
+    return false;
+  }
+  return true;
+}
+
+// Patches the BEST POINT of a running/finished variable-driven run onto a
+// copy of the run input text (the tick re-evaluation of the current best's
+// S curves, the core's documented out-of-band consumer path via
+// evaluateCanonicalS): the optimize variables take the best values in
+// domain order (the canonical optimize variables ARE the whole domain in
+// document order). Returns the patched text or a named failure.
+bool altawrPatchCanonicalVariables(const QString& jsonText,
+                                  const std::vector<double>& bestValuesSi,
+                                  QString* patchedText, QString* error)
+{
+  QJsonDocument parsed = QJsonDocument::fromJson(jsonText.toUtf8());
+  if (!parsed.isObject()) {
+    *error = QStringLiteral("the run input is not a JSON object");
+    return false;
+  }
+  QJsonObject root = parsed.object();
+  QJsonArray variables = root.value(QLatin1String("variables")).toArray();
+  int axis = 0;
+  for (int index = 0; index < variables.size(); ++index) {
+    QJsonObject entry = variables.at(index).toObject();
+    const QJsonObject optimization =
+        entry.value(QLatin1String("optimization")).toObject();
+    if (!optimization.value(QLatin1String("optimize")).toBool(false)) {
+      continue;
+    }
+    if (axis >= static_cast<int>(bestValuesSi.size())) {
+      *error = QStringLiteral(
+                   "the best point carries %1 value(s) but the document has "
+                   "more optimize variables")
+                   .arg(bestValuesSi.size());
+      return false;
+    }
+    QJsonObject value = entry.value(QLatin1String("value")).toObject();
+    value.insert(QLatin1String("value"), bestValuesSi.at(axis));
+    entry.insert(QLatin1String("value"), value);
+    variables.replace(index, entry);
+    ++axis;
+  }
+  if (axis != bestValuesSi.size()) {
+    *error = QStringLiteral(
+                 "the best point carries %1 value(s) but the document has "
+                 "%2 optimize variables")
+                 .arg(bestValuesSi.size()).arg(axis);
+    return false;
+  }
+  root.insert(QLatin1String("variables"), variables);
+  parsed.setObject(root);
+  *patchedText = QString::fromUtf8(parsed.toJson(QJsonDocument::Compact));
+  return true;
+}
+
 } // namespace
 
 bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
@@ -529,6 +775,43 @@ bool altawrPreflightRunopt(const QString& schText, const QString& schematicName,
 
   out->schematicName = schematicName;
   return collectOptVariables(schText, schematicName, &out->variables, error);
+}
+
+bool altawrPreflightCanonicalRunopt(const QString& canonicalPath,
+                                    AltawrRunoptPreflight* out,
+                                    QString* error)
+{
+  QFile document(canonicalPath);
+  if (!document.open(QIODevice::ReadOnly)) {
+    *error = QStringLiteral("Cannot open %1: %2")
+                 .arg(QDir::toNativeSeparators(canonicalPath),
+                      document.errorString());
+    return false;
+  }
+  const QString jsonText = QString::fromUtf8(document.readAll());
+  document.close();
+
+  double startHz = 0.0;
+  double stopHz = 0.0;
+  quint64 points = 0;
+  if (!collectCanonicalVariables(jsonText, canonicalPath, &out->variables,
+                                 &startHz, &stopHz, &points, error)) {
+    return false;
+  }
+  out->gridStartHz = startHz;
+  out->gridStopHz = stopHz;
+  out->gridPoints = points;
+  // The document mode binds THE DOCUMENT's analysis: no .SP selection, the
+  // notice says so explicitly (never a silent choice).
+  out->selectedAnalysis = QStringLiteral("canonical");
+  out->analysisNotice = QStringLiteral(
+      "variable-driven document: %1 (%2 optimize variable(s), the "
+      "document's analysis grid, start = mean(min,max))")
+        .arg(QFileInfo(canonicalPath).fileName())
+        .arg(out->variables.size());
+  out->canonicalDocumentPath = canonicalPath;
+  out->schematicName = QFileInfo(canonicalPath).fileName();
+  return true;
 }
 
 // The certified algorithm registry of this build (the W-J UI overhaul):
@@ -1080,13 +1363,26 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   const QString jsonPatched =
       directory.filePath(QStringLiteral("run.patched.altawr.json"));
 
-  // 1) export the saved schematic as canonical JSON (the certified bridge
+  // 1) the run input. The variable-driven document mode (the A1 fix) copies
+  // the AltAWR canonical JSON document — the original file is never written,
+  // every optimize variable's nominal becomes mean(min,max) (the owner's
+  // standing mean-init start rule) — and the grid override below rewrites
+  // the document's analysis grid exactly like the element mode. The element
+  // mode exports the saved schematic as canonical JSON (the certified bridge
   // export; fails fast naming the schematic or component).
-  const QString exportError =
-      altawrBridgeExportCanonicalJson(request.schematicPath, jsonIn);
-  if (!exportError.isEmpty()) {
-    *error = exportError;
-    return false;
+  if (!request.canonicalDocumentPath.isEmpty()) {
+    QString prepareError;
+    if (!altawrPrepareCanonicalRunInput(request, jsonIn, &prepareError)) {
+      *error = prepareError;
+      return false;
+    }
+  } else {
+    const QString exportError =
+        altawrBridgeExportCanonicalJson(request.schematicPath, jsonIn);
+    if (!exportError.isEmpty()) {
+      *error = exportError;
+      return false;
+    }
   }
 
   // 2) honor an edited dialog grid: override the exported evaluation grid
@@ -1172,6 +1468,49 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
         *altawr::engine::solverBackendFromName(
             request.solverBackend.toStdString());
   }
+  // The additive infeasible-point policy (the core's
+  // E2eConfig::infeasible_penalty, qucs_s nb/varopt-run-dialog): price
+  // domain-infeasible / engine-failed evaluations as total-reflection
+  // penalty records instead of terminating the run (the phase-3 guard
+  // semantics; a variable-driven search box over AWR VAR bounds holds such
+  // points — the real Filt6resT2 project dies at evaluation 15 without
+  // it). Default false keeps the certified terminal behavior
+  // bit-identically.
+  config.infeasible_penalty = request.infeasiblePenalty;
+#ifdef ALTAWR_RCCOAX_LIBRARY_FILE
+  // The certified RCCOAX RLGC library shipped with the core (the build's
+  // ALTAWR_RCCOAX_LIBRARY_FILE): the default resolution of a run whose
+  // circuit carries RCCOAX elements — the real AWR transcriptions refuse
+  // to evaluate without it (the closed-form engine fail-fasts naming the
+  // route). The core resolves the CLI path first, then the environment
+  // variable; the fork adds the shipped-file default here, gated on
+  // existence at run time (a stripped checkout degrades to the core's
+  // named fail-fast).
+  if(!config.rccoax_library.has_value()) {
+    // Resolution order: the installed copy next to the binary first (the
+    // share/qucs-s/altawr install rule — the deployed layout), then the
+    // baked build-tree path (a build-container gate run), then nothing
+    // (the core's environment-variable fallback and named fail-fast).
+    std::filesystem::path shippedLibrary(ALTAWR_RCCOAX_LIBRARY_FILE);
+    const QString installedLibrary =
+        QCoreApplication::applicationDirPath() +
+        QStringLiteral("/../share/qucs-s/altawr/rccoax_rlgc_library.json");
+    if(std::filesystem::exists(installedLibrary.toStdString())) {
+      shippedLibrary = installedLibrary.toStdString();
+    }
+    if(std::filesystem::exists(shippedLibrary)) {
+      config.rccoax_library = shippedLibrary;
+      // The out-of-band consumers of the same engine (the tick
+      // re-evaluation of the current best and the before/after results
+      // curves through the core's evaluateCanonicalS) resolve the library
+      // through the environment only — publish the resolved file there so
+      // an RCCOAX circuit's S curves evaluate exactly like the run's own
+      // engines do.
+      qputenv("ALTAWR_RCCOAX_LIBRARY",
+              shippedLibrary.string().c_str());
+    }
+  }
+#endif
 
   config.multistart_k = static_cast<std::size_t>(request.multistartK);
   config.multistart_local_algorithm =
@@ -1289,7 +1628,35 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // core then runs its byte-identical legacy path with zero overhead.
   AltawrMonitorAccumulator accumulator(request.monitor);
   if(request.monitor.enabled && monitorSink) {
-    config.monitor = [&accumulator, &monitorSink](
+    // The tick re-evaluation of the current best's S curves (the live
+    // project-graphs slice, qucs_s nb/varopt-run-dialog): the core's own
+    // header documents the out-of-band consumer path for the
+    // multistart/archipelago master commits — their feed carries no engine
+    // result (evaluation = nullopt), so "a consumer wanting the
+    // current-best S there re-evaluates it out of band, e.g. through
+    // evaluateCanonicalS". The fork re-evaluates the best point ON THIS
+    // (worker) thread at improving commits, throttled to at most one
+    // evaluation per MinReevalSeconds and skipped while the best point has
+    // not moved since the previous re-evaluation. Cost on this slice:
+    // ~0.3-0.6 s per re-evaluation (a 241-point two-port through the
+    // run's engine) — negligible at the publish cadence. Serial paths
+    // keep the free in-feed curves bit-identically (this branch never
+    // fires when the feed carries the engine result).
+    constexpr qint64 MinReevalSeconds = 2;
+    QElapsedTimer reevalClock;
+    reevalClock.invalidate();
+    quint64 lastReevalBestIndex = 0;
+    const auto writeTextFile = [](const QString& path,
+                                  const QString& text) {
+      QFile file(path);
+      if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+      }
+      const QByteArray data = text.toUtf8();
+      return file.write(data) == static_cast<qint64>(data.size());
+    };
+    config.monitor = [&accumulator, &monitorSink, &request, &jsonIn,
+                      &reevalClock, &lastReevalBestIndex, &writeTextFile](
         const altawr::optimizer::EvaluationMonitorRecord& record) {
       try {
         AltawrRunoptSCurves curves;
@@ -1297,6 +1664,49 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
         if(accumulator.setup().plotSCurves && record.evaluation) {
           if(altawrMonitorSCurvesFromEvaluation(*record.evaluation, &curves)) {
             curvesPointer = &curves;
+          }
+        } else if(accumulator.setup().plotSCurves && !record.evaluation &&
+                  record.has_best && record.improved &&
+                  record.best_evaluation_index != lastReevalBestIndex &&
+                  (!reevalClock.isValid() ||
+                   reevalClock.elapsed() >= MinReevalSeconds * 1000)) {
+          // The out-of-band best-point re-evaluation: read the run input
+          // fresh (the throttle keeps this at most once per two seconds),
+          // patch the optimize variables to the best point, evaluate the
+          // patched document through the core's evaluateCanonicalS on the
+          // run grid and adopt the curves into the accumulator — they stay
+          // the current best's S until a later improving re-evaluation
+          // replaces them. Any failure keeps the previous live curves and
+          // never touches the run.
+          QString runInputText;
+          {
+            QFile runInput(jsonIn);
+            if (runInput.open(QIODevice::ReadOnly)) {
+              runInputText = QString::fromUtf8(runInput.readAll());
+            }
+          }
+          QString patchedText;
+          QString patchError;
+          const QString patchedPath = jsonIn + QStringLiteral(".best.json");
+          if(!runInputText.isEmpty() &&
+             altawrPatchCanonicalVariables(runInputText, record.best_values,
+                                           &patchedText, &patchError) &&
+             writeTextFile(patchedPath, patchedText)) {
+            try {
+              altawr::engine::EvaluationResult evaluation =
+                  altawr::tools::evaluateCanonicalS(
+                      std::filesystem::path(patchedPath.toStdString()),
+                      request.gridStartHz, request.gridStopHz,
+                      request.gridPoints);
+              if(altawrMonitorSCurvesFromEvaluation(evaluation, &curves)) {
+                accumulator.adoptBestSCurves(curves);
+                lastReevalBestIndex = record.best_evaluation_index;
+                reevalClock.start();
+              }
+            } catch(const std::exception&) {
+              // A re-evaluation failure never touches the run; the live
+              // view keeps the previous best curves.
+            }
           }
         }
         std::optional<double> totalCost;
@@ -1342,28 +1752,58 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
                             &report->curvesError);
 
   // 5) import-back plan: match the patched canonical JSON to the current
-  // schematic (the same pure plan the manual import action uses).
-  QFile patchedFile(jsonPatched);
-  if (!patchedFile.open(QIODevice::ReadOnly)) {
-    *error = QStringLiteral("Cannot open %1: %2")
-                 .arg(jsonPatched, patchedFile.errorString());
-    return false;
-  }
-  const QString patchedText = QString::fromUtf8(patchedFile.readAll());
+  // schematic (the same pure plan the manual import action uses). The
+  // variable-driven document mode SKIPS the plan: the patched document's
+  // driven parameter values are the certified re-resolution of the best
+  // variables, not schematic component properties, and the open schematic
+  // (the project page the run started from) carries none of the canonical's
+  // element ids 1:1 — the results land in the results view / live window
+  // and the patched document is copied next to the schematic instead
+  // (altawrFinishRun).
+  AltawrImportPlan plan;
+  if (request.canonicalDocumentPath.isEmpty()) {
+    QFile patchedFile(jsonPatched);
+    if (!patchedFile.open(QIODevice::ReadOnly)) {
+      *error = QStringLiteral("Cannot open %1: %2")
+                   .arg(jsonPatched, patchedFile.errorString());
+      return false;
+    }
+    const QString patchedText = QString::fromUtf8(patchedFile.readAll());
 
-  QList<AltawrCanonicalElement> elements;
-  if (!altawrParseCanonicalElements(patchedText, &elements, error)) {
-    return false;
+    QList<AltawrCanonicalElement> elements;
+    if (!altawrParseCanonicalElements(patchedText, &elements, error)) {
+      return false;
+    }
+    QList<AltawrComponentSnapshot> snapshots;
+    QString snapshotError;
+    if (!altawrSnapshotsFromSchematicText(request.schematicText, &snapshots,
+                                          &snapshotError)) {
+      *error = snapshotError;
+      return false;
+    }
+    plan = altawrPlanCanonicalImport(elements, snapshots);
+  } else {
+    // Publish the patched document next to the schematic (the run
+    // directory convention of the live-history slice) so the best point's
+    // canonical form survives the temporary directory.
+    const QFileInfo schematic(request.schematicPath);
+    const QString runDirectory =
+        schematic.absolutePath() + QStringLiteral("/altawr-run");
+    if (QDir().mkpath(runDirectory)) {
+      const QString base = schematic.completeBaseName().isEmpty()
+          ? QStringLiteral("run") : schematic.completeBaseName();
+      const QString patchedOut =
+          runDirectory + QStringLiteral("/") + base +
+          QStringLiteral(".patched.altawr.json");
+      QFile patchedFile(jsonPatched);
+      if (patchedFile.open(QIODevice::ReadOnly)) {
+        QFile out(patchedOut);
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+          out.write(QString::fromUtf8(patchedFile.readAll()).toUtf8());
+        }
+      }
+    }
   }
-  QList<AltawrComponentSnapshot> snapshots;
-  QString snapshotError;
-  if (!altawrSnapshotsFromSchematicText(request.schematicText, &snapshots,
-                                        &snapshotError)) {
-    *error = snapshotError;
-    return false;
-  }
-  const AltawrImportPlan plan =
-      altawrPlanCanonicalImport(elements, snapshots);
 
   report->engine = QString::fromStdString(summary.engine);
   report->algorithm = QString::fromStdString(summary.algorithm);

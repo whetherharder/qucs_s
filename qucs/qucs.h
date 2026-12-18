@@ -139,6 +139,17 @@ public:
                                  QStringList* restoredPages, QString* error);
   // Opens the display page of an activated graph row (the '#' prefix).
   void altawrOpenProjectDisplay(const QString& displayBase);
+  // The live project-graphs publisher (the live project-graphs slice,
+  // qucs_s nb/varopt-run-dialog): refreshes the OPEN display pages' live
+  // datasets with the current best's S response and reloads the pages, per
+  // publish tick of a monitored run (GUI thread, the dialog's
+  // snapshotPublished signal). Dataset files a page binds are written only
+  // when absent or created by THIS run (never clobbers user datasets).
+  void altawrLiveProjectPageUpdate(const QString& schematicPath,
+                                   const AltawrMonitorSnapshot& snapshot);
+  // The dataset files THIS run created (the final-result protection above);
+  // reset at every Run action.
+  QStringList altawrLiveOwnedDatasets;
   AltawrProjectTreeDock *altawrProjectDock = nullptr;
 #endif
   // AltAWR bridge; the in-flight optimization progress dialog is unclosable:
