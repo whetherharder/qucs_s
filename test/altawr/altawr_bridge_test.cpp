@@ -331,6 +331,181 @@ QJsonObject namedMetadata(const QJsonArray& metadata, const QString& name)
 
 } // namespace
 
+
+// The variable-driven optimization passthrough (altawr core #112): the
+// optimizer's patched canonical JSON now carries the additive optional
+// "variables"/"equations" members (the AWR VAR model — optimizable VARs
+// with '#low nominal high' bounds plus the EQN reader-order block). The
+// fork contract proven here, headless:
+//   1. the FORK parser of the patched import (altawrParseCanonicalElements)
+//      tolerates the new members — the value-apply flow is byte-for-byte
+//      unchanged (the plan for a patched value is identical with and
+//      without the members);
+//   2. the fork-pinned core importer/writer round trip preserves the
+//      variables (names, unitless values, the Opt bounds quartet) and the
+//      equations byte-stably;
+//   3. the fork export stays member-free (a Qucs-S schematic has no VAR
+//      blocks), so legacy files keep their exact bytes.
+void runVariableDrivenScenarios(const QString& schPath)
+{
+  QTemporaryDir dir;
+  if(!dir.isValid()) {
+    std::fprintf(stderr, "FAIL: cannot create temporary directory\n");
+    std::exit(2);
+  }
+  const QString schText = readFileOrDie(schPath);
+
+  // ---- the fork export carries no variables member -------------------
+  const QString jsonPath = dir.filePath("export.altawr.json");
+  QString error = altawrBridgeExportCanonicalJson(schPath, jsonPath);
+  check(error.isEmpty(),
+        QStringLiteral("variable scenario export succeeds (error: %1)")
+            .arg(error));
+  if (!error.isEmpty()) return;
+  const QString baseJson = readFileOrDie(jsonPath);
+  check(!baseJson.contains(QLatin1String("\"variables\"")),
+        "fork export carries no variables member (legacy bytes)");
+
+  // ---- inject the optimizer's variables/equations members ------------
+  altawr::core::Schematic schematic;
+  bool coreOk = false;
+  try {
+    schematic = altawr::core::parseCanonicalSchematic(baseJson.toStdString());
+    coreOk = true;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core parse of the base export: %s\n", e.what());
+  }
+  check(coreOk, "core parses the base export");
+
+  altawr::core::Variable d1;
+  d1.name = "d1";
+  d1.value = altawr::core::Real{1.0, altawr::core::Unit::none};
+  altawr::core::OptimizationMetadata bounds;
+  bounds.optimize = true;
+  bounds.tune = false;
+  bounds.minimum = altawr::core::Real{0.5, altawr::core::Unit::none};
+  bounds.maximum = altawr::core::Real{2.0, altawr::core::Unit::none};
+  bounds.display_minimum = altawr::core::DisplayReal{0.5, ""};
+  bounds.display_maximum = altawr::core::DisplayReal{2.0, ""};
+  d1.optimization = bounds;
+  altawr::core::Variable fixed;
+  fixed.name = "d2";
+  fixed.value = altawr::core::Real{5.0, altawr::core::Unit::none};
+  altawr::core::Equation equation;
+  equation.name = "Leq";
+  equation.expression = "{ 10*d2 }";
+  schematic.variables = {d1, fixed};
+  schematic.equations = {equation};
+  const std::string withVariables = altawr::core::canonical(schematic);
+
+  // ---- core round trip preserves the variables byte-stably -----------
+  altawr::core::Schematic back;
+  coreOk = false;
+  try {
+    back = altawr::core::parseCanonicalSchematic(withVariables);
+    coreOk = true;
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "FAIL: core parse of the variables document: %s\n",
+                 e.what());
+  }
+  check(coreOk, "core parses the variables document");
+  if (coreOk) {
+    checkEqInt(static_cast<int>(back.variables.size()), 2,
+               "core round trip keeps both variables");
+    checkEqInt(static_cast<int>(back.equations.size()), 1,
+               "core round trip keeps the equation");
+    if (back.variables.size() == 2) {
+      checkEqString(QString::fromStdString(back.variables[0].name),
+                    QLatin1String("d1"), "variable d1 name survives");
+      const auto* real =
+          std::get_if<altawr::core::Real>(&back.variables[0].value);
+      check(real != nullptr && real->value == 1.0 &&
+                real->unit == altawr::core::Unit::none,
+            "variable d1 value survives unitless");
+      check(back.variables[0].optimization.has_value() &&
+                back.variables[0].optimization->optimize &&
+                back.variables[0].optimization->bounded &&
+                back.variables[0].optimization->minimum.value == 0.5 &&
+                back.variables[0].optimization->maximum.value == 2.0,
+            "variable d1 Opt bounds survive");
+    }
+    const std::string rewritten = altawr::core::canonical(back);
+    check(rewritten == withVariables,
+          "core re-write of the variables document is byte-identical");
+  }
+
+  // ---- the fork value-apply flow is unchanged by the members ---------
+  QList<AltawrComponentSnapshot> components;
+  error.clear();
+  check(altawrSnapshotsFromSchematicText(schText, &components, &error),
+        "variable scenario snapshots parse");
+  QList<AltawrCanonicalElement> baseElements;
+  check(altawrParseCanonicalElements(baseJson, &baseElements, &error),
+        "fork parser reads the base export");
+  QList<AltawrCanonicalElement> withElements;
+  check(altawrParseCanonicalElements(
+            QString::fromStdString(withVariables), &withElements, &error),
+        QStringLiteral("fork parser tolerates the variables member (error: %1)")
+            .arg(error));
+  checkEqInt(static_cast<int>(withElements.size()),
+             static_cast<int>(baseElements.size()),
+             "the variables member changes no element");
+  // A patched value drives the SAME plan with and without the members:
+  const QString basePatched =
+      patchCanonicalJson(baseJson, QLatin1String("L1"), 2e-8, true);
+  const QString variablesPatched = QString::fromStdString(withVariables);
+  // Inject the same L1 patch into the variables document (value surgery on
+  // the typed model keeps everything else identical).
+  for (auto& element : schematic.circuit.elements) {
+    if (element.id.value == "L1") {
+      for (auto& parameter : element.parameters) {
+        if (parameter.name == "L") {
+          parameter.value = altawr::core::Real{2e-8, altawr::core::Unit::henry};
+        }
+      }
+    }
+  }
+  const QString variablesPatchedText =
+      QString::fromStdString(altawr::core::canonical(schematic));
+  QList<AltawrCanonicalElement> basePatchedElements;
+  check(altawrParseCanonicalElements(basePatched, &basePatchedElements, &error),
+        "fork parser reads the patched base");
+  QList<AltawrCanonicalElement> variablesPatchedElements;
+  check(altawrParseCanonicalElements(
+            variablesPatchedText, &variablesPatchedElements, &error),
+        "fork parser reads the patched variables document");
+  const AltawrImportPlan basePlan =
+      altawrPlanCanonicalImport(basePatchedElements, components);
+  const AltawrImportPlan variablesPlan =
+      altawrPlanCanonicalImport(variablesPatchedElements, components);
+  checkEqInt(static_cast<int>(variablesPlan.updates.size()),
+             static_cast<int>(basePlan.updates.size()),
+             "the import plan is unchanged by the variables member");
+  // The value-apply flow is identical: same component, same old/new
+  // spellings. (The not-matched lists are deliberately NOT compared: the
+  // base-patched text carries the scenario-4 stranger element L99, the
+  // typed-model variant does not — matching behavior, not stranger
+  // bookkeeping, is the contract here.)
+  check(!variablesPlan.updates.isEmpty(), "the variables plan has updates");
+  if (!basePlan.updates.isEmpty() && !variablesPlan.updates.isEmpty()) {
+    for (const AltawrValueUpdate& baseUpdate : basePlan.updates) {
+      const AltawrValueUpdate* variablesUpdate =
+          findUpdate(variablesPlan, baseUpdate.componentName);
+      check(variablesUpdate != nullptr,
+            QStringLiteral("the variables plan updates %1 too")
+                .arg(baseUpdate.componentName));
+      if (variablesUpdate != nullptr) {
+        checkEqString(variablesUpdate->oldValue, baseUpdate.oldValue,
+                      QStringLiteral("%1 old value unchanged")
+                          .arg(baseUpdate.componentName));
+        checkEqString(variablesUpdate->newValue, baseUpdate.newValue,
+                      QStringLiteral("%1 new value unchanged")
+                          .arg(baseUpdate.componentName));
+      }
+    }
+  }
+}
+
 // The original lumped scenarios, exercised on the LPF sample fixture.
 void runLumpedScenarios(const QString& schPath)
 {
@@ -2120,6 +2295,7 @@ int main(int argc, char *argv[])
   runRccoaxScenarios(QString::fromLocal8Bit(argv[9]),
                      QString::fromLocal8Bit(argv[8]));
   runProjectTreeScenarios(QString::fromLocal8Bit(argv[1]));
+  runVariableDrivenScenarios(QString::fromLocal8Bit(argv[1]));
 
   if(failures != 0) {
     std::printf("altawr_bridge_test: %d/%d checks FAILED\n", failures,
@@ -2141,7 +2317,11 @@ int main(int argc, char *argv[])
               "byte-stable canonical round trip, read-only update plan, "
               "byte-identical schematic round trip; project tree + named graphs: "
               "export carries the tree, core importer accepts and re-writes "
-              "byte-stable, display-page restore round trip, fail-fasts)\n",
+              "byte-stable, display-page restore round trip, fail-fasts; "
+              "variable-driven passthrough: fork export stays member-free, "
+              "core round trip keeps variables/Opt bounds/equations "
+              "byte-stable, the value-apply plan is unchanged by the "
+              "members)\n",
               checks);
   return 0;
 }
