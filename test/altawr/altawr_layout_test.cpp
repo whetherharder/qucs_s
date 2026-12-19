@@ -169,7 +169,8 @@ QList<QPoint> pinsOf(const SchComponent& c)
     pins << QPoint(0, 0);
   } else if(c.model == QLatin1String("Pac")) {
     pins << QPoint(30, 0) << QPoint(-30, 0);
-  } else if(c.model == QLatin1String("SPfile")) {
+  } else if(c.model == QLatin1String("SPfile") ||
+            c.model == QLatin1String("RCCOAX")) {
     const int n = std::max(1, c.pinCount);
     const int h = 20 * ((n - 1) / 2) + 15;
     int y = 15 - h;
@@ -197,6 +198,10 @@ QRect boxOf(const SchComponent& c)
     const int n = std::max(1, c.pinCount);
     const int h = 20 * ((n - 1) / 2) + 15;
     top = -h - 2; bottom = h + 15;
+  } else if(c.model == QLatin1String("RCCOAX")) {
+    const int n = std::max(1, c.pinCount);
+    const int h = 20 * ((n - 1) / 2) + 15;
+    top = -h - 2; bottom = h + 2;
   } else if(c.model == QLatin1String("GND")) {
     return QRect(QPoint(c.x - 12, c.y), QPoint(c.x + 12, c.y + 25));
   }
@@ -256,6 +261,13 @@ SchDoc parseSch(const QString& text)
           QString ports = tokens.at(tokens.size() - 2);
           ports.remove(QLatin1Char('"'));
           c.pinCount = std::max(1, ports.toInt());
+        }
+      } else if(c.model == QLatin1String("RCCOAX")) {
+        // the certified profile orders N first: 2N pins
+        if(tokens.size() >= 10) {
+          QString n = tokens.at(9);
+          n.remove(QLatin1Char('"'));
+          c.pinCount = std::max(1, n.toInt()) * 2;
         }
       }
       doc.components.append(c);
@@ -395,7 +407,7 @@ int main(int argc, char* argv[])
     check(report.layoutFromCanonical,
           "the canonical layout takes the passthrough route");
     checkEqInt(report.componentsPlaced, 1,
-               "passthrough places the one circuit element (COAX)");
+               "passthrough places the one circuit element (COAXI2)");
 
     const SchDoc built = parseSch(schText);
     const std::string original = slurp(coaxSchPath);
@@ -472,8 +484,8 @@ int main(int argc, char* argv[])
     checkEqInt(report.portsPlaced, 2, "auto-layout places both ports");
     check(report.groundsPlaced > 0, "auto-layout places grounds");
     check(report.wiresDrawn > 0, "auto-layout draws wires");
-    checkEqInt(static_cast<long long>(report.placeholders.size()), 22,
-               "all 22 rccoax sections become SPfile placeholders");
+    checkEqInt(static_cast<long long>(report.placeholders.size()), 0,
+               "the editable-certified route has no SPfile placeholders");
 
     const SchDoc built = parseSch(schText);
     checkEqInt(static_cast<long long>(built.components.size()),

@@ -36,15 +36,16 @@
 //      the inter-column gaps (candidate routes are validated against the
 //      placed bounding boxes, so wires do not cross element bodies).
 //
-// Element models (the import direction of the certified bridge mapping):
-//   capacitor -> C, inductor -> L, resistor -> R, coaxi2 -> COAX (the
-//   inverse of the certified COAX -> COAXI2 mapping: er = K, D/d synthesized
-//   so Z is reproduced exactly, rho derived from the mapped loss A — the
-//   netlist-spelled coaxi2 carries no geometry; when the element carries
-//   explicit D/d parameters they are used instead), rccoax -> SPfile
-//   placeholder (the frozen-section convention of the qucsator
-//   transcription; qucs-s has no coupled-rod model, the file name is the
-//   element id + ".s<N>p" and is NOT created), external ports -> Pac.
+// Element models (the import direction of the certified bridge mapping,
+// import-editability slice):
+//   capacitor -> C, inductor -> L, resistor -> R, coaxi2 -> COAXI2 (the
+//   editable certified symbol: Z/L/K/A/F verbatim with unit display), rccoax
+//   -> RCCOAX (the editable certified symbol: every canonical parameter
+//   verbatim, 2N pins in the certified geometry table; the lossy SPfile
+//   placeholder convention is gone), external ports -> Pac. In the
+//   passthrough path a canonical layout entry recorded under the legacy
+//   conventions (COAX synthesis / SPfile stub) is regenerated from the
+//   canonical element; its position, rotation and text offset stay.
 // Unknown kinds fail fast with a named error; the schematic text is
 // written only when the whole document maps.
 

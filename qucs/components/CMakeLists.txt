@@ -35,6 +35,7 @@ cccs.cpp		mutual.cpp		tline_4port.cpp
 ccvs.cpp		mutual2.cpp		tr_sim.cpp
 circulator.cpp		mux2to1.cpp		transformer.cpp
 coaxialline.cpp		mux4to1.cpp		triac.cpp
+coaxi2.cpp		rccoax.cpp
 comp_1bit.cpp		hpribin4bit.cpp		mux8to1.cpp		tunneldiode.cpp
 comp_2bit.cpp		hybrid.cpp		nigbt.cpp		twistedpair.cpp
 comp_4bit.cpp		iexp.cpp		noise_ii.cpp		vafile.cpp

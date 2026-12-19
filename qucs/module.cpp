@@ -377,6 +377,9 @@ void Module::registerModules (void) {
       REGISTER_TRANS_1 (CoupledTLine);
       REGISTER_TRANS_1 (TwistedPair);
       REGISTER_TRANS_1 (CoaxialLine);
+      // the editable certified AWR symbols (import-editability)
+      REGISTER_TRANS_1 (COAXI2);
+      REGISTER_TRANS_1 (RCCOAX);
       REGISTER_TRANS_1 (RectLine);
       REGISTER_TRANS_1 (CircLine);
       REGISTER_TRANS_1 (RLCG);

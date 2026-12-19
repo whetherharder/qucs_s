@@ -29,6 +29,7 @@
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-project.hpp" // the AltAWR project-tree model (bridge builds only)
 #include "qucs-altawr-runopt.hpp" // the AltAWR bridge types (bridge builds only)
+#include "qucs-altawr-sync.hpp" // the AltawrVariableEdit rows of the variables editor (bridge builds only)
 #endif
 
 #ifdef HAVE_CONFIG_H
@@ -164,6 +165,48 @@ public:
   // reset at every Run action.
   QStringList altawrLiveOwnedDatasets;
   AltawrProjectTreeDock *altawrProjectDock = nullptr;
+  // The import-editability save path (the owner requirement: an imported
+  // project stays editable and saves BOTH to the canonical JSON and to a
+  // genuine .emp).
+  // Ctrl+S hook (QucsApp::saveFile): regenerates the page's canonical
+  // sidecar from the just-saved page text; every other canonical member
+  // keeps its exact bytes. Failures are named journal lines; the .sch is
+  // never touched.
+  void altawrSyncSidecarAfterSave(Schematic* page);
+  // The canonical text of the current page: a sidecar page syncs (the save
+  // path), a native page runs the certified bridge export on the saved
+  // file. *sidecarPath carries the resolved sidecar (empty for a native
+  // page).
+  bool altawrCanonicalTextForPage(Schematic* page, QString* canonicalText,
+                                  QString* sidecarPath, QString* error);
+  // Save as -> AltAWR project: writes the canonical JSON of the current
+  // page to a chosen path (a Save As VARIANT, never an extra button).
+  void slotAltawrSaveCanonicalAs();
+  // Save as -> AWR project (.emp): the canonical of the current page
+  // becomes a genuine .emp through the altawr-worker EMP_EXPORT job (the
+  // configured exporter runs AWRDE on the worker host). One clear Russian
+  // message when the worker is unreachable; named journal lines for the
+  // steps.
+  void slotAltawrSaveEmpAs();
+  // The global variables editor (the project tree's Global Equations node
+  // and the editor dialog): edits the canonical variables/equations
+  // members of the current page's sidecar, re-resolves the dependent
+  // element parameters through the certified evaluator and refreshes the
+  // page's visible values.
+  void slotAltawrEditVariables();
+  // Applies one variables/equations edit (the editor's Apply): the
+  // certified validation + dependent re-resolution, the sidecar write and
+  // the page value refresh. Returns false with a named *error (the
+  // canonical is untouched then); *newCanonicalText carries the written
+  // text on success.
+  bool altawrApplyVariablesEditToPage(Schematic* page,
+                                      const QList<AltawrVariableEdit>& vars,
+                                      const QList<AltawrVariableEdit>& eqns,
+                                      QString* newCanonicalText,
+                                      QString* error);
+  // Refreshes the page's expression-driven property texts from the
+  // canonical (the visible dependent values, acceptance 10.11).
+  void altawrRefreshPageValues(Schematic* page);
 #endif
   // AltAWR bridge; the in-flight optimization progress dialog is unclosable:
   // Close/Escape route into the cooperative Stop request instead.
@@ -359,6 +402,13 @@ public:
   // File -> Save as -> AltAWR session... (the export as a Save As variant,
   // not a standalone button; only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrSessionExport;
+  // File -> Save as -> AltAWR project / AWR project (.emp) (the
+  // import-editability dual save, both Save As variants) and the global
+  // variables editor action (the project tree's Global Equations node);
+  // only built with ALTAWR_CORE_DIR.
+  QAction *fileAltawrProjectSaveAs;
+  QAction *fileAltawrEmpSaveAs;
+  QAction *altawrEditVariablesAction;
 
   QAction *activeAction; // pointer to the action selected by the user
   bool TuningMode;
