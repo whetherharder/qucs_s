@@ -148,6 +148,18 @@ public:
   // when absent or created by THIS run (never clobbers user datasets).
   void altawrLiveProjectPageUpdate(const QString& schematicPath,
                                    const AltawrMonitorSnapshot& snapshot);
+  // The AltAWR journal (the message log): appends the named message to the
+  // message dock's AltAWR tab — the never-modal error surface of the
+  // AltAWR routes (a failure lands in the journal, never in a dialog).
+  void altawrJournalMessage(const QString& message);
+  // Simulate on a sidecar-backed AltAWR page (the GUI simulator of the
+  // imported pages): ONE certified evaluation of the page's canonical
+  // document (the <AltawrCanonical> sidecar) at nominal variables over its
+  // embedded frequency grid, then the qucs datasets the restored graph
+  // windows bind ("<dataset>.dat" next to the page, the W-O naming) plus
+  // the page's own dataset. ZERO dialogs: every failure lands as a named
+  // journal message; on failure the previous datasets stay untouched.
+  void altawrEngineSimulate(Schematic* page);
   // The dataset files THIS run created (the final-result protection above);
   // reset at every Run action.
   QStringList altawrLiveOwnedDatasets;

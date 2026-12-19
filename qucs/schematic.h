@@ -268,6 +268,14 @@ public:
   // message instead of a netlist error.
   bool getIsAltawrImported() const { return a_isAltawrImported; }
   void setIsAltawrImported(bool value) { a_isAltawrImported = value; }
+  // The AltAWR sidecar reference (the <AltawrCanonical> property line):
+  // the canonical JSON document the page's certified Simulate evaluates.
+  // Stored as a bare file name resolved against the page directory (the
+  // <DataSet> convention); an empty value marks a native page. Restored
+  // by loadProperties, kept by saveDocument (written only when non-empty,
+  // so ordinary .sch files stay byte-identical).
+  const QString& getAltawrCanonical() const { return a_AltawrCanonical; }
+  void setAltawrCanonical(const QString& value) { a_AltawrCanonical = value; }
 
   // The pointers points to the current lists, either to the schematic
   // elements "Doc..." or to the symbol elements "SymbolPaints".
@@ -382,6 +390,9 @@ private:
   // import marker (see the accessors above).
   bool a_autoFitView = false;
   bool a_isAltawrImported = false;
+  // The AltAWR sidecar reference (empty on a native page; see the
+  // accessor above).
+  QString a_AltawrCanonical;
   /*! \brief hold system-independent information about a schematic file */
   QFileInfo a_FileInfo;
 

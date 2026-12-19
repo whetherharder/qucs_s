@@ -44,6 +44,7 @@
 #include <QVariant>
 #include <QDebug>
 #include <QPointer>
+#include <QPair>
 #include <QTimer>
 
 #include "main.h"
@@ -61,6 +62,7 @@
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-layout.hpp"
 #include "qucs-altawr-canonical.hpp"
+#include "qucs-altawr-engine.hpp"
 #include "qucs-altawr-export.hpp"
 #include "qucs-altawr-monitordialog.hpp"
 #include "qucs-altawr-optsetup.hpp"
@@ -238,50 +240,34 @@ QucsApp::QucsApp(bool netlist2Console) :
           qucsator_exe = qucsator_exe2;
       }
 
-      QString info_string;
       if (ngspice_found) {
           QucsSettings.DefaultSimulator  = spicecompat::simNgspice;
           QucsSettings.NgspiceExecutable = ngspice_exe;
-          info_string += tr("Ngspice found at: ") + ngspice_exe + "\n";
       }
 
       if(qucsator_found){
           QucsSettings.Qucsator = qucsator_exe;
-          info_string += tr("QucsatorRF found at: ") + qucsator_exe + "\n";
       }
 
-      info_string += tr("\nYou can specify another location later"
-                        " using Simulation->Simulators Setings\n");
       if (!ngspice_found && qucsator_found) {
           QucsSettings.DefaultSimulator = spicecompat::simQucsator;
-          info_string += tr("\nNOTE: Only QucsatorRF found. This simulator is not"
-                            " recommended for general purpose schematics. "
-                            " Please install Ngspice.");
       }
-      if (ngspice_found || qucsator_found) {
-          QMessageBox::information(nullptr,tr("Set simulator"), info_string);
-          fillSimulatorsComboBox();
-      } else {
-#ifdef Q_OS_WIN
-          QucsSettings.NgspiceExecutable = "ngspice_con.exe";
-          QucsSettings.Qucsator = "qucsator_rf.exe";
-#else
-          QucsSettings.NgspiceExecutable = "ngspice";
-          QucsSettings.Qucsator = "qucsator_rf";
-#endif
-          QMessageBox::information(this,tr("Qucs"),tr("No simulators found automatically. Please specify simulators"
-                                                      " in the next dialog window."));
-          slotSimSettings();
-      }
+      // The fresh-start policy (acceptance stage 1.1 — zero startup
+      // dialogs): the first-run detection runs SILENTLY. A found simulator
+      // is adopted, a missing one keeps the compiled default executable
+      // name; neither a "Set simulator" dialog nor a settings-dialog trap
+      // blocks the first run any more. Native pages simulate with qucsator
+      // (the DefaultSimulator default); the AltAWR sidecar pages route to
+      // the AltAWR engine regardless. Everything stays selectable in
+      // Simulation -> Simulators Settings.
+      fillSimulatorsComboBox();
       QucsSettings.firstRun = false;
   } else {
       if (!QucsSettings.Qucsator.contains("qucsator_rf")) {
           QucsSettings.Qucsator = QStandardPaths::findExecutable("qucsator_rf",{QucsBinDir.absolutePath()});
-
-          if(!QucsSettings.Qucsator.isEmpty()){
-            QMessageBox::information(this, "Qucs",
-                    tr("QucsatorRF found at: ") + QucsSettings.Qucsator + "\n");
-          }
+          // The re-found path is adopted silently (the startup
+          // "QucsatorRF found at" dialog is gone with the fresh-start
+          // dialog policy).
       }
   }
 
@@ -2086,6 +2072,202 @@ void QucsApp::altawrOpenProjectDisplay(const QString& displayBase)
     return;
   slotChangePage(Doc->getDocName(), displayBase + QStringLiteral(".dpl"));
 }
+
+// --------------------------------------------------------------
+// The AltAWR journal (the message log): appends the named message to the
+// message dock's AltAWR tab — the never-modal error surface of the AltAWR
+// routes (a failure lands in the journal, never in a dialog; the
+// fresh-start acceptance runs with zero startup dialogs).
+void QucsApp::altawrJournalMessage(const QString& message)
+{
+  if(messageDock != nullptr)
+    messageDock->altawrMessage(message);
+}
+
+// --------------------------------------------------------------
+// Simulate on a sidecar-backed AltAWR page (the GUI simulator of the
+// imported pages): ONE certified evaluation of the page's canonical
+// document at nominal variables over the document's frequency_grid,
+// in-process (evaluateCanonicalS — no optimizer loop, no netlister, no
+// external process), then the qucs datasets the restored graph windows
+// bind ("<dataset>.dat" next to the page — the W-O restore's
+// "expression:dataset" naming) plus the page's own dataset. The provenance
+// (engine + solver + points + wall time) lands on the status line and in
+// the journal. ZERO dialogs by construction: every failure — a
+// missing/corrupt sidecar, an evaluation fail-fast, a dataset write error
+// — lands as a named message in the journal; on any failure the previous
+// datasets stay untouched (the reads and the project parse run BEFORE the
+// first write). The #44 guard in slotSimulate remains the last resort for
+// imported pages WITHOUT a working sidecar.
+void QucsApp::altawrEngineSimulate(Schematic* page)
+{
+  const QString schPath = page->getDocName();
+  const QString statusFail =
+      tr("AltAWR engine: simulation failed (see the AltAWR journal)");
+
+  // 1) the sidecar: the <AltawrCanonical> property (restored on open),
+  //    resolved against the page directory.
+  QString sidecarPath, resolveError;
+  if(!altawrResolveSidecarPath(schPath, page->getAltawrCanonical(),
+                               &sidecarPath, &resolveError)) {
+    altawrJournalMessage(tr("AltAWR engine: %1").arg(resolveError));
+    statusBar()->showMessage(statusFail);
+    return;
+  }
+
+  statusBar()->showMessage(tr("AltAWR engine: evaluating %1...")
+                               .arg(QFileInfo(sidecarPath).fileName()));
+
+  // 2) the sidecar text + its project member (the W-O dataset targets) —
+  //    read BEFORE the evaluation, so a corrupt sidecar never touches the
+  //    previous datasets.
+  QString jsonText;
+  {
+    QFile file(sidecarPath);
+    if(!file.open(QIODevice::ReadOnly)) {
+      altawrJournalMessage(tr("AltAWR engine: cannot open %1: %2")
+                               .arg(sidecarPath, file.errorString()));
+      statusBar()->showMessage(statusFail);
+      return;
+    }
+    jsonText = QString::fromUtf8(file.readAll());
+  }
+  AltawrCanonicalProject project;
+  bool projectPresent = false;
+  QString projectError;
+  if(!altawrParseCanonicalProject(jsonText, &project, &projectPresent,
+                                  &projectError)) {
+    altawrJournalMessage(tr("AltAWR engine: %1").arg(projectError));
+    statusBar()->showMessage(statusFail);
+    return;
+  }
+  const QMap<QString, QStringList> targets =
+      projectPresent ? altawrEngineDatasetTargets(project)
+                     : QMap<QString, QStringList>();
+
+  // 3) the certified single evaluation (nominal variables, the document's
+  //    embedded frequency grid; the provenance names engine, solver,
+  //    point count and wall time).
+  AltawrRunoptSCurves curves;
+  QString provenance, evalError;
+  if(!altawrEngineEvaluate(sidecarPath, &curves, &provenance, &evalError)) {
+    altawrJournalMessage(tr("AltAWR engine: %1").arg(evalError));
+    statusBar()->showMessage(statusFail);
+    return;
+  }
+
+  // 4) the datasets: the page's own dataset first (the qucs Simulate
+  //    convention: this page's simulation result), then every trace-bound
+  //    "<dataset>.dat" of the restored project windows. A failure aborts
+  //    with the named journal error; the files written so far stay (each
+  //    dataset is one complete-file write).
+  const QDir pageDir(QFileInfo(schPath).absolutePath());
+  QList<QPair<QString, QString>> written; // dataset name -> written path
+  const auto writeDataset = [&](const QString& datasetName,
+                                const QString& datasetPath,
+                                const QStringList& expressions,
+                                QString* error) -> bool {
+    QString text, textError;
+    if(!altawrEngineDatasetText(curves, expressions, &text, &textError)) {
+      *error = textError;
+      return false;
+    }
+    QFile file(datasetPath);
+    if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      *error = tr("cannot write %1: %2")
+                   .arg(QDir::toNativeSeparators(datasetPath),
+                        file.errorString());
+      return false;
+    }
+    const QByteArray data = text.toUtf8();
+    if(file.write(data) != static_cast<qint64>(data.size())) {
+      *error = tr("cannot write %1: %2")
+                   .arg(QDir::toNativeSeparators(datasetPath),
+                        file.errorString());
+      return false;
+    }
+    written.append({datasetName, datasetPath});
+    return true;
+  };
+
+  QString writeError;
+  const QString pageDatasetPath = pageDir.filePath(page->getDataSet());
+  if(!writeDataset(page->getDataSet(), pageDatasetPath, QStringList(),
+                   &writeError)) {
+    altawrJournalMessage(tr("AltAWR engine: %1").arg(writeError));
+    statusBar()->showMessage(statusFail);
+    return;
+  }
+  QStringList targetNames;
+  for(auto target = targets.constBegin(); target != targets.constEnd();
+      ++target) {
+    const QString datasetPath =
+        pageDir.filePath(target.key() + QStringLiteral(".dat"));
+    if(!writeDataset(target.key(), datasetPath, target.value(),
+                     &writeError)) {
+      altawrJournalMessage(tr("AltAWR engine: %1").arg(writeError));
+      statusBar()->showMessage(statusFail);
+      return;
+    }
+    targetNames.append(target.key());
+  }
+
+  // 5) reload the open pages that bind the written datasets (the live
+  //    publisher pattern: the ':'-suffixed graphs read their dataset from
+  //    the page directory; the freshness check compares lastModified, so
+  //    the fresh writes re-load), then the page's own graphs.
+  QMap<QString, QString> writtenPaths;
+  for(const auto& entry : written)
+    writtenPaths[entry.first] = entry.second;
+  for(int index = 0; index < DocumentTab->count(); ++index) {
+    QWidget* tab = DocumentTab->widget(index);
+    if(tab == nullptr || isTextDocument(tab))
+      continue;
+    Schematic* schematic = dynamic_cast<Schematic*>(tab);
+    if(schematic == nullptr)
+      continue;
+    if(schematic == page) {
+      page->reloadGraphs(); // the page's own dataset (written above)
+      continue;
+    }
+    if(!schematic->getDocName().endsWith(QStringLiteral(".dpl"),
+                                         Qt::CaseInsensitive))
+      continue;
+    QMap<QString, QStringList> pageBindings;
+    for(Diagram* diagram : *schematic->a_Diagrams) {
+      for(Graph* graph : diagram->Graphs) {
+        const int separator = graph->Var.indexOf(QLatin1Char(':'));
+        if(separator <= 0)
+          continue;
+        const QString dataset = graph->Var.mid(separator + 1).simplified();
+        if(dataset.isEmpty() || !writtenPaths.contains(dataset))
+          continue;
+        if(!pageBindings.contains(dataset))
+          pageBindings[dataset] = QStringList();
+      }
+    }
+    if(pageBindings.isEmpty())
+      continue;
+    for(auto binding = pageBindings.constBegin();
+        binding != pageBindings.constEnd(); ++binding) {
+      for(Diagram* diagram : *schematic->a_Diagrams)
+        diagram->loadGraphData(writtenPaths.value(binding.key()));
+    }
+    schematic->viewport()->update();
+  }
+
+  // 6) the provenance line (engine + solver + points + wall time) on the
+  //    status line and in the journal, with the datasets written.
+  QString journalLine = provenance;
+  if(!targetNames.isEmpty())
+    journalLine += QStringLiteral("; ") +
+                   tr("datasets written: %1").arg(targetNames.join(", "));
+  altawrJournalMessage(journalLine);
+  statusBar()->showMessage(tr("%1 — %2 dataset(s) written")
+                               .arg(provenance)
+                               .arg(written.size()),
+                           10000);
+}
 #endif // ALTAWR_BRIDGE
 
 // --------------------------------------------------------------
@@ -2323,6 +2505,19 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
     base.chop(QStringLiteral(".altawr").length());
   const QString schPath = info.absolutePath() + QDir::separator() + base +
                           QStringLiteral(".sch");
+
+  // The sidecar association: the built page carries the canonical JSON
+  // file name in one <AltawrCanonical> property line (the qucs Properties
+  // block; restored by loadProperties on every open, kept by saveDocument)
+  // — the Simulate engine route resolves it against the page directory
+  // and evaluates the certified document in-process.
+  QString pageText, sidecarError;
+  if(!altawrInjectSidecarProperty(schText, info.fileName(), &pageText,
+                                  &sidecarError)) {
+    QMessageBox::warning(this, title, sidecarError);
+    return;
+  }
+
   QFile out(schPath);
   if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     QMessageBox::warning(this, title,
@@ -2330,7 +2525,7 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
                                       out.errorString()));
     return;
   }
-  const QByteArray data = schText.toUtf8();
+  const QByteArray data = pageText.toUtf8();
   if(out.write(data) != data.size()) {
     QMessageBox::warning(this, title,
         tr("Cannot write %1: %2").arg(QDir::toNativeSeparators(schPath),
@@ -2362,6 +2557,8 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
   // viewport (load() already ran showAll() against the default tiny one);
   // the queued refit covers the no-resize corner case.
   d->setIsAltawrImported(true);
+  d->setAltawrCanonical(info.fileName()); // the in-memory sidecar of the
+                                          // property line the page carries
   d->setAutoFitView(altawrImportAutoFitDefault());
   QPointer<Schematic> fitPage = d;
   QTimer::singleShot(0, this, [fitPage]() {
@@ -4019,13 +4216,25 @@ void QucsApp::slotSimulate(QWidget *w)
       }
   }
 
+  // The AltAWR engine route (the GUI simulator of the imported pages): a
+  // page with a working sidecar (<AltawrCanonical>, restored on open)
+  // evaluates its canonical document in-process — zero dialogs, the named
+  // journal + status line instead.
+  Schematic* altawrPage = dynamic_cast<Schematic*>(w);
+#if ALTAWR_BRIDGE
+  if (altawrPage != nullptr && !altawrPage->getAltawrCanonical().isEmpty()) {
+      altawrEngineSimulate(altawrPage);
+      return;
+  }
+#endif
+
   // The AltAWR import guard (the UX parity): the readable-import pages
   // carry models qucsator/SPICE do not define (the rccoax SPfile
   // placeholders, the negative-length COAX) — their certified evaluation
   // runs on the AltAWR engine through the canonical document. Keep the
   // page out of the netlisters with one named dialog instead of the SPICE
-  // netlist error.
-  Schematic* altawrPage = dynamic_cast<Schematic*>(w);
+  // netlist error. LAST RESORT: only a page whose sidecar reference is
+  // absent reaches this dialog (the route above owns the working sidecar).
   if (altawrPage != nullptr && altawrPage->getIsAltawrImported()) {
       QString message = tr(
           "Сертифицированное вычисление этой страницы выполняется движком "

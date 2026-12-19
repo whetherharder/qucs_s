@@ -44,7 +44,13 @@ void settingsManager::resetDefaults(const QString &group)
 
 void settingsManager::initDefaults()
 {
-    m_Defaults["DefaultSimulator"] = spicecompat::simNotSpecified;
+    // The native default of a fresh profile (the fresh-start acceptance,
+    // stage 1.1): qucsator, resolved silently — the startup "Set
+    // simulator" dialog (the simNotSpecified trap) is gone. The AltAWR
+    // sidecar pages route to the AltAWR engine regardless of this
+    // default; SPICE flows stay selectable in Simulation -> Simulators
+    // Settings.
+    m_Defaults["DefaultSimulator"] = spicecompat::simQucsator;
     m_Defaults["firstRun"] = true;
     m_Defaults["font"] = QApplication::font();
     m_Defaults["appFont"] = QApplication::font();

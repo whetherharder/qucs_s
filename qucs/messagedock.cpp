@@ -24,6 +24,7 @@
 #include <QDockWidget>
 #include <QTextBlock>
 #include <QDebug>
+#include <QTime>
 
 /*!
  * \file messagedock.cpp
@@ -57,6 +58,15 @@ MessageDock::MessageDock(QucsApp *App_): QWidget()
 
     builderTabs->insertTab(1,cppOutput,tr("Compiler"));
 
+    // 3) the AltAWR journal: the named engine / import messages of the
+    // AltAWR routes (the sidecar-backed Simulate). The never-modal message
+    // log — an error surfaces here, not as a dialog (the fresh-start
+    // acceptance runs with zero startup dialogs).
+    altawrOutput = new QPlainTextEdit();
+    altawrOutput->setReadOnly(true);
+
+    builderTabs->insertTab(2,altawrOutput,tr("AltAWR"));
+
     msgDock = new QDockWidget(tr("admsXml Dock"));
     msgDock->setWidget(builderTabs);
     App_->addDockWidget(Qt::BottomDockWidgetArea, msgDock);
@@ -82,6 +92,25 @@ void MessageDock::reset()
 
     builderTabs->setTabIcon(0,QPixmap());
     builderTabs->setTabIcon(1,QPixmap());
+}
+
+/*!
+ * \brief MessageDock::altawrMessage appends a timestamped named message to
+ * the AltAWR journal tab and makes it visible (show + raise). The journal
+ * is the message log of the AltAWR routes: named errors and the engine
+ * provenance line land here, never as modal dialogs.
+ */
+void MessageDock::altawrMessage(const QString& text)
+{
+    if(altawrOutput == nullptr)
+        return;
+    altawrOutput->appendPlainText(
+        QStringLiteral("[%1] %2")
+            .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")),
+             text));
+    msgDock->show();
+    builderTabs->setCurrentWidget(altawrOutput);
+    msgDock->raise();
 }
 
 /*!

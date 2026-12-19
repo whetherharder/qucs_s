@@ -699,6 +699,11 @@ int Schematic::saveDocument()
   stream << "  <Grid=" << a_GridX<<","<<a_GridY<<","
     << a_GridOn << ">\n";
   stream << "  <DataSet=" << a_DataSet << ">\n";
+  // The AltAWR sidecar reference (the canonical JSON document the page's
+  // certified Simulate evaluates); written only when non-empty, so native
+  // pages save byte-identically to before.
+  if(!a_AltawrCanonical.isEmpty())
+    stream << "  <AltawrCanonical=" << a_AltawrCanonical << ">\n";
   stream << "  <DataDisplay=" << a_DataDisplay << ">\n";
   stream << "  <OpenDisplay=" << a_SimOpenDpl << ">\n";
   stream << "  <Script=" << a_Script << ">\n";
@@ -900,6 +905,7 @@ bool Schematic::loadProperties(QTextStream *stream)
       else a_GridOn = true; }}
     }
     else if(cstr == "DataSet") a_DataSet = nstr;
+    else if(cstr == "AltawrCanonical") a_AltawrCanonical = nstr;
     else if(cstr == "DataDisplay") a_DataDisplay = nstr;
     else if(cstr == "OpenDisplay")
     if(nstr.toInt(&ok) == 0) a_SimOpenDpl = false;
