@@ -40,9 +40,16 @@ AltawrProjectTreeDock::AltawrProjectTreeDock(QWidget* parent)
 
   // Activating a graph row (double-click, or platform Enter equivalent)
   // asks the main window to open the display page the graph lives on.
+  // Activating the Global Equations section (or any of its rows) opens the
+  // variables editor.
   connect(tree, &QTreeWidget::itemActivated, this,
           [this](QTreeWidgetItem *item, int) {
             if(!item) return;
+            if(item->data(0, Qt::UserRole).toString() ==
+               QStringLiteral("globalEquations")) {
+              emit variablesRequested();
+              return;
+            }
             const QString displayBase =
                 item->data(0, Qt::UserRole).toString();
             if(!displayBase.isEmpty())
@@ -50,9 +57,40 @@ AltawrProjectTreeDock::AltawrProjectTreeDock(QWidget* parent)
           });
 }
 
+void AltawrProjectTreeDock::setGlobalEquations(
+    const QList<QPair<QString, QString>>& variables,
+    const QList<QPair<QString, QString>>& equations)
+{
+  delete globalEquationsItem;
+  globalEquationsItem = new QTreeWidgetItem();
+  globalEquationsItem->setText(0, tr("Global Equations"));
+  globalEquationsItem->setText(1, tr("%1 var(s), %2 eqn(s)")
+                                   .arg(variables.size())
+                                   .arg(equations.size()));
+  globalEquationsItem->setData(0, Qt::UserRole,
+                               QStringLiteral("globalEquations"));
+  globalEquationsItem->setExpanded(true);
+  // The AWR order: the global equations sit at the TOP of the tree (the
+  // first node the user sees, the variables-editor entry point).
+  tree->insertTopLevelItem(0, globalEquationsItem);
+  for(const auto& entry : variables) {
+    auto *row = new QTreeWidgetItem(globalEquationsItem);
+    row->setText(0, entry.first);
+    row->setText(1, entry.second);
+    row->setData(0, Qt::UserRole, QStringLiteral("globalEquations"));
+  }
+  for(const auto& entry : equations) {
+    auto *row = new QTreeWidgetItem(globalEquationsItem);
+    row->setText(0, entry.first);
+    row->setText(1, entry.second);
+    row->setData(0, Qt::UserRole, QStringLiteral("globalEquations"));
+  }
+}
+
 void AltawrProjectTreeDock::setProject(const AltawrCanonicalProject& project)
 {
   tree->clear();
+  globalEquationsItem = nullptr; // cleared with the tree
 
   auto *schematics = new QTreeWidgetItem(tree);
   schematics->setText(0, tr("Schematics"));

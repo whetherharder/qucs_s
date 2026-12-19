@@ -37,6 +37,7 @@
 #include <QRect>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <map>
 #include <set>
@@ -44,18 +45,9 @@
 
 namespace {
 
-// The certified COAX -> COAXI2 mapping constants (altawr core
-// qucs_s_importer.cpp; qucsator_rf constants.h Z0/MU0, AWR ele_defs
-// dB-per-Np). The import computes the inverse: a canonical coaxi2 (Z, K, L,
-// A @F) becomes a COAX whose re-import reproduces Z and A exactly.
-constexpr double qucsVacuumImpedance = 376.73031346958504364963;
-constexpr double qucsVacuumPermeability = 12.566370614e-7;
-constexpr double coaxi2DbPerNeper = 8.686;
+// The certified COAXI2 default spec frequency (the AWR element default;
+// the fallback when the canonical element spells no F).
 constexpr double coaxi2DefaultSpecFrequencyHz = 1.0e8;
-// The synthesized geometry base when the canonical element spells no D/d
-// (the netlist-spelled coaxi2 carries none): the qucs COAX default inner
-// conductor diameter; the outer diameter follows from Z exactly.
-constexpr double synthesizedInnerDiameterM = 0.9e-3;
 
 // ---- canonical document model -------------------------------------------
 
@@ -65,8 +57,16 @@ struct CanonicalElement
   QString kind;
   struct Param { QString name; double number = 0.0; };
   QList<Param> params;
+  // text parameters (the RCCOAX FileName and friends), verbatim
+  QList<QPair<QString, QString>> texts;
   // parameter_metadata display entries: name -> (display value, unit)
   QList<QPair<QString, QPair<double, QString>>> displays;
+
+  QString text(const QString& name, const QString& fallback = QString()) const {
+    for(const auto& t : texts)
+      if(t.first == name) return t.second;
+    return fallback;
+  }
 
   double param(const QString& name, double fallback = 0.0) const {
     for(const Param& p : params)
@@ -86,6 +86,14 @@ struct CanonicalElement
   }
   static QString number(double v) {
     return QString::number(v, 'g', 15);
+  }
+  // The exact-round-trip spelling (17 significant digits): the certified
+  // symbol parameters must survive the page -> certified reader -> page
+  // cycle bitwise (the save sync treats a page value inside the relative
+  // 1e-12 as unchanged, but the electrical identity of the page itself is
+  // exact).
+  static QString number17(double v) {
+    return QString::number(v, 'g', 17);
   }
 };
 
@@ -357,8 +365,12 @@ bool parseCanonicalDocument(const QString& jsonText, CanonicalDoc* doc,
       else if(type == QLatin1String("integer"))
         param.number = static_cast<double>(static_cast<qlonglong>(
             value.value(QStringLiteral("value")).toDouble()));
-      else
-        continue; // text/bool parameters carry no layout-relevant number
+      else if(type == QLatin1String("text")) {
+        e.texts.append({param.name,
+                        value.value(QStringLiteral("value")).toString()});
+        continue;
+      } else
+        continue; // boolean parameters carry no layout-relevant number
       e.params.append(param);
     }
     for(const QJsonValue& mv :
@@ -507,9 +519,11 @@ QList<QPoint> placedPins(const Placed& p)
   QList<QPoint> pins;
   if(p.model == QLatin1String("Pac")) {
     pins << QPoint(30, 0) << QPoint(-30, 0); // pin 1 signal, pin 2 reference
-  } else if(p.model == QLatin1String("SPfile")) {
-    // SParamFile::createSymbol: ports alternate left/right down the symbol,
-    // PortDistance 40, h = 20*((N-1)/2) + 15, first pin at y = 15 - h.
+  } else if(p.model == QLatin1String("SPfile") ||
+            p.model == QLatin1String("RCCOAX")) {
+    // SParamFile::createSymbol / the certified RCCOAX symbol: pins alternate
+    // left/right down the symbol, PortDistance 40, h = 20*((N-1)/2) + 15,
+    // first pin at y = 15 - h (the table the core .sch importer mirrors).
     const int n = std::max(1, p.pinCount);
     const int h = 20 * ((n - 1) / 2) + 15;
     int y = 15 - h;
@@ -544,6 +558,10 @@ QRect placedBox(const Placed& p)
     const int n = std::max(1, p.pinCount);
     const int h = 20 * ((n - 1) / 2) + 15;
     top = -h - 2; bottom = h + 15;
+  } else if(p.model == QLatin1String("RCCOAX")) {
+    const int n = std::max(1, p.pinCount);
+    const int h = 20 * ((n - 1) / 2) + 15;
+    top = -h - 2; bottom = h + 2;
   } else if(p.isGround()) {
     return QRect(QPoint(p.x - 12, p.y), QPoint(p.x + 12, p.y + 25));
   }
@@ -588,6 +606,18 @@ QStringList propertyProfileFor(const QString& model)
             QStringLiteral("mur"), QStringLiteral("D"), QStringLiteral("d"),
             QStringLiteral("L"), QStringLiteral("tand"),
             QStringLiteral("Temp")};
+  if(model == QLatin1String("COAXI2"))
+    return {QStringLiteral("Z"), QStringLiteral("L"), QStringLiteral("K"),
+            QStringLiteral("A"), QStringLiteral("F")};
+  if(model == QLatin1String("RCCOAX"))
+    return {QStringLiteral("N"), QStringLiteral("L"), QStringLiteral("D1"),
+            QStringLiteral("D2"), QStringLiteral("S1"), QStringLiteral("X"),
+            QStringLiteral("Y"), QStringLiteral("EH"), QStringLiteral("EW"),
+            QStringLiteral("ErC"), QStringLiteral("ErF"),
+            QStringLiteral("Rho"), QStringLiteral("TC"),
+            QStringLiteral("TandC"), QStringLiteral("TandF"),
+            QStringLiteral("Acc"), QStringLiteral("Shape"),
+            QStringLiteral("SaveToFile"), QStringLiteral("FileName")};
   if(model == QLatin1String("SUBST"))
     return {QStringLiteral("er"), QStringLiteral("h"), QStringLiteral("t"),
             QStringLiteral("rho"), QStringLiteral("tand"),
@@ -673,74 +703,93 @@ QString equationPaintings(const CanonicalDoc& doc, int headingX, int headingY)
 
 // ---- element model mapping (the import direction of the bridge) ----------
 
-bool coaxTokens(const CanonicalElement& e, Placed* out, QString* error)
+// The exact-round-trip quantity text of a SI value in a canonical-unit
+// spelling (the certified .sch reader parses exactly the canonical unit
+// grammar -- SI prefix + unit, so mm/Ohm/MHz are legal while the AWR
+// display literals OH/MM are NOT; the page therefore spells canonical
+// units and the AWR display text stays in the canonical metadata).
+QString exactQuantity(double si, const QString& unitSuffix, double scale)
 {
+  return CanonicalElement::number17(si * scale) +
+         (unitSuffix.isEmpty() ? QString() : QLatin1Char(' ') + unitSuffix);
+}
+
+bool coaxi2Tokens(const CanonicalElement& e, Placed* out, QString* error)
+{
+  // The certified one-to-one symbol: the canonical parameters verbatim
+  // (import-editability). No cross-section synthesis -- the legacy COAX
+  // mapping stays only on the .sch -> canonical direction of the core.
   const double z = e.param(QStringLiteral("Z"));
-  const double k = std::max(e.param(QStringLiteral("K"), 1.0), 1e-12);
   const double length = e.param(QStringLiteral("L"));
+  const double k = e.param(QStringLiteral("K"), 1.0);
   const double loss = e.param(QStringLiteral("A"));
-  const double specF = e.hasParam(QStringLiteral("F"))
-                           ? e.param(QStringLiteral("F"))
-                           : coaxi2DefaultSpecFrequencyHz;
+  const double specF = e.param(QStringLiteral("F"),
+                               coaxi2DefaultSpecFrequencyHz);
   if(z <= 0.0 || length == 0.0) {
     *error = QObject::tr("coaxi2 %1: non-positive Z or zero L cannot be "
-                         "transcribed").arg(e.id);
+                         "placed").arg(e.id);
     return false;
   }
-  // A negative length (the AWR phase-inverter sections the coupled-rod
-  // filters spell with L < 0) transcribes as a negative-length COAX: the
-  // page displays the element faithfully; qucsator does not define it and
-  // the certified evaluation stays on the canonical route (the certified
-  // COAX -> COAXI2 re-import requires L > 0, so such a page is a display
-  // artifact by design). The loss mapping below is per meter and
-  // sign-independent.
-  if(loss < 0.0) {
-    *error = QObject::tr("coaxi2 %1: negative loss A cannot be transcribed")
-                 .arg(e.id);
-    return false;
-  }
-  // Geometry: explicit D/d parameters (a full AWR COM export carries them)
-  // win; otherwise the inner diameter is the qucs default and the outer
-  // follows from Z exactly (Z = Z0/(2*pi*sqrt(er)) * ln(D/d)).
-  double inner = 0.0, outer = 0.0;
-  if(e.hasParam(QStringLiteral("D")) && e.hasParam(QStringLiteral("d"))) {
-    outer = e.param(QStringLiteral("D"));
-    inner = e.param(QStringLiteral("d"));
-    if(inner <= 0.0 || outer <= inner) {
-      *error = QObject::tr("coaxi2 %1: geometry D=%2 d=%3 cannot be "
-                           "transcribed").arg(e.id)
-                   .arg(CanonicalElement::number(outer),
-                        CanonicalElement::number(inner));
-      return false;
-    }
-  } else {
-    inner = synthesizedInnerDiameterM;
-    outer = inner * std::exp(z * 2.0 * M_PI * std::sqrt(k) /
-                             qucsVacuumImpedance);
-  }
-  // Loss: rho from the mapped A (A = 8.686*sqrt(F)*sqrt(er)*(1/d+1/D)/
-  // ln(D/d)*sqrt(pi*MU0*rho)/Z0, solved for rho); A == 0 is lossless.
-  double rho = 0.0;
-  if(loss > 0.0) {
-    const double lnRatio = std::log(outer / inner);
-    const double base = coaxi2DbPerNeper * std::sqrt(specF) * std::sqrt(k) *
-                        (1.0 / inner + 1.0 / outer) / lnRatio;
-    const double root = loss * qucsVacuumImpedance /
-                        (base * std::sqrt(M_PI * qucsVacuumPermeability));
-    rho = root * root;
-  }
-  out->model = QStringLiteral("COAX");
+  Q_UNUSED(k);
+  Q_UNUSED(loss);
+  out->model = QStringLiteral("COAXI2");
   out->pinCount = 2;
-  const QString mm = QStringLiteral(" mm");
+  // The certified AWR registry order Z,L,K,A,F; the core .sch importer
+  // reads this profile positionally.
   out->propTokens = {
-      {CanonicalElement::number(k), true},                   // er
-      {CanonicalElement::number(rho), false},                // rho
-      {QStringLiteral("1"), false},                          // mur
-      {CanonicalElement::number(outer * 1e3) + mm, false},   // D
-      {CanonicalElement::number(inner * 1e3) + mm, false},   // d
-      {CanonicalElement::number(length * 1e3) + mm, true},   // L
-      {QStringLiteral("0"), false},                          // tand
-      {QStringLiteral("26.85"), false}};                     // Temp
+      {exactQuantity(z, QStringLiteral("Ohm"), 1.0), true},
+      {exactQuantity(length, QStringLiteral("mm"), 1e3), true},
+      {exactQuantity(k, QString(), 1.0), false},
+      {exactQuantity(loss, QString(), 1.0), false},
+      {exactQuantity(specF, QStringLiteral("MHz"), 1e-6), false}};
+  return true;
+}
+
+bool rccoaxTokens(const CanonicalElement& e, Placed* out)
+{
+  // The certified one-to-one symbol: every canonical parameter travels
+  // verbatim in the certified profile order (no SPfile placeholder --
+  // the lossy display stub is gone).
+  out->model = QStringLiteral("RCCOAX");
+  const int conductors =
+      static_cast<int>(e.param(QStringLiteral("N"), 1.0));
+  out->pinCount = std::max(1, conductors) * 2;
+  const auto unitless = [&e](const QString& name, double fallback) {
+    return QPair<QString, bool>{
+        exactQuantity(e.param(name, fallback), QString(), 1.0), false};
+  };
+  const auto integer = [&e](const QString& name) {
+    return QPair<QString, bool>{
+        QString::number(static_cast<qlonglong>(
+            e.param(name, 0.0))), false};
+  };
+  const auto meters = [&e](const QString& name) {
+    return QPair<QString, bool>{
+        exactQuantity(e.param(name), QStringLiteral("mm"), 1e3), false};
+  };
+  out->propTokens = {
+      {QString::number(conductors), true},
+      {exactQuantity(e.param(QStringLiteral("L")), QStringLiteral("mm"),
+                     1e3), true},
+      meters(QStringLiteral("D1")),
+      meters(QStringLiteral("D2")),
+      meters(QStringLiteral("S1")),
+      meters(QStringLiteral("X")),
+      meters(QStringLiteral("Y")),
+      meters(QStringLiteral("EH")),
+      meters(QStringLiteral("EW")),
+      unitless(QStringLiteral("ErC"), 1.0),
+      unitless(QStringLiteral("ErF"), 1.0),
+      unitless(QStringLiteral("Rho"), 1.0),
+      integer(QStringLiteral("TC")),
+      integer(QStringLiteral("TandC")),
+      integer(QStringLiteral("TandF")),
+      integer(QStringLiteral("Acc")),
+      integer(QStringLiteral("Shape")),
+      integer(QStringLiteral("SaveToFile")),
+      // The text parameter travels verbatim (it is not a number).
+      {e.text(QStringLiteral("FileName"), QStringLiteral("RCCOAX.TXT")),
+       false}};
   return true;
 }
 
@@ -777,23 +826,13 @@ bool modelForElement(const CanonicalElement& e, int pinCount, Placed* out,
     return true;
   }
   if(e.kind == QLatin1String("coaxi2"))
-    return coaxTokens(e, out, error);
+    return coaxi2Tokens(e, out, error);
   if(e.kind == QLatin1String("rccoax")) {
-    // The frozen-section convention of the qucsator transcription: qucs-s
-    // has no coupled-rod model, so the element shows as an SPfile section
-    // placeholder with the element's port count. The section file is NOT
-    // created; the certified evaluation path for rccoax stays the canonical
-    // route (the optimizer / evaluateCanonicalS), not this display page.
-    out->model = QStringLiteral("SPfile");
-    const int n = out->pinCount;
-    out->propTokens = {{e.id + QStringLiteral(".s") + QString::number(n) +
-                            QStringLiteral("p"),
-                        true},
-                       {QStringLiteral("rectangular"), false},
-                       {QStringLiteral("linear"), false},
-                       {QStringLiteral("open"), false},
-                       {QString::number(n), false}};
-    placeholders->append(e.id);
+    // The certified one-to-one symbol: the coupled-rod element with its
+    // canonical parameters verbatim (the editable-certified-symbols slice;
+    // the lossy SPfile placeholder convention is gone).
+    static_cast<void>(rccoaxTokens(e, out));
+    Q_UNUSED(placeholders);
     return true;
   }
   *error = QObject::tr("element %1: canonical kind \"%2\" has no Qucs-S "
@@ -809,13 +848,113 @@ struct Segment { int x1 = 0, y1 = 0, x2 = 0, y2 = 0; };
 // that lies on its OWN box's boundary (the pin) trims 31 px off its end:
 // boundary touches stay legal while any run THROUGH the owning element's
 // body (the body is 60 px across a +-30 pin) is caught.
+// Two orthogonal segments touch (a crossing, a T-join or a collinear
+// overlap): the certified reader unites touching wires, so routes of
+// DIFFERENT nets must never touch.
+bool segmentsTouch(const Segment& a, const Segment& b)
+{
+  const bool aH = a.y1 == a.y2;
+  const bool bH = b.y1 == b.y2;
+  // closed-interval overlap of one axis pair
+  const auto overlap = [](int lo1, int hi1, int lo2, int hi2) {
+    return std::max(lo1, lo2) <= std::min(hi1, hi2);
+  };
+  if(aH && bH)
+    return a.y1 == b.y1 && overlap(a.x1, a.x2, b.x1, b.x2);
+  if(!aH && !bH)
+    return a.x1 == b.x1 && overlap(a.y1, a.y2, b.y1, b.y2);
+  const Segment& h = aH ? a : b;
+  const Segment& v = aH ? b : a;
+  return overlap(v.x1, v.x1, h.x1, h.x2) &&
+         overlap(h.y1, h.y1, v.y1, v.y2);
+}
+
+// The exact points where two orthogonal segments touch (a crossing or a
+// T-join is one point, a collinear overlap is the shared interval): the
+// overlap of the shared-axis coordinate pairs. An empty touch is the
+// parallel/no-contact case.
+QList<QPoint> touchPoints(const Segment& a, const Segment& b)
+{
+  QList<QPoint> out;
+  const bool aH = a.y1 == a.y2;
+  const bool bH = b.y1 == b.y2;
+  const auto overlap = [](int lo1, int hi1, int lo2, int hi2, int* lo,
+                          int* hi) {
+    *lo = std::max(std::min(lo1, hi1), std::min(lo2, hi2));
+    *hi = std::min(std::max(lo1, hi1), std::max(lo2, hi2));
+    return *lo <= *hi;
+  };
+  int lo = 0, hi = 0;
+  if(aH && bH) {
+    if(a.y1 != b.y1 || !overlap(a.x1, a.x2, b.x1, b.x2, &lo, &hi))
+      return out;
+    for(int x = lo; x <= hi; ++x) out.append(QPoint(x, a.y1));
+    return out;
+  }
+  if(!aH && !bH) {
+    if(a.x1 != b.x1 || !overlap(a.y1, a.y2, b.y1, b.y2, &lo, &hi))
+      return out;
+    for(int y = lo; y <= hi; ++y) out.append(QPoint(a.x1, y));
+    return out;
+  }
+  const Segment& h = aH ? a : b;
+  const Segment& v = aH ? b : a;
+  if(overlap(v.x1, v.x1, h.x1, h.x2, &lo, &hi) &&
+     overlap(h.y1, h.y1, v.y1, v.y2, &lo, &hi))
+    out.append(QPoint(v.x1, h.y1));
+  return out;
+}
+
 bool segmentsOpen(const QList<Segment>& segments, const QList<QRect>& boxes,
-                  const QList<QRect>& ownerBoxes)
+                  const QList<QRect>& ownerBoxes,
+                  const QList<QPoint>& foreignPins = QList<QPoint>(),
+                  const QList<Segment>& routed = QList<Segment>(),
+                  const QPoint& ownA = QPoint(-1, -1),
+                  const QPoint& ownB = QPoint(-1, -1))
 {
   for(Segment s : segments) {
     const bool horizontal = s.y1 == s.y2;
     if(!horizontal && s.x1 != s.x2)
       return false; // routing produces only orthogonal segments
+    // A foreign pin on the segment interior would silently merge two nets
+    // (the certified reader unites every existing point lying on a wire) --
+    // reject the route. The connection's own endpoints are excluded by the
+    // caller.
+    for(const QPoint& pin : foreignPins) {
+      const bool onX = horizontal ? pin.y() == s.y1 &&
+                                        pin.x() >= std::min(s.x1, s.x2) &&
+                                        pin.x() <= std::max(s.x1, s.x2)
+                                  : pin.x() == s.x1 &&
+                                        pin.y() >= std::min(s.y1, s.y2) &&
+                                        pin.y() <= std::max(s.y1, s.y2);
+      if(onX) return false;
+    }
+    // A touch of a candidate with a routed segment merges the nets only
+    // when a REGISTERED point (a wire endpoint) is involved: the certified
+    // reader unites wires at endpoints lying on other wires. An interior
+    // crossing of two routes (no endpoints at the crossing) carries no
+    // connection -- qucs schematic semantics -- and stays legal. The
+    // candidate's own ends a and b are exempt (the chain of one net meets
+    // itself at its pins).
+    for(const Segment& prev : routed) {
+      const QList<QPoint> touches = touchPoints(s, prev);
+      for(const QPoint& touch : touches) {
+        if(touch == ownA || touch == ownB) continue;
+        const bool touchesPrevEnd =
+            touch == QPoint(prev.x1, prev.y1) ||
+            touch == QPoint(prev.x2, prev.y2);
+        const bool touchesOwnEnd =
+            touch == QPoint(s.x1, s.y1) || touch == QPoint(s.x2, s.y2);
+        if(touchesPrevEnd && touchesOwnEnd) {
+          // both are registered: the routes share a junction of foreign
+          // nets unless the shared point is the connection's own pin
+          return false;
+        }
+        if(touchesPrevEnd) return false; // prev's endpoint on s interior
+        if(touchesOwnEnd) return false;  // s corner on prev interior
+        // interior-interior crossing: harmless, keep scanning
+      }
+    }
     for(const QRect& owner : ownerBoxes) {
       const QPoint a(s.x1, s.y1), b(s.x2, s.y2);
       const QRect grown = owner.adjusted(-1, -1, 1, 1);
@@ -952,22 +1091,209 @@ struct AutoLayoutEngine
   // orthogonal candidates first, fall back to the gap-channel route (a
   // vertical run in the element-free inter-column gap, one horizontal run
   // above every box, back down beside the target) — always open.
+  // The guaranteed fallback: a BFS maze route over the 10 px schematic
+  // lattice. Blocked lattice points: element interiors (the boundary ring
+  // stays routable), foreign pin points and every point of an already
+  // routed segment -- so the found path never merges nets and never
+  // crosses a body. The path compresses into orthogonal segments; a and b
+  // are the only touches of the previous routes (their own chain ends).
+  QList<Segment> mazeRoute(const QPoint& a, const QPoint& b,
+                           const QRect& ownerA, const QRect& ownerB)
+  {
+    QList<Segment> route;
+    int minX = a.x(), maxX = a.x(), minY = a.y(), maxY = a.y();
+    for(const Placed& p : placed) {
+      const QRect box = placedBox(p).adjusted(-100, -100, 100, 100);
+      minX = std::min(minX, box.left());
+      maxX = std::max(maxX, box.right());
+      minY = std::min(minY, box.top());
+      maxY = std::max(maxY, box.bottom());
+    }
+    minX = ((minX - 100) / 10) * 10;
+    minY = ((minY - 100) / 10) * 10;
+    maxX = ((maxX + 100) / 10) * 10;
+    maxY = ((maxY + 100) / 10) * 10;
+    if(minX > b.x()) minX = ((b.x() - 100) / 10) * 10;
+    if(minY > b.y()) minY = ((b.y() - 100) / 10) * 10;
+    if(maxX < b.x()) maxX = ((b.x() + 100) / 10) * 10;
+    if(maxY < b.y()) maxY = ((b.y() + 100) / 10) * 10;
+
+    QList<QPoint> foreignPins;
+    for(auto it = pinOf.constBegin(); it != pinOf.constEnd(); ++it) {
+      const QPoint at = it.value().first;
+      if(at != a && at != b && !foreignPins.contains(at))
+        foreignPins.append(at);
+    }
+    for(const Placed& p : placed)
+      if(p.model == QLatin1String("GND")) {
+        const QPoint at(p.x, p.y);
+        if(at != a && at != b && !foreignPins.contains(at))
+          foreignPins.append(at);
+      }
+    // Every routed segment endpoint is a REGISTERED point (the certified
+    // reader unites wires at them) -- a later route may not pass through
+    // one. The corners of earlier maze paths are among them.
+    for(const Segment& routedSegment : segments) {
+      const QPoint ends[2] = {QPoint(routedSegment.x1, routedSegment.y1),
+                              QPoint(routedSegment.x2, routedSegment.y2)};
+      for(const QPoint& end : ends)
+        if(end != a && end != b && !foreignPins.contains(end))
+          foreignPins.append(end);
+    }
+
+    const auto blocked = [&](const QPoint& pt) -> bool {
+      if(pt == a || pt == b) return false;
+      if(pt.x() < minX || pt.x() > maxX || pt.y() < minY || pt.y() > maxY)
+        return true;
+      for(const Placed& p : placed) {
+        if(p.isGround()) continue;
+        // The connection's own symbols are exempt: a rotated multi-pin
+        // symbol (the coupled sections) places its pins INSIDE the box
+        // rectangle, so a hard interior check would seal the endpoints.
+        // Foreign pins inside them stay blocked (the separate check).
+        const QRect box = placedBox(p);
+        if(pt != a && pt != b && box.adjusted(1, 1, -1, -1).contains(pt) &&
+           box != ownerA && box != ownerB)
+          return true;
+      }
+      for(const QPoint& pin : foreignPins)
+        if(pin == pt) return true;
+      // NOTE: the already-routed segments are deliberately NOT obstacles:
+      // the certified reader unites wires only at REGISTERED points (the
+      // element pins, the wire endpoints, the ground positions), and the
+      // maze path carries no registered point except its ends (the
+      // connection's own pins). A plain crossing of two routes in a
+      // foreign interior point therefore merges nothing; blocking the
+      // routes here would seal whole regions behind earlier hops.
+      return false;
+    };
+
+    std::map<QPair<int, int>, QPair<int, int>> parent;
+    std::vector<QPoint> frontier{a};
+    parent.emplace(QPair<int, int>{a.x(), a.y()},
+                   QPair<int, int>{a.x(), a.y()});
+    bool reached = false;
+    while(!frontier.empty() && !reached) {
+      std::vector<QPoint> next;
+      for(const QPoint& pt : frontier) {
+        static const QPoint steps[4] = {QPoint(10, 0), QPoint(-10, 0),
+                                        QPoint(0, 10), QPoint(0, -10)};
+        for(const QPoint& step : steps) {
+          const QPoint candidate = pt + step;
+          if(candidate.x() < minX || candidate.x() > maxX ||
+             candidate.y() < minY || candidate.y() > maxY)
+            continue;
+          const auto key = QPair<int, int>{candidate.x(), candidate.y()};
+          if(parent.count(key) > 0) continue;
+          if(blocked(candidate)) continue;
+          parent.emplace(key, QPair<int, int>{pt.x(), pt.y()});
+          if(candidate == b) { reached = true; break; }
+          next.push_back(candidate);
+        }
+        if(reached) break;
+      }
+      frontier = std::move(next);
+    }
+    if(!reached) {
+      if(qEnvironmentVariableIsSet("ALTAWR_LAYOUT_DEBUG")) {
+        std::fprintf(stderr, "mazeRoute: FAILED a=(%d,%d) b=(%d,%d) bounds "
+                             "[%d..%d]x[%d..%d]\n",
+                     a.x(), a.y(), b.x(), b.y(), minX, maxX, minY, maxY);
+        static const QPoint nb[4] = {QPoint(10, 0), QPoint(-10, 0),
+                                     QPoint(0, 10), QPoint(0, -10)};
+        for(const QPoint& step : nb) {
+          const QPoint pt = a + step;
+          std::string why = "free";
+          for(const Placed& p : placed) {
+            const QRect box = placedBox(p);
+            if(pt != a && pt != b &&
+               box.adjusted(1, 1, -1, -1).contains(pt) && box != ownerA &&
+               box != ownerB) {
+              why = "box:" + p.id.toStdString();
+              break;
+            }
+          }
+          if(why == "free")
+            for(const QPoint& pin : foreignPins)
+              if(pin == pt) { why = "pin"; break; }
+          if(why == "free")
+            for(const Segment& sg : segments) {
+              const bool onX = sg.y1 == sg.y2
+                                   ? pt.y() == sg.y1 &&
+                                         pt.x() >= std::min(sg.x1, sg.x2) &&
+                                         pt.x() <= std::max(sg.x1, sg.x2)
+                                   : pt.x() == sg.x1 &&
+                                         pt.y() >= std::min(sg.y1, sg.y2) &&
+                                         pt.y() <= std::max(sg.y1, sg.y2);
+              if(onX) { why = "segment"; break; }
+            }
+          std::fprintf(stderr, "  a-neighbor (%d,%d): %s\n", pt.x(), pt.y(),
+                       why.c_str());
+        }
+        std::fprintf(stderr, "  parent map size: %d\n",
+                     static_cast<int>(parent.size()));
+      }
+      return route; // empty: the caller keeps the last resort
+    }
+
+    // walk the parents back and compress the runs
+    QList<QPoint> path;
+    QPair<int, int> at{b.x(), b.y()};
+    while(true) {
+      path.prepend(QPoint(at.first, at.second));
+      const auto prev = parent.find(at);
+      if(prev == parent.end() || prev->second == at) break;
+      at = prev->second;
+    }
+    QPoint runStart = path.first();
+    for(int i = 1; i + 1 < path.size(); ++i) {
+      const QPoint& prev = path.at(i - 1);
+      const QPoint& cur = path.at(i);
+      const QPoint& next = path.at(i + 1);
+      const bool axisChanged = (prev.y() == cur.y()) != (cur.y() == next.y());
+      if(axisChanged) {
+        route.append(
+            Segment{runStart.x(), runStart.y(), cur.x(), cur.y()});
+        runStart = cur;
+      }
+    }
+    route.append(Segment{runStart.x(), runStart.y(), b.x(), b.y()});
+    return route;
+  }
+
   void connect(const QPoint& a, const QPoint& b, int columnA, int columnB,
                const QRect& ownerA, const QRect& ownerB)
   {
+    Q_UNUSED(columnA);
+    Q_UNUSED(columnB);
     const QList<QRect> allBoxes = boxes();
     const QList<QRect> owners{ownerA, ownerB};
 
-    // A route candidate may carry zero-length segments (an elbow that
-    // collapses onto its endpoint); they carry nothing and the schematic
-    // format rejects them, so they drop out of every accepted route.
+    // The foreign pins of this connection: every recorded pin except the
+    // two endpoints (a route may not run through a foreign pin -- the
+    // certified reader would merge the nets), plus the ground points (the
+    // ground symbol positions are the electrical points of the ground
+    // net; a route through one merges with gnd).
+    QList<QPoint> foreignPins;
+    for(auto it = pinOf.constBegin(); it != pinOf.constEnd(); ++it) {
+      const QPoint at = it.value().first;
+      if(at != a && at != b && !foreignPins.contains(at))
+        foreignPins.append(at);
+    }
+    for(const Placed& p : placed)
+      if(p.model == QLatin1String("GND")) {
+        const QPoint at(p.x, p.y);
+        if(at != a && at != b && !foreignPins.contains(at))
+          foreignPins.append(at);
+      }
+
     QList<Segment> candidate;
     const auto keepRoute = [&](const QList<Segment>& route) {
       for(const Segment& s : route)
         if(s.x1 != s.x2 || s.y1 != s.y2) segments.append(s);
     };
     const auto tryRoute = [&](const QList<Segment>& route) {
-      if(segmentsOpen(route, allBoxes, owners)) {
+      if(segmentsOpen(route, allBoxes, owners, foreignPins, segments, a, b)) {
         keepRoute(route);
         return true;
       }
@@ -995,24 +1321,74 @@ struct AutoLayoutEngine
                    Segment{midX, b.y(), b.x(), b.y()}};
       if(tryRoute(candidate)) return;
     }
-    // 5. the channel route through the inter-column gaps and above the
-    //    boxes; each pin approaches its own gap from the side it faces.
-    const int channelY = topY - LayoutGeometry::channelTop -
-                         LayoutGeometry::channelStep * channelCount++;
-    const auto gapX = [&](int column, const QPoint& pin) {
-      const int columnX = LayoutGeometry::originX +
-                          column * LayoutGeometry::columnStep;
-      return pin.x() < columnX ? columnX - LayoutGeometry::channelOffset
-                               : columnX + LayoutGeometry::channelOffset;
-    };
-    const int gapA = gapX(columnA, a);
-    const int gapB = gapX(columnB, b);
-    candidate = {Segment{a.x(), a.y(), gapA, a.y()},
-                 Segment{gapA, a.y(), gapA, channelY},
-                 Segment{gapA, channelY, gapB, channelY},
-                 Segment{gapB, channelY, gapB, b.y()},
-                 Segment{gapB, b.y(), b.x(), b.y()}};
-    keepRoute(candidate); // the guaranteed route
+    // 5. the vertical-escape candidates: each pin steps OUT of its row
+    //    (several distances, both sides -- the coupled-section symbols
+    //    stack their pin rows 60 px apart, so a 40 px escape lands on the
+    //    neighboring row and the ladder must reach past it), then the
+    //    connection runs in the clear zone beside the row. A dense layout
+    //    (the canonical passthrough, the auto-layout columns) has foreign
+    //    pins on every row axis, so the in-row candidates above all fail
+    //    there.
+    const QList<QPoint> escapes{QPoint(0, 40),  QPoint(0, -40),
+                                QPoint(0, 80),  QPoint(0, -80),
+                                QPoint(0, 120), QPoint(0, -120),
+                                QPoint(0, 160), QPoint(0, -160)};
+    for(const QPoint& escA : escapes) {
+      const QPoint ea = a + escA;
+      for(const QPoint& escB : escapes) {
+        const QPoint eb = b + escB;
+        candidate = {Segment{a.x(), a.y(), ea.x(), ea.y()},
+                     Segment{ea.x(), ea.y(), eb.x(), ea.y()},
+                     Segment{eb.x(), ea.y(), eb.x(), eb.y()},
+                     Segment{eb.x(), eb.y(), b.x(), b.y()}};
+        if(tryRoute(candidate)) return;
+        candidate = {Segment{a.x(), a.y(), ea.x(), ea.y()},
+                     Segment{ea.x(), ea.y(), ea.x(), eb.y()},
+                     Segment{ea.x(), eb.y(), eb.x(), eb.y()},
+                     Segment{eb.x(), eb.y(), b.x(), b.y()}};
+        if(tryRoute(candidate)) return;
+      }
+    }
+    // 6. the channel ladder: the escaped pins climb (the horizontal runs
+    //    above every box); the ladder wanders the vertical offsets and
+    //    climbs until the whole route is open. The bounded search ends in
+    //    the unvalidated outward route (the documented last resort -- a
+    //    pathological grid can occupy every ladder row).
+    for(int attempt = 0; attempt < 300; ++attempt) {
+      const int channelY = topY - LayoutGeometry::channelTop -
+                           LayoutGeometry::channelStep *
+                               (channelCount + attempt);
+      const int wander =
+          LayoutGeometry::channelOffset + 20 * (attempt / 4) *
+          (((attempt % 4) / 2 == 0) ? 1 : -1);
+      const int gapAx = a.x() + (a.x() <= b.x() ? -wander : wander);
+      const int gapBx = b.x() + (b.x() <= a.x() ? -wander : wander);
+      for(const QPoint& escA : escapes) {
+        const int eaY = a.y() + escA.y();
+        for(const QPoint& escB : escapes) {
+          const int ebY = b.y() + escB.y();
+          candidate = {
+              Segment{a.x(), a.y(), a.x(), eaY},
+              Segment{a.x(), eaY, gapAx, eaY},
+              Segment{gapAx, eaY, gapAx, channelY},
+              Segment{gapAx, channelY, gapBx, channelY},
+              Segment{gapBx, channelY, gapBx, ebY},
+              Segment{gapBx, ebY, b.x(), ebY},
+              Segment{b.x(), ebY, b.x(), b.y()}};
+          if(segmentsOpen(candidate, allBoxes, owners, foreignPins, segments,
+                          a, b)) {
+            channelCount += attempt + 1;
+            keepRoute(candidate);
+            return;
+          }
+        }
+      }
+    }
+    // 7. the guaranteed maze route (the certified reader merges touching
+    //    wires, so a failing connection MUST NOT fall back to an
+    //    unvalidated drawing -- the maze never merges).
+    const QList<Segment> maze = mazeRoute(a, b, ownerA, ownerB);
+    if(!maze.isEmpty()) keepRoute(maze);
   }
 
   void routeNodes()
@@ -1046,7 +1422,15 @@ struct AutoLayoutEngine
       for(std::size_t i = 0; i + 1 < node.second.size(); ++i) {
         const PinRef& a = node.second[i];
         const PinRef& b = node.second[i + 1];
+        const int before = static_cast<int>(segments.size());
         connect(a.at, b.at, a.column, b.column, a.owner, b.owner);
+        if(qEnvironmentVariableIsSet("ALTAWR_LAYOUT_DEBUG") &&
+           segments.size() == static_cast<std::size_t>(before))
+          std::fprintf(stderr, "routeNodes: UNCONNECTED %s -> %s "
+                               "(net %s)\n",
+                       a.element.toUtf8().constData(),
+                       b.element.toUtf8().constData(),
+                       node.first.toUtf8().constData());
       }
     }
   }
@@ -1061,19 +1445,57 @@ struct AutoLayoutEngine
     // everything else steps along its dominant offset axis. Two pins
     // landing on the same spot share one ground.
     std::set<QPair<int, int>> done;
+    // The foreign pins and the routed segments the ground lead must not
+    // touch (a touch would merge the ground net into a signal net).
+    QList<QPoint> foreignPins;
+    for(auto it = pinOf.constBegin(); it != pinOf.constEnd(); ++it)
+      if(!foreignPins.contains(it.value().first))
+        foreignPins.append(it.value().first);
+    QList<QRect> allBoxes = boxes();
     const auto addGround = [&](const QPoint& pin, const QPoint& center,
                                const QString& model) {
       QPoint step(0, 40); // default: straight down
       const int dx = pin.x() - center.x(), dy = pin.y() - center.y();
       if(dx != 0 || dy != 0) {
-        const bool horizontal = model == QLatin1String("SPfile") ||
-                                std::abs(dx) > std::abs(dy);
+        const bool horizontal =
+            model == QLatin1String("SPfile") ||
+            // the certified RCCOAX symbol: its box spans both pin rows, a
+            // vertical step would put the ground inside its own symbol
+            model == QLatin1String("RCCOAX") ||
+            std::abs(dx) > std::abs(dy);
         if(horizontal)
           step = QPoint(dx >= 0 ? 40 : -40, 0);
         else
           step = QPoint(0, dy > 0 ? 40 : -40);
       }
-      const QPoint at = pin + step;
+      // The preferred outward step first, then the other cardinal steps:
+      // the first candidate that stays clear of foreign pins, routed
+      // segments and foreign symbol boxes wins.
+      const QList<QPoint> steps{step, QPoint(0, 40), QPoint(0, -40),
+                                QPoint(40, 0), QPoint(-40, 0)};
+      QPoint chosen;
+      bool found = false;
+      for(const QPoint& candidateStep : steps) {
+        const QPoint at = pin + candidateStep;
+        if(done.count({at.x(), at.y()}) > 0) continue;
+        if(foreignPins.contains(at)) continue;
+        const Segment lead{pin.x(), pin.y(), at.x(), at.y()};
+        if(!segmentsOpen({lead}, allBoxes, {QRect(pin, pin)}, foreignPins,
+                         segments, pin, pin))
+          continue;
+        bool insideForeign = false;
+        for(const Placed& p : placed) {
+          if(p.isGround() || p.id == QStringLiteral("*")) continue;
+          if(p.x == center.x() && p.y == center.y()) continue;
+          if(placedBox(p).contains(at)) { insideForeign = true; break; }
+        }
+        if(insideForeign) continue;
+        chosen = candidateStep;
+        found = true;
+        break;
+      }
+      if(!found) chosen = step; // the outward step, whatever it crosses
+      const QPoint at = pin + chosen;
       const auto key = std::make_pair(at.x(), at.y());
       if(done.count(key) > 0) return;
       done.insert(key);
@@ -1102,7 +1524,12 @@ struct AutoLayoutEngine
         addGround(it.value().first, centerOf(element), modelOf(element));
       }
     // Port reference pins: the Pac's pin 2 sits on the reference node.
-    for(const Placed& p : placed) {
+    // The snapshot matters: addGround appends to placed (a reallocation
+    // would invalidate a range-for over the live list -- the classic
+    // latent UB the coax smoke page caught: the second port lost its
+    // ground).
+    const QList<Placed> groundCandidates = placed;
+    for(const Placed& p : groundCandidates) {
       if(p.model != QLatin1String("Pac")) continue;
       for(const CanonicalDoc::ExternalPort& port : doc->externalPorts) {
         if(port.id != p.id) continue;
@@ -1447,6 +1874,18 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
     }
   }
 
+  // The editable-certified passthrough: the canonical POSITIONS travel
+  // (the AWR layout parity) while the electrical wiring is rebuilt from
+  // the canonical nets with the deterministic router. The presentation's
+  // own wire coordinates cannot carry the topology (the AWR COM export
+  // spells grounds beside their pins and wire runs whose endpoints do not
+  // coincide with the certified pin coordinates), so trusting them would
+  // produce pages that are not certified-parseable and not save-syncable.
+  // The report names the re-route.
+  report->skipped.append(
+      QObject::tr("wires re-routed from the canonical nets (the certified "
+                  "editable page)"));
+
   QList<Placed> placed;
   for(const CanonicalDoc::Component& c : doc.components) {
     Placed p;
@@ -1459,30 +1898,52 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
     p.mirrored = c.mirrored;
     p.rotation = c.rotation;
     if(p.model == QLatin1String("GND")) {
-      p.pinCount = 1;
-      p.id = QStringLiteral("*");
-      ++report->groundsPlaced;
-    } else {
-      bool isElement = false;
-      for(const CanonicalElement& e : doc.elements)
-        if(e.id == c.id) { isElement = true; break; }
-      bool isPort = false;
-      for(const CanonicalDoc::ExternalPort& port : doc.externalPorts)
-        if(port.id == c.id) {
-          isPort = true;
-          ++report->portsPlaced;
-          break;
-        }
-      if(isElement) ++report->componentsPlaced;
-      if(!isElement && !isPort && p.model != QLatin1String("GND")) {
-        // A canonical component without a circuit counterpart (a stale
-        // layout entry): skip it with a named report line.
-        report->skipped.append(
-            QObject::tr("layout entry %1 has no circuit element or port; "
-                        "skipped").arg(c.id));
-        continue;
+      // The grounds come from the net logic below (exactly on the
+      // reference pins, wired); the canonical GND entries sit beside the
+      // pins in the AWR spelling and would stay electrically disconnected.
+      continue;
+    }
+    bool isElement = false;
+    for(const CanonicalElement& e : doc.elements)
+      if(e.id == c.id) { isElement = true; break; }
+    bool isPort = false;
+    for(const CanonicalDoc::ExternalPort& port : doc.externalPorts)
+      if(port.id == c.id) {
+        isPort = true;
+        ++report->portsPlaced;
+        break;
       }
-      p.pinCount = isElement ? doc.pinCount(c.id) : (isPort ? 2 : 0);
+    if(isElement) ++report->componentsPlaced;
+    if(!isElement && !isPort) {
+      // A canonical component without a circuit counterpart (a stale
+      // layout entry): skip it with a named report line.
+      report->skipped.append(
+          QObject::tr("layout entry %1 has no circuit element or port; "
+                      "skipped").arg(c.id));
+      continue;
+    }
+    p.pinCount = isElement ? doc.pinCount(c.id) : (isPort ? 2 : 0);
+    // The certified symbols regenerate from the canonical element
+    // verbatim: a layout entry recorded under the legacy conventions
+    // (the COAX synthesis, the rccoax SPfile placeholder) would
+    // otherwise place lossy/parameterless stubs. Position, rotation and
+    // text offset stay the canonical ones.
+    const CanonicalElement* element = nullptr;
+    for(const CanonicalElement& candidate : doc.elements)
+      if(candidate.id == c.id) element = &candidate;
+    if(element != nullptr &&
+       (element->kind == QLatin1String("coaxi2") ||
+        element->kind == QLatin1String("rccoax"))) {
+      Placed mapped;
+      QStringList scratchPlaceholders;
+      if(!modelForElement(*element, p.pinCount, &mapped,
+                          &scratchPlaceholders, error))
+        return false;
+      p.model = mapped.model;
+      p.pinCount = mapped.pinCount;
+      p.propTokens = mapped.propTokens;
+      placed.append(p);
+      continue;
     }
     CanonicalProps props = c.props;
     orderProperties(p.model, &props);
@@ -1491,115 +1952,42 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
     placed.append(p);
   }
 
-  // Auto grounds: every pin on a reference node without a GND entry at that
-  // exact position (the AWR COM export carries no ground symbols).
-  std::set<QPair<int, int>> groundAt;
-  QList<QPoint> canonicalGrounds;
-  for(const CanonicalDoc::Component& c : doc.components)
-    if(c.type == QLatin1String("GND"))
-      canonicalGrounds.append({c.x, c.y});
-  // A canonical ground covering a pin (within one symbol width) takes its
-  // place — the AWR ground symbols sit beside their pins, so the exact
-  // position rarely coincides and the auto ground would double the symbol.
-  const auto canonicalGroundCovers = [&](const QPoint& pin) {
-    for(const QPoint& g : canonicalGrounds)
-      if(std::abs(g.x() - pin.x()) <= 60 && std::abs(g.y() - pin.y()) <= 60)
-        return true;
-    return false;
-  };
-  std::set<QString> referenceNodes;
-  referenceNodes.insert(QStringLiteral("gnd"));
+  // The wiring: the shared position-driven engine (pin tables, grounds on
+  // the reference pins, the deterministic per-net routing).
+  AutoLayoutEngine engine;
+  engine.doc = &doc;
+  engine.placed = placed;
+  engine.referenceNodes.insert(QStringLiteral("gnd"));
   for(const CanonicalDoc::ExternalPort& port : doc.externalPorts)
     if(!port.referenceNode.isEmpty())
-      referenceNodes.insert(port.referenceNode);
-  for(const CanonicalElement& e : doc.elements) {
-    Placed p;
-    p.id = e.id;
-    p.model = QStringLiteral(""); // geometry only
-    const CanonicalDoc::Component* entry = nullptr;
-    for(const CanonicalDoc::Component& c : doc.components)
-      if(c.id == e.id) entry = &c;
-    if(entry == nullptr) continue;
-    p.x = entry->x; p.y = entry->y;
-    p.mirrored = entry->mirrored;
-    p.rotation = entry->rotation;
-    p.pinCount = doc.pinCount(e.id);
-    // The model map (for pin geometry only); a failed mapping here means
-    // the layout entry names a model the pin table does not know — the
-    // pins then default to the two-port offsets.
-    Placed mapped;
-    QStringList placeholders;
-    if(modelForElement(e, doc.pinCount(e.id), &mapped, &placeholders, error))
-      p.model = mapped.model;
-    else
-      *error = QString(); // pin geometry falls back to the two-port shape
-    const QList<QPoint> pins = placedPins(p);
-    const QList<QPair<QString, QString>> pinList = doc.pins.value(e.id);
-    for(int i = 0; i < pins.size() && i < pinList.size(); ++i) {
-      if(referenceNodes.count(pinList.at(i).second) == 0) continue;
-      const QPoint at = pins.at(i);
-      if(canonicalGroundCovers(at)) continue;
-      if(groundAt.count({at.x(), at.y()}) > 0) continue;
-      groundAt.insert({at.x(), at.y()});
-      Placed gnd;
-      gnd.id = QStringLiteral("*");
-      gnd.model = QStringLiteral("GND");
-      gnd.x = at.x();
-      gnd.y = at.y();
-      gnd.pinCount = 1;
-      placed.append(gnd);
-      ++report->groundsPlaced;
-    }
+      engine.referenceNodes.insert(port.referenceNode);
+  engine.recordPins();
+  engine.topY = std::numeric_limits<int>::max();
+  for(const Placed& p : engine.placed) {
+    const QRect box = placedBox(p);
+    engine.topY = std::min(engine.topY, box.top());
   }
-  // Port reference pins (the Pac's pin 2) hold grounds the same way.
-  for(const CanonicalDoc::ExternalPort& port : doc.externalPorts) {
-    if(referenceNodes.count(port.referenceNode) == 0) continue;
-    const CanonicalDoc::Component* entry = nullptr;
-    for(const CanonicalDoc::Component& c : doc.components)
-      if(c.id == port.id) entry = &c;
-    if(entry == nullptr) continue; // auto-layout places the port itself
-    Placed p;
-    p.id = port.id;
-    p.model = QStringLiteral("Pac");
-    p.x = entry->x;
-    p.y = entry->y;
-    p.mirrored = entry->mirrored;
-    p.rotation = entry->rotation;
-    p.pinCount = 2;
-    const QList<QPoint> pins = placedPins(p);
-    if(pins.size() < 2) continue;
-    const QPoint at = pins.at(1);
-    if(canonicalGroundCovers(at)) continue;
-    if(groundAt.count({at.x(), at.y()}) > 0) continue;
-    groundAt.insert({at.x(), at.y()});
-    Placed gnd;
-    gnd.id = QStringLiteral("*");
-    gnd.model = QStringLiteral("GND");
-    gnd.x = at.x();
-    gnd.y = at.y();
-    gnd.pinCount = 1;
-    placed.append(gnd);
-    ++report->groundsPlaced;
-  }
-  report->wiresDrawn = static_cast<int>(doc.wires.size());
+  if(engine.topY == std::numeric_limits<int>::max())
+    engine.topY = LayoutConstants::originY;
+  // The routes first, the grounds last: a ground lead drawn before the
+  // routing walls the routes in (the sealed-region maze failures), while
+  // a lead routed after them retries its five directions against the
+  // finished routes.
+  engine.routeNodes();
+  engine.placeGrounds(report);
+  report->wiresDrawn = static_cast<int>(engine.segments.size());
   report->layoutFromCanonical = true;
 
   // Emit.
   QString text = QStringLiteral("<Qucs Schematic 26.1.1>\n<Properties>\n");
   int minX = std::numeric_limits<int>::max(), minY = minX;
   int maxX = std::numeric_limits<int>::min(), maxY = maxX;
-  for(const Placed& p : placed) {
+  for(const Placed& p : engine.placed) {
     const QRect box = placedBox(p);
     minX = std::min(minX, box.left());
     minY = std::min(minY, box.top());
     maxX = std::max(maxX, box.right());
     maxY = std::max(maxY, box.bottom());
-  }
-  for(const CanonicalDoc::Wire& w : doc.wires) {
-    minX = std::min({minX, w.x1, w.x2});
-    minY = std::min({minY, w.y1, w.y2});
-    maxX = std::max({maxX, w.x1, w.x2});
-    maxY = std::max({maxY, w.y1, w.y2});
   }
   if(minX > maxX) { minX = 0; minY = 0; maxX = 1000; maxY = 600; }
   text += QStringLiteral("  <View=%1,%2,%3,%4,1,0,0>\n")
@@ -1607,7 +1995,7 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
                    QString::number(maxX + 80), QString::number(maxY + 80));
   text += QStringLiteral("  <Grid=10,10,1>\n");
   text += QStringLiteral("</Properties>\n<Symbol>\n</Symbol>\n<Components>\n");
-  QList<Placed> ordered = placed;
+  QList<Placed> ordered = engine.placed;
   std::stable_sort(ordered.begin(), ordered.end(),
                    [](const Placed& l, const Placed& r) {
                      return l.id < r.id;
@@ -1637,8 +2025,8 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
     report->spAnalysisWritten = true;
   }
   text += QStringLiteral("</Components>\n<Wires>\n");
-  for(const CanonicalDoc::Wire& w : doc.wires)
-    text += wireLine(w.x1, w.y1, w.x2, w.y2);
+  for(const Segment& sgm : engine.segments)
+    text += wireLine(sgm.x1, sgm.y1, sgm.x2, sgm.y2);
   text += QStringLiteral("</Wires>\n<Diagrams>\n</Diagrams>\n<Paintings>\n");
   const int topY = std::min(minY, LayoutConstants::originY);
   const QString heading =

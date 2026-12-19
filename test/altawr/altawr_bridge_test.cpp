@@ -2114,13 +2114,57 @@ void runRccoaxScenarios(const QString& schPath, const QString& coaxSchPath)
                   "RC1 model is RCCOAX");
   }
 
+  // The import-editability slice: RCCOAX is a SUPPORTED certified model
+  // with its 19-property profile. The OLD experimental fixture record
+  // (12 properties, the pre-certification profile) still fails the export
+  // fast -- a property-count format error, never a silent drop.
   const QString refusedPath = dir.filePath("rccoax.altawr.json");
   error.clear();
   const QString exportError =
       altawrBridgeExportCanonicalJson(schPath, refusedPath);
-  check(!exportError.isEmpty() && exportError.contains(QLatin1String("RCCOAX")),
-        QStringLiteral("the raw RCCOAX component fails the export fast "
-                       "(error: %1)").arg(exportError));
+  check(!exportError.isEmpty(),
+        QStringLiteral("the legacy-profile RCCOAX record fails the export "
+                       "fast (error: %1)").arg(exportError));
+
+  // A certified-profile RCCOAX record exports as a real rccoax element
+  // (the editable certified symbol): swap the RC1 line for the
+  // 19-property profile and re-export.
+  QString certified = schText;
+  const QString oldRecord = QStringLiteral(
+      "<RCCOAX RC1 1 130 250 -26 -61 0 0 \"1\" 1 \"1500 mm\" 1 \"3\" 1 "
+      "\"0.02 mm\" 0 \"4.4\" 0 \"1\" 0 \"0\" 0 \"0.5 mm\" 0 "
+      "\"1.1 mm\" 0 \"1.2 mm\" 0 \"0\" 0 \"26.85\" 0>");
+  const QString newRecord = QStringLiteral(
+      "<RCCOAX RC1 1 130 250 -26 -61 0 0 \"2\" 1 \"10 mm\" 1 \"48 mm\" 0 "
+      "\"12 mm\" 0 \"46 mm\" 0 \"74 mm\" 0 \"74 mm\" 0 \"148 mm\" 0 "
+      "\"148 mm\" 0 \"1\" 0 \"1\" 0 \"1.26\" 0 \"0\" 0 \"0\" 0 "
+      "\"0\" 0 \"1\" 0 \"0\" 0 \"0\" 0 \"RCCOAX.TXT\" 0>");
+  check(certified.contains(oldRecord), "the legacy RC1 record matches");
+  certified.replace(oldRecord, newRecord);
+  const QString certifiedPath = dir.filePath("rccoax_certified.sch");
+  QFile certifiedFile(certifiedPath);
+  check(certifiedFile.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+            certifiedFile.write(certified.toUtf8()) ==
+                certified.toUtf8().size(),
+        "the certified-profile schematic written");
+  certifiedFile.close();
+  error.clear();
+  const QString certifiedError =
+      altawrBridgeExportCanonicalJson(certifiedPath, refusedPath);
+  check(certifiedError.isEmpty(),
+        QStringLiteral("the certified-profile RCCOAX exports (error: %1)")
+            .arg(certifiedError));
+  try {
+    const auto exported = altawr::core::parseCanonicalSchematic(
+        readFileOrDie(refusedPath).toStdString());
+    bool rccoaxSeen = false;
+    for (const auto& element : exported.circuit.elements)
+      if (element.kind == altawr::core::ElementKind::rccoax) rccoaxSeen = true;
+    check(rccoaxSeen, "the exported circuit carries the rccoax element");
+  } catch (const std::exception& e) {
+    check(false, QStringLiteral("the rccoax export parses: %1")
+                     .arg(QString::fromUtf8(e.what())));
+  }
 
   // ---- the canonical rccoax element: grown on the certified coax export
   // (the fixture has no Qucs-S RCCOAX component to export), the kind

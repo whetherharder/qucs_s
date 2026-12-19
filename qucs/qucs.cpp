@@ -63,12 +63,17 @@
 #include "qucs-altawr-layout.hpp"
 #include "qucs-altawr-canonical.hpp"
 #include "qucs-altawr-engine.hpp"
+#include "qucs-altawr-empdialog.hpp"
 #include "qucs-altawr-export.hpp"
 #include "qucs-altawr-monitordialog.hpp"
 #include "qucs-altawr-optsetup.hpp"
 #include "qucs-altawr-project.hpp"
 #include "qucs-altawr-projecttree.hpp"
 #include "qucs-altawr-resultview.hpp"
+#include "qucs-altawr-sync.hpp"
+#include "qucs-altawr-variablesdialog.hpp"
+
+#include <remote/emp_export_client.hpp>
 #include "qucs-altawr-runopt.hpp"
 #include "qucs-altawr-rundialog.hpp"
 #include "qucs-altawr-runsettings.hpp"
@@ -79,6 +84,8 @@
 #include <QVBoxLayout>
 #include <atomic>
 #include <memory>
+#include <map>
+#include <set>
 #endif
 #include "components/component.h"
 #include "components/vacomponent.h"
@@ -592,6 +599,8 @@ void QucsApp::initView()
   this->addDockWidget(Qt::LeftDockWidgetArea, altawrProjectDock);
   connect(altawrProjectDock, &AltawrProjectTreeDock::displayRequested,
           this, &QucsApp::altawrOpenProjectDisplay);
+  connect(altawrProjectDock, &AltawrProjectTreeDock::variablesRequested,
+          this, &QucsApp::slotAltawrEditVariables);
 #endif
 
   // ............................................
@@ -1838,6 +1847,15 @@ bool QucsApp::saveFile(QucsDoc *Doc)
   int Result = Doc->save();
   if(Result < 0)  return false;
 
+#if ALTAWR_BRIDGE
+  // The import-editability save path: a sidecar-backed page syncs its
+  // canonical document from the just-saved page text (the .sch itself is
+  // untouched; failures are named journal lines).
+  if(Schematic *AltawrPage = dynamic_cast<Schematic*>(Doc))
+    if(!AltawrPage->getAltawrCanonical().isEmpty())
+      altawrSyncSidecarAfterSave(AltawrPage);
+#endif
+
   // It's assumed that *.sym files contain *only* a symbol
   // definition. We don't want these files to be subject
   // of any activities or "optimizations" which may change
@@ -2610,9 +2628,19 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
 
   // The project tree dock and the restored graph windows go live BEFORE
   // the report box (the patched import's order): the dock mirrors the
-  // canonical "project" member even when it carries no graphs.
-  if(projectPresent)
+  // canonical "project" member even when it carries no graphs. The Global
+  // Equations section (import-editability) lists the canonical variables
+  // and equations; double-clicking it opens the variables editor.
+  if(projectPresent) {
+    // setProject CLEARS the tree, so the Global Equations section goes in
+    // AFTER it (the order here is load-bearing).
     altawrShowProjectTree(project);
+    QList<QPair<QString, QString>> variables, equations;
+    QString rowsError;
+    if(altawrParseVariablesEquations(jsonText, &variables, &equations,
+                                     &rowsError))
+      altawrProjectDock->setGlobalEquations(variables, equations);
+  }
   for(const QString& page : restoredPages) {
     details += tr("restored graph window page: %1.dpl").arg(page) +
                QLatin1Char('\n');
@@ -2635,6 +2663,499 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
   // no AltAWR support compiled in; the action itself is absent
 #endif
 }
+
+// --------------------------------------------------------------
+// The import-editability save path (the owner requirement: an imported
+// project stays EDITABLE, and saving writes BOTH the AltAWR canonical JSON
+// and -- through the worker -- a genuine .emp).
+#if ALTAWR_BRIDGE
+
+// The Ctrl+S hook: the just-saved page text regenerates the canonical
+// sidecar; every other canonical member keeps its exact bytes. The .sch is
+// never touched; every failure is a named journal line.
+void QucsApp::altawrSyncSidecarAfterSave(Schematic* page)
+{
+  const QString schPath = page->getDocName();
+  QString sidecarPath, resolveError;
+  if(!altawrResolveSidecarPath(schPath, page->getAltawrCanonical(),
+                               &sidecarPath, &resolveError)) {
+    altawrJournalMessage(tr("AltAWR save: %1").arg(resolveError));
+    return;
+  }
+  QFile pageFile(schPath);
+  if(!pageFile.open(QIODevice::ReadOnly)) {
+    altawrJournalMessage(tr("AltAWR save: cannot reopen %1: %2")
+                             .arg(schPath, pageFile.errorString()));
+    return;
+  }
+  const QString pageText = QString::fromUtf8(pageFile.readAll());
+  QFile sidecar(sidecarPath);
+  if(!sidecar.open(QIODevice::ReadOnly)) {
+    altawrJournalMessage(tr("AltAWR save: cannot open %1: %2")
+                             .arg(sidecarPath, sidecar.errorString()));
+    return;
+  }
+  const QString sidecarText = QString::fromUtf8(sidecar.readAll());
+
+  QString newText, error;
+  if(!altawrSyncCanonicalFromSchematicText(pageText, sidecarText, &newText,
+                                           &error)) {
+    altawrJournalMessage(tr("AltAWR save: the canonical document was not "
+                            "updated: %1").arg(error));
+    statusBar()->showMessage(tr("AltAWR: canonical not updated (see the "
+                                "journal)"), 10000);
+    return;
+  }
+  QFile out(sidecarPath);
+  if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    altawrJournalMessage(tr("AltAWR save: cannot write %1: %2")
+                             .arg(sidecarPath, out.errorString()));
+    return;
+  }
+  const QByteArray data = newText.toUtf8();
+  if(out.write(data) != data.size()) {
+    altawrJournalMessage(tr("AltAWR save: cannot write %1: %2")
+                             .arg(sidecarPath, out.errorString()));
+    return;
+  }
+  const QString name = QFileInfo(sidecarPath).fileName();
+  altawrJournalMessage(tr("AltAWR save: %1 updated (%2 bytes)")
+                           .arg(name).arg(data.size()));
+  statusBar()->showMessage(tr("AltAWR: %1 updated").arg(name), 10000);
+}
+
+// The canonical text of the current page: a sidecar page syncs (the same
+// merge the Ctrl+S path runs), a native page saves and runs the certified
+// bridge export on the saved file.
+bool QucsApp::altawrCanonicalTextForPage(Schematic* page,
+                                         QString* canonicalText,
+                                         QString* sidecarPath, QString* error)
+{
+  if(!page->getAltawrCanonical().isEmpty()) {
+    const QString schPath = page->getDocName();
+    QString resolved, resolveError;
+    if(!altawrResolveSidecarPath(schPath, page->getAltawrCanonical(),
+                                 &resolved, &resolveError)) {
+      *error = resolveError;
+      return false;
+    }
+    QFile sidecar(resolved);
+    if(!sidecar.open(QIODevice::ReadOnly)) {
+      *error = tr("cannot open %1: %2").arg(resolved, sidecar.errorString());
+      return false;
+    }
+    const QString sidecarText = QString::fromUtf8(sidecar.readAll());
+    QFile pageFile(schPath);
+    if(!pageFile.open(QIODevice::ReadOnly)) {
+      *error = tr("cannot open %1: %2").arg(schPath, pageFile.errorString());
+      return false;
+    }
+    *sidecarPath = resolved;
+    return altawrSyncCanonicalFromSchematicText(
+        QString::fromUtf8(pageFile.readAll()), sidecarText, canonicalText,
+        error);
+  }
+  // A native page: the saved file through the certified bridge export.
+  if(page->save() < 0) {
+    *error = tr("the document cannot be saved");
+    return false;
+  }
+  QTemporaryFile temp;
+  temp.setAutoRemove(true);
+  if(!temp.open()) {
+    *error = tr("cannot create a temporary file: %1").arg(temp.errorString());
+    return false;
+  }
+  const QString tempPath = temp.fileName();
+  temp.close();
+  const QString exportError =
+      altawrBridgeExportCanonicalJson(page->getDocName(), tempPath);
+  if(!exportError.isEmpty()) {
+    *error = exportError;
+    return false;
+  }
+  QFile exported(tempPath);
+  if(!exported.open(QIODevice::ReadOnly)) {
+    *error = tr("cannot read %1: %2").arg(tempPath, exported.errorString());
+    return false;
+  }
+  *canonicalText = QString::fromUtf8(exported.readAll());
+  *sidecarPath = QString();
+  return true;
+}
+
+// Save as -> AltAWR project: the canonical JSON of the current page to a
+// chosen path. The confirmation is the status line, never a modal.
+void QucsApp::slotAltawrSaveCanonicalAs()
+{
+  QucsDoc *Doc = getDoc();
+  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
+  if(!Sch) return;
+  slotHideEdit();
+
+  QString canonicalText, sidecarPath, error;
+  if(!altawrCanonicalTextForPage(Sch, &canonicalText, &sidecarPath, &error)) {
+    altawrJournalMessage(tr("AltAWR save as: %1").arg(error));
+    statusBar()->showMessage(tr("AltAWR: the project was not saved (see the "
+                                "journal)"), 10000);
+    return;
+  }
+  const QFileInfo pageInfo(Sch->getDocName());
+  const QString suggested =
+      pageInfo.completeBaseName() + QStringLiteral(".altawr.json");
+  const QString chosen = QFileDialog::getSaveFileName(
+      this, tr("Save as AltAWR project"),
+      pageInfo.absolutePath() + QDir::separator() + suggested,
+      tr("AltAWR canonical project (*.json)"));
+  if(chosen.isEmpty()) return;
+
+  QFile out(chosen);
+  if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    altawrJournalMessage(tr("AltAWR save as: cannot write %1: %2")
+                             .arg(QDir::toNativeSeparators(chosen),
+                                  out.errorString()));
+    return;
+  }
+  const QByteArray data = canonicalText.toUtf8();
+  if(out.write(data) != data.size()) {
+    altawrJournalMessage(tr("AltAWR save as: cannot write %1: %2")
+                             .arg(QDir::toNativeSeparators(chosen),
+                                  out.errorString()));
+    return;
+  }
+  altawrJournalMessage(tr("AltAWR: the project is saved to %1 (%2 bytes)")
+                           .arg(QDir::toNativeSeparators(chosen))
+                           .arg(data.size()));
+  statusBar()->showMessage(tr("AltAWR: the project is saved to %1")
+                               .arg(QDir::toNativeSeparators(chosen)),
+                           10000);
+}
+
+// Save as -> AWR project (.emp): the canonical through the worker's
+// EMP_EXPORT job. Named journal lines for the steps; ONE clear message
+// when the worker is unreachable; nothing is written on failure.
+void QucsApp::slotAltawrSaveEmpAs()
+{
+  QucsDoc *Doc = getDoc();
+  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
+  if(!Sch) return;
+  slotHideEdit();
+
+  QString canonicalText, sidecarPath, error;
+  if(!altawrCanonicalTextForPage(Sch, &canonicalText, &sidecarPath, &error)) {
+    altawrJournalMessage(tr("AltAWR .emp: %1").arg(error));
+    statusBar()->showMessage(tr("AltAWR: the .emp was not produced (see the "
+                                "journal)"), 10000);
+    return;
+  }
+
+  const QFileInfo pageInfo(Sch->getDocName());
+  AltawrEmpDialog dialog(pageInfo.completeBaseName() +
+                         QStringLiteral(".emp"), this);
+  if(dialog.exec() != QDialog::Accepted) return;
+  const QString endpoint = dialog.endpoint();
+  const QString outputName = dialog.outputName().isEmpty()
+                                 ? pageInfo.completeBaseName() +
+                                       QStringLiteral(".emp")
+                                 : dialog.outputName();
+  if(endpoint.isEmpty()) {
+    // The no-worker branch (acceptance 8.3, P2): one clear message, no
+    // crash, nothing written.
+    const QString message = tr("Экспорт .emp требует AWRDE-воркера. Задайте "
+                               "адрес воркера (host:port) в диалоге — "
+                               "воркер должен быть запущен с "
+                               "--emp-export-cmd (см. "
+                               "tools/emp_export/README-worker.md).");
+    altawrJournalMessage(tr("AltAWR .emp: %1").arg(message));
+    statusBar()->showMessage(message, 15000);
+    return;
+  }
+  _settings::Get().setItem(QStringLiteral("altawrEmpWorkerEndpoint"),
+                           endpoint);
+
+  // The flight on a worker thread (a dead worker takes the connect/recv
+  // timeout); the Cancel closes the interest window: the outcome of a
+  // cancelled flight is discarded (the .emp is never written).
+  auto cancelled = std::make_shared<std::atomic<bool>>(false);
+  struct FlightResult {
+    bool ok = false;
+    QString fileName;
+    QByteArray bytes;
+    QString failure;
+  };
+  auto result = std::make_shared<FlightResult>();
+
+  QProgressDialog* progress =
+      new QProgressDialog(tr("Экспорт через AWRDE-воркер %1...")
+                               .arg(endpoint),
+                          tr("Отмена"), 0, 0, this);
+  progress->setWindowTitle(tr("Save as AWR project (.emp)"));
+  progress->setWindowModality(Qt::WindowModal);
+  progress->setMinimumDuration(0);
+  connect(progress, &QProgressDialog::canceled, this,
+          [cancelled]() { cancelled->store(true); });
+
+  altawrJournalMessage(tr("AltAWR .emp: the canonical (%1 bytes) goes to the "
+                          "worker %2")
+                           .arg(canonicalText.size()).arg(endpoint));
+  QThread* thread = QThread::create([cancelled, result, endpoint,
+                                     canonicalText, outputName]() {
+    Q_UNUSED(outputName);
+    try {
+      altawr::remote::EmpExportClient client(
+          altawr::remote::Endpoint::parse(endpoint.toStdString()));
+      const altawr::remote::EmpExportOutcome outcome =
+          client.run(canonicalText.toStdString(), outputName.toStdString());
+      result->ok = outcome.status == altawr::remote::EmpExportStatus::ok;
+      result->fileName = QString::fromStdString(outcome.file_name);
+      result->bytes = QByteArray(outcome.emp_bytes.data(),
+                                 static_cast<qsizetype>(
+                                     outcome.emp_bytes.size()));
+      result->failure = QString::fromStdString(outcome.error_message);
+    } catch(const std::exception& e) {
+      result->ok = false;
+      result->failure = QString::fromUtf8(e.what());
+    }
+  });
+  connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+  connect(thread, &QThread::finished, this,
+          [this, cancelled, result, progress, outputName, pageInfo]() {
+            progress->reset();
+            progress->deleteLater();
+            if(cancelled->load()) {
+              altawrJournalMessage(tr("AltAWR .emp: canceled; nothing is "
+                                      "written"));
+              return;
+            }
+            if(!result->ok) {
+              // ONE clear Russian message (the journal carries the same).
+              altawrJournalMessage(tr("AltAWR .emp: %1").arg(result->failure));
+              statusBar()->showMessage(
+                  tr("Экспорт .emp не выполнен: %1").arg(result->failure),
+                  15000);
+              return;
+            }
+            const QString target =
+                pageInfo.absolutePath() + QDir::separator() + outputName;
+            QFile out(target);
+            if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+              altawrJournalMessage(tr("AltAWR .emp: cannot write %1: %2")
+                                       .arg(QDir::toNativeSeparators(target),
+                                            out.errorString()));
+              return;
+            }
+            if(out.write(result->bytes) != result->bytes.size()) {
+              altawrJournalMessage(tr("AltAWR .emp: cannot write %1: %2")
+                                       .arg(QDir::toNativeSeparators(target),
+                                            out.errorString()));
+              return;
+            }
+            altawrJournalMessage(
+                tr("AltAWR .emp: the genuine .emp is saved to %1 (%2 bytes, "
+                   "worker file %3)")
+                    .arg(QDir::toNativeSeparators(target))
+                    .arg(result->bytes.size()).arg(result->fileName));
+            statusBar()->showMessage(
+                tr("AltAWR: .emp сохранён: %1")
+                    .arg(QDir::toNativeSeparators(target)), 15000);
+          });
+  thread->start();
+  progress->exec();
+}
+
+// The variables editor Apply: the certified validation + re-resolution,
+// the sidecar write, the page value refresh.
+bool QucsApp::altawrApplyVariablesEditToPage(
+    Schematic* page, const QList<AltawrVariableEdit>& vars,
+    const QList<AltawrVariableEdit>& eqns, QString* newCanonicalText,
+    QString* error)
+{
+  const QString schPath = page->getDocName();
+  QString resolved, resolveError;
+  if(!altawrResolveSidecarPath(schPath, page->getAltawrCanonical(),
+                               &resolved, &resolveError)) {
+    *error = resolveError;
+    return false;
+  }
+  QFile sidecar(resolved);
+  if(!sidecar.open(QIODevice::ReadOnly)) {
+    *error = tr("cannot open %1: %2").arg(resolved, sidecar.errorString());
+    return false;
+  }
+  const QString sidecarText = QString::fromUtf8(sidecar.readAll());
+
+  QString newText, applyError;
+  if(!altawrApplyVariablesEdit(sidecarText, vars, eqns, &newText,
+                               &applyError)) {
+    *error = applyError;
+    return false;
+  }
+  QFile out(resolved);
+  if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    *error = tr("cannot write %1: %2").arg(resolved, out.errorString());
+    return false;
+  }
+  const QByteArray data = newText.toUtf8();
+  if(out.write(data) != data.size()) {
+    *error = tr("cannot write %1: %2").arg(resolved, out.errorString());
+    return false;
+  }
+  *newCanonicalText = newText;
+  altawrRefreshPageValues(page);
+  altawrJournalMessage(tr("AltAWR variables: %1 updated (%2 bytes)")
+                           .arg(QFileInfo(resolved).fileName())
+                           .arg(data.size()));
+  return true;
+}
+
+// The visible dependent values: the expression-driven property texts of the
+// open page follow the canonical display entries (acceptance 10.11).
+void QucsApp::altawrRefreshPageValues(Schematic* page)
+{
+  QString resolved, resolveError;
+  if(!altawrResolveSidecarPath(page->getDocName(), page->getAltawrCanonical(),
+                               &resolved, &resolveError))
+    return;
+  QFile sidecar(resolved);
+  if(!sidecar.open(QIODevice::ReadOnly)) return;
+  const QString jsonText = QString::fromUtf8(sidecar.readAll());
+
+  // id -> (parameter -> display text) of the expression-driven parameters.
+  QJsonParseError parseError;
+  const QJsonDocument document =
+      QJsonDocument::fromJson(jsonText.toUtf8(), &parseError);
+  if(parseError.error != QJsonParseError::NoError || !document.isObject())
+    return;
+  std::map<QString, std::map<QString, QString>> driven; // id -> param -> text
+  const QJsonArray elements = document.object()
+                                  .value(QStringLiteral("circuit"))
+                                  .toObject()
+                                  .value(QStringLiteral("elements"))
+                                  .toArray();
+  for(const QJsonValue& v : elements) {
+    const QJsonObject o = v.toObject();
+    const QString id = o.value(QStringLiteral("id")).toString();
+    std::map<QString, QString> displayOf; // parameter -> display text
+    std::set<QString> drivenNames;
+    for(const QJsonValue& pv : o.value(QStringLiteral("parameters")).toArray()) {
+      const QJsonObject p = pv.toObject();
+      const QJsonObject value = p.value(QStringLiteral("value")).toObject();
+      const QString name = p.value(QStringLiteral("name")).toString();
+      const QString type = value.value(QStringLiteral("type")).toString();
+      if(type == QLatin1String("text")) {
+        displayOf[name] = value.value(QStringLiteral("value")).toString();
+        continue;
+      }
+      const double number = value.value(QStringLiteral("value")).toDouble();
+      const QString unit = value.value(QStringLiteral("unit")).toString();
+      displayOf[name] = QString::number(number, 'g', 15) +
+                        (unit.isEmpty() || unit == QLatin1String("none")
+                             ? QString()
+                             : QLatin1Char(' ') + unit);
+    }
+    for(const QJsonValue& mv :
+        o.value(QStringLiteral("parameter_metadata")).toArray()) {
+      const QJsonObject m = mv.toObject();
+      if(m.value(QStringLiteral("expression")).isUndefined()) continue;
+      const QString name = m.value(QStringLiteral("name")).toString();
+      const QJsonObject display =
+          m.value(QStringLiteral("display")).toObject();
+      const double number =
+          display.value(QStringLiteral("value")).toDouble();
+      const QString unit = display.value(QStringLiteral("unit")).toString();
+      drivenNames.insert(name);
+      displayOf[name] = QString::number(number, 'g', 15) +
+                        (unit.isEmpty() ? QString()
+                                        : QLatin1Char(' ') + unit);
+    }
+    for(const QString& name : drivenNames) {
+      const QString text = displayOf[name];
+      if(!text.isEmpty()) driven[id][name] = text;
+    }
+  }
+  if(driven.empty()) return;
+
+  bool touched = false;
+  for(Component *Comp : *page->a_Components) {
+    const auto elementDriven = driven.find(Comp->Name);
+    if(elementDriven == driven.end()) continue;
+    for(const auto& entry : elementDriven->second) {
+      Property* prop = Comp->getProperty(entry.first);
+      if(prop == nullptr) continue;
+      if(prop->Value != entry.second) {
+        prop->Value = entry.second;
+        touched = true;
+      }
+    }
+  }
+  if(touched) {
+    page->setChanged(true, true);
+    page->viewport()->update();
+  }
+}
+
+// The global variables editor (the project tree's Global Equations node).
+void QucsApp::slotAltawrEditVariables()
+{
+  QucsDoc *Doc = getDoc();
+  Schematic *Sch = dynamic_cast<Schematic*>(Doc);
+  if(!Sch) return;
+  if(Sch->getAltawrCanonical().isEmpty()) {
+    statusBar()->showMessage(tr("AltAWR: the page carries no canonical "
+                                "document"), 10000);
+    return;
+  }
+  QString resolved, resolveError;
+  if(!altawrResolveSidecarPath(Sch->getDocName(), Sch->getAltawrCanonical(),
+                               &resolved, &resolveError)) {
+    altawrJournalMessage(resolveError);
+    return;
+  }
+  QFile sidecar(resolved);
+  if(!sidecar.open(QIODevice::ReadOnly)) {
+    altawrJournalMessage(tr("cannot open %1: %2")
+                             .arg(resolved, sidecar.errorString()));
+    return;
+  }
+  const QString initial = QString::fromUtf8(sidecar.readAll());
+
+  AltawrVariablesDialog* dialog = new AltawrVariablesDialog(this);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->loadFrom(initial, true);
+  connect(dialog, &AltawrVariablesDialog::applyRequested, this,
+          [this, Sch, dialog](const QList<AltawrVariableEdit>& vars,
+                              const QList<AltawrVariableEdit>& eqns) {
+            QString newText, error;
+            if(!altawrApplyVariablesEditToPage(Sch, vars, eqns, &newText,
+                                               &error)) {
+              altawrJournalMessage(tr("AltAWR variables: %1").arg(error));
+              dialog->showError(error);
+              return;
+            }
+            dialog->loadFrom(newText, false);
+          });
+  connect(dialog, &AltawrVariablesDialog::revertRequested, this,
+          [this, Sch, dialog, resolved]() {
+            QFile out(resolved);
+            if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+              dialog->showError(tr("cannot write %1: %2")
+                                    .arg(resolved, out.errorString()));
+              return;
+            }
+            const QByteArray data = dialog->snapshot().toUtf8();
+            if(out.write(data) != data.size()) {
+              dialog->showError(tr("cannot write %1: %2")
+                                    .arg(resolved, out.errorString()));
+              return;
+            }
+            altawrRefreshPageValues(Sch);
+            altawrJournalMessage(tr("AltAWR variables: the snapshot is "
+                                    "restored"));
+            dialog->loadFrom(dialog->snapshot(), false);
+          });
+  dialog->show();
+}
+#endif // ALTAWR_BRIDGE
 
 // --------------------------------------------------------------
 // File -> Run AltAWR optimization / Continue AltAWR optimization

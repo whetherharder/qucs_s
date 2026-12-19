@@ -287,6 +287,9 @@ inline constexpr std::string_view kAwrExprGrammar =
     qucs/qucs-altawr-projecttree.cpp
     qucs/qucs-altawr-resultplot.cpp
     qucs/qucs-altawr-runopt.cpp
+    qucs/qucs-altawr-empdialog.cpp
+    qucs/qucs-altawr-sync.cpp
+    qucs/qucs-altawr-variablesdialog.cpp
     qucs/qucs-altawr-rundialog.cpp
     qucs/qucs-altawr-runsettings.cpp
     "${ALTAWR_CORE_DIR}/src/core/ast.cpp"
@@ -347,6 +350,9 @@ inline constexpr std::string_view kAwrExprGrammar =
     "${ALTAWR_CORE_DIR}/src/remote/protocol.cpp"
     "${ALTAWR_CORE_DIR}/src/remote/circuit_codec.cpp"
     "${ALTAWR_CORE_DIR}/src/remote/remote_backend.cpp"
+    # The import-editability emp-export client (the GUI's Save as -> AWR
+    # project route speaks the worker's EMP_EXPORT job directly).
+    "${ALTAWR_CORE_DIR}/src/remote/emp_export_client.cpp"
   )
   target_include_directories(qucs_altawr_bridge PUBLIC
       "${ALTAWR_CORE_DIR}/src"
@@ -706,6 +712,20 @@ inline constexpr std::string_view kAwrExprGrammar =
   target_link_libraries(altawr_engine_test PRIVATE qucs_altawr_bridge)
   add_test(NAME altawr_engine_test
       COMMAND altawr_engine_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_awrlayout.altawr.json")
+
+  # The import-editability save path (dual save + editing): the certified
+  # symbols travel verbatim, the no-edit save sync is byte-identical, an
+  # edited page syncs with every other canonical member byte-exact, the
+  # annotation moves follow the page, and the variables editor edits/
+  # reverts/broken-expression paths -- all headless.
+  add_executable(altawr_sync_test test/altawr/altawr_sync_test.cpp)
+  target_include_directories(altawr_sync_test
+      PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
+  target_compile_features(altawr_sync_test PUBLIC cxx_std_17)
+  target_link_libraries(altawr_sync_test PRIVATE qucs_altawr_bridge)
+  add_test(NAME altawr_sync_test
+      COMMAND altawr_sync_test
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_awrlayout.altawr.json")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of

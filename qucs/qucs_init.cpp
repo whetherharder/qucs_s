@@ -445,6 +445,44 @@ void QucsApp::initActions() {
       "This is a Save As variant, not a separate export action"));
   connect(fileAltawrSessionExport, &QAction::triggered, this,
           &QucsApp::slotAltawrExportAwrSession);
+
+  // The import-editability dual save (both Save As variants — the owner
+  // rule: export is never a standalone button) and the global variables
+  // editor (the project tree's Global Equations node opens it too).
+  fileAltawrProjectSaveAs =
+      new QAction(tr("AltAWR project (.altawr.json)..."), this);
+  fileAltawrProjectSaveAs->setStatusTip(
+      tr("Saves the canonical AltAWR project of the current page as a "
+         "Save As variant"));
+  fileAltawrProjectSaveAs->setWhatsThis(tr(
+      "Save as -> AltAWR project\n\nWrites the canonical AltAWR JSON of "
+      "the current page (a sidecar page syncs its edits first; a native "
+      "page runs the certified bridge export) to a chosen file"));
+  connect(fileAltawrProjectSaveAs, &QAction::triggered, this,
+          &QucsApp::slotAltawrSaveCanonicalAs);
+  fileAltawrEmpSaveAs =
+      new QAction(tr("AWR project (.emp)..."), this);
+  fileAltawrEmpSaveAs->setStatusTip(
+      tr("Saves the project as a genuine .emp through the AWRDE worker as "
+         "a Save As variant"));
+  fileAltawrEmpSaveAs->setWhatsThis(tr(
+      "Save as -> AWR project (.emp)\n\nSends the canonical AltAWR JSON "
+      "of the current page to the altawr-worker (EMP_EXPORT job); the "
+      "worker host builds the project in AWRDE and answers the genuine "
+      ".emp, which is saved next to the project"));
+  connect(fileAltawrEmpSaveAs, &QAction::triggered, this,
+          &QucsApp::slotAltawrSaveEmpAs);
+  altawrEditVariablesAction =
+      new QAction(tr("Global variables of the project..."), this);
+  altawrEditVariablesAction->setStatusTip(
+      tr("Opens the global variables editor of the canonical project"));
+  altawrEditVariablesAction->setWhatsThis(tr(
+      "AltAWR global variables\n\nEdits the canonical variables and "
+      "equations verbatim; Apply re-resolves the dependent element "
+      "parameters through the certified evaluator; a broken expression is "
+      "a named error and the document stays untouched"));
+  connect(altawrEditVariablesAction, &QAction::triggered, this,
+          &QucsApp::slotAltawrEditVariables);
 #endif
 
   // cursor left/right/up/down to move marker on a graph
@@ -1009,12 +1047,16 @@ void QucsApp::initMenuBar() {
   saveAsMenu->addAction(fileSaveAs);
 #if ALTAWR_BRIDGE
   saveAsMenu->addAction(fileAltawrSessionExport);
+  // The import-editability dual save: canonical JSON + genuine .emp.
+  saveAsMenu->addAction(fileAltawrProjectSaveAs);
+  saveAsMenu->addAction(fileAltawrEmpSaveAs);
 #endif
   fileMenu->addMenu(saveAsMenu);
 #if ALTAWR_BRIDGE
   fileMenu->addAction(fileAltawrExport);
   fileMenu->addAction(fileAltawrImport);
   fileMenu->addAction(fileAltawrImportSchematic);
+  fileMenu->addAction(altawrEditVariablesAction);
   fileMenu->addAction(fileAltawrRun);
   fileMenu->addAction(fileAltawrContinue);
   fileMenu->addAction(fileAltawrResults);

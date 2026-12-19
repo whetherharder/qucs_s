@@ -62,6 +62,8 @@
 #include "tline_4port.h"
 #include "twistedpair.h"
 #include "coaxialline.h"
+#include "coaxi2.h"
+#include "rccoax.h"
 #include "rectline.h"
 #include "circline.h"
 #include "rlcg.h"

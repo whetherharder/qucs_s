@@ -30,6 +30,7 @@
 #include <QDockWidget>
 
 class QTreeWidget;
+class QTreeWidgetItem;
 
 class AltawrProjectTreeDock : public QDockWidget {
   Q_OBJECT
@@ -38,16 +39,27 @@ public:
   explicit AltawrProjectTreeDock(QWidget* parent = nullptr);
 
   // Rebuilds the tree from the parsed canonical project member. An empty
-  // project clears the rows (the dock keeps the section headers).
+  // project clears the rows (the dock keeps the section headers) AND the
+  // Global Equations section.
   void setProject(const AltawrCanonicalProject& project);
+  // Fills the Global Equations section (import-editability): the canonical
+  // variables ("name = value") and equations ("name = expression"), the
+  // AWR global variables of the project. Double-clicking the section (or
+  // any row) asks for the variables editor.
+  void setGlobalEquations(const QList<QPair<QString, QString>>& variables,
+                          const QList<QPair<QString, QString>>& equations);
 
 signals:
   // The user activated a graph row; the argument is the display page base
   // name the graph lives on ("lpf_graphs" for "lpf_graphs#2").
   void displayRequested(const QString& displayBase);
+  // The user activated the Global Equations section (the variables
+  // editor entry point, acceptance 10.10).
+  void variablesRequested();
 
 private:
   QTreeWidget* tree;
+  QTreeWidgetItem* globalEquationsItem = nullptr;
 };
 
 #endif // QUCS_ALTAWR_PROJECTTREE_HPP
