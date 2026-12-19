@@ -1975,8 +1975,9 @@ bool QucsApp::altawrRestoreProjectPages(const QString& schPath,
 // and reloads the pages, so the PROJECT graphs bound to those datasets move
 // during the run — the owner requirement «графики проекта обновляются
 // живьём». The dataset files are the pages' OWN trace bindings
-// ("VSWR1:Filt554Res6sqT_CL" resolves to <page dir>/Filt554Res6sqT_CL.dat,
-// the qucs external-dataset convention), written under the page's own
+// ("Filt554Res6sqT_CL:VSWR1" resolves to <page dir>/Filt554Res6sqT_CL.dat,
+// the qucs external-dataset convention: the part BEFORE the ':' is the
+// dataset), written under the page's own
 // variable names computed from the snapshot curves (altawrLivePageDatasetText
 // — the same queued-snapshot cadence as the live window, GUI thread).
 //
@@ -2005,16 +2006,18 @@ void QucsApp::altawrLiveProjectPageUpdate(const QString& schematicPath,
     if(!pagePath.endsWith(QStringLiteral(".dpl"), Qt::CaseInsensitive))
       continue;
     // The trace expressions of the page's graphs, grouped by their bound
-    // dataset name (the "expression:dataset" spelling; a graph without the
-    // dataset suffix binds the page's own DataSet — not a live target).
+    // dataset name (the qucs "<dataset>:<expression>" spelling — the part
+    // BEFORE the ':' is the <dataset>.dat binding Graph::loadDatFile
+    // resolves; a graph without the colon binds the page's own DataSet —
+    // not a live target).
     QMap<QString, QStringList> datasetTraces;
     for(Diagram* diagram : *page->a_Diagrams) {
       for(Graph* graph : diagram->Graphs) {
         const int separator = graph->Var.indexOf(QLatin1Char(':'));
         if(separator <= 0)
           continue;
-        const QString expression = graph->Var.left(separator).simplified();
-        const QString dataset = graph->Var.mid(separator + 1).simplified();
+        const QString dataset = graph->Var.left(separator).simplified();
+        const QString expression = graph->Var.mid(separator + 1).simplified();
         if(dataset.isEmpty() || expression.isEmpty())
           continue;
         if(!datasetTraces[dataset].contains(expression))
@@ -2091,7 +2094,7 @@ void QucsApp::altawrJournalMessage(const QString& message)
 // in-process (evaluateCanonicalS — no optimizer loop, no netlister, no
 // external process), then the qucs datasets the restored graph windows
 // bind ("<dataset>.dat" next to the page — the W-O restore's
-// "expression:dataset" naming) plus the page's own dataset. The provenance
+// "<dataset>:<expression>" binding) plus the page's own dataset. The provenance
 // (engine + solver + points + wall time) lands on the status line and in
 // the journal. ZERO dialogs by construction: every failure — a
 // missing/corrupt sidecar, an evaluation fail-fast, a dataset write error
@@ -2239,7 +2242,7 @@ void QucsApp::altawrEngineSimulate(Schematic* page)
         const int separator = graph->Var.indexOf(QLatin1Char(':'));
         if(separator <= 0)
           continue;
-        const QString dataset = graph->Var.mid(separator + 1).simplified();
+        const QString dataset = graph->Var.left(separator).simplified();
         if(dataset.isEmpty() || !writtenPaths.contains(dataset))
           continue;
         if(!pageBindings.contains(dataset))

@@ -27,8 +27,8 @@
 //      built page text; opening a page restores it; Save keeps it.
 //   2. the engine dataset targets of a canonical project
 //      (altawrEngineDatasetTargets): the "<dataset>.dat" files the W-O
-//      restored graph windows bind through the "expression:dataset" Var
-//      suffix — the dataset names the engine route writes so curves appear
+//      restored graph windows bind through the qucs
+//      "<dataset>:<expression>" Var syntax — the dataset names the engine route writes so curves appear
 //      on the restored graph pages.
 //   3. the certified single evaluation (altawrEngineEvaluate): the
 //      canonical document at nominal variables over its embedded
@@ -85,7 +85,7 @@ bool altawrResolveSidecarPath(const QString& schPath,
 
 // The engine dataset targets of a canonical project: dataset name -> the
 // unique trace expressions bound to it across the project's graphs (the
-// "expression:dataset" page bindings the W-O restore wrote; expressions
+// "<dataset>:<expression>" page bindings the W-O restore wrote; expressions
 // are normalized to the dataset-variable spelling, spaces removed). An
 // empty project (no graphs) yields an empty map — the engine route then
 // writes the page's own dataset only.

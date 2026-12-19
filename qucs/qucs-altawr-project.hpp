@@ -26,7 +26,8 @@
 //      (altawrGraphsFromDisplayText) and build such a document from a
 //      parsed project (altawrBuildDisplayText) — the display page is the
 //      fork's carrier of named graph windows, one <Dia> per graph, traces
-//      bound to datasets through the qucs "expression:dataset" Var suffix;
+//      bound to datasets through the qucs "<dataset>:<expression>" Var
+//      syntax (the DiagramDialog spelling Graph::loadDatFile resolves);
 //   3. collect the tree of the schematic's project directory
 //      (altawrCollectProject): sorted .sch/.dat enumeration plus the graphs
 //      of every .dpl display page, dataset names referenced by graphs
@@ -119,7 +120,8 @@ bool altawrGraphsFromDisplayText(const QString& displayText,
 // prefix of the parsed project's graphs (the inverse of the naming
 // convention; a name without '#' lands on a display named after the graph
 // itself). *pageNames receives the display base names in the same order
-// (sorted). Every trace carries the "expression:dataset" Var suffix.
+// (sorted). Every trace carries the qucs "<dataset>:<expression>" Var
+// spelling.
 QStringList altawrBuildDisplayTexts(const AltawrCanonicalProject& project,
                                     QStringList* pageNames);
 
