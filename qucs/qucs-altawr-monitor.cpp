@@ -79,6 +79,13 @@ const char* SVariableNames[] = {
 
 bool altawrValidateMonitorSetup(const AltawrMonitorSetup& setup, QString* error)
 {
+  if(setup.enabled && std::isnan(setup.updateSeconds)) {
+    *error = QObject::tr("the live-monitor update interval must be a finite "
+                         "number of seconds (0 or negative disables the "
+                         "time-based publishes)");
+    return false;
+  }
+
   if(!setup.enabled) {
     return true; // a disabled monitor has no constraints
   }
@@ -188,9 +195,24 @@ std::optional<AltawrMonitorSnapshot> AltawrMonitorAccumulator::feed(
       bestSCurves_ = *sCurves;
     }
   }
-  // The throttle: publish exactly at every K-th committed evaluation.
-  if(setup_.everyEvaluations > 0 &&
-     evaluations_ % static_cast<quint64>(setup_.everyEvaluations) == 0) {
+  // The throttle: publish at every K-th committed evaluation OR when the
+  // configured update interval has elapsed since the previous publish,
+  // whichever comes first (the acceptance 6.2/6.3 "updates at the set
+  // frequency": a 1 Hz setting yields ~1 Hz live graphs even between the
+  // K-th evaluation boundaries).
+  bool publish = setup_.everyEvaluations > 0 &&
+                 evaluations_ % static_cast<quint64>(setup_.everyEvaluations) == 0;
+  if(!publish && setup_.updateSeconds > 0.0) {
+    if(!publishClock_.isValid()) {
+      publishClock_.start();
+    }
+    publish = publishClock_.elapsed() >=
+              static_cast<qint64>(setup_.updateSeconds * 1000.0);
+  }
+  if(publish) {
+    if(publishClock_.isValid()) {
+      publishClock_.restart();
+    }
     return currentSnapshot();
   }
   return std::nullopt;

@@ -972,6 +972,7 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     out << "  \"monitoring\": {\"enabled\": "
         << (state.monitor.enabled ? "true" : "false")
         << ", \"every_evaluations\": " << state.monitor.everyEvaluations
+        << ", \"update_seconds\": " << state.monitor.updateSeconds
         << ", \"plot_best_cost\": "
         << (state.monitor.plotBestCost ? "true" : "false")
         << ", \"plot_scatter\": "
@@ -1265,6 +1266,11 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
             "monitoring 'every_evaluations' must be a positive integer");
       }
       settings.monitor.everyEvaluations = static_cast<int>(every);
+      const std::optional<double> updateSeconds =
+          optionalNumber(root, "update_seconds");
+      if(updateSeconds.has_value() && updateSeconds.value() > 0.0) {
+        settings.monitor.updateSeconds = updateSeconds.value();
+      }
       settings.monitor.plotBestCost = optionalBoolean(
           *monitoring, "plot_best_cost", true, "monitoring");
       settings.monitor.plotScatter =

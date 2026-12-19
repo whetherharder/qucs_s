@@ -41,6 +41,7 @@
 #include "qucs-altawr-runsettings.hpp"
 
 #include <QDialog>
+#include <QDoubleSpinBox>
 #include <QList>
 #include <QMap>
 
@@ -231,6 +232,7 @@ class AltawrRunDialog : public QDialog {
   // The live-monitoring section (run-monitor extension; OFF by default).
   QCheckBox* monitorCheck;
   QSpinBox* monitorEverySpin;
+  QDoubleSpinBox* monitorSecondsSpin;
   QCheckBox* monitorBestCheck;
   QCheckBox* monitorScatterCheck;
   QCheckBox* monitorSCheck;

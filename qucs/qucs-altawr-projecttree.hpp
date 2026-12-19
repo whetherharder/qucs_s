@@ -56,6 +56,9 @@ signals:
   // The user activated the Global Equations section (the variables
   // editor entry point, acceptance 10.10).
   void variablesRequested();
+  // The user activated a schematic row (acceptance 2.4/3.6): open the
+  // schematic page of that project schematic.
+  void schematicRequested(const QString& schematicName);
 
 private:
   QTreeWidget* tree;

@@ -27,6 +27,7 @@
 //   si = display * (currentSi / currentDisplay).
 
 #include "qucs-altawr-sync.hpp"
+#include "qucs-altawr-canonical.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -428,7 +429,25 @@ bool altawrSyncCanonicalFromSchematicText(const QString& schText,
   if (!parseCanonical(sidecarText, &base, error)) return false;
   altawr::core::Schematic page;
   try {
-    page = altawr::core::parseQucsSSchematic(schText.toStdString());
+    // The fork-native "Opt" trailing property pairs (R/L/C/MLIN, the
+    // element-level optimization marking) must be stripped before the
+    // certified reader — the same rule the bridge export applies
+    // (altawrCanonicalJsonFromSchematic). The sync path skipped the
+    // strip, so ANY save of a page carrying R/L/C elements failed with
+    // "wrong number of component properties" and the sidecar silently
+    // stayed stale (the acceptance Ctrl+S defect). The extracted marks
+    // live in the element properties of the page text; the sync's
+    // metadata contract (carry-over from the base document) stays
+    // authoritative for parameter_metadata.
+    QString strippedText;
+    QList<AltawrOptMark> marks;
+    QString extractError;
+    if (!altawrExtractOptMarks(schText, &strippedText, &marks,
+                               &extractError)) {
+      *error = extractError;
+      return false;
+    }
+    page = altawr::core::parseQucsSSchematic(strippedText.toStdString());
   } catch (const std::exception& e) {
     *error = QObject::tr("the edited page cannot be re-imported by the "
                          "certified reader: %1")

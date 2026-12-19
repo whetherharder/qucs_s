@@ -372,6 +372,28 @@ bool readCanonicalGrid(const QString& jsonText, double* startHz,
   const QJsonValue grid =
       analysis.toObject().value(QLatin1String("frequency_grid"));
   const QJsonObject gridObject = grid.toObject();
+  // The explicit sweep list (VM export DECISIONS 2026-12-19 #5): the value
+  // list IS the project sweep (the acceptance full fixture carries it).
+  // The dialog fields show first/last/count; an unchanged run keeps the
+  // document bytes untouched (the identity short-circuit in
+  // overrideCanonicalGrid compares exactly these three numbers), so the
+  // certified sweep list survives the run.
+  const QJsonValue values = gridObject.value(QLatin1String("values_hz"));
+  if (gridObject.value(QLatin1String("type")).toString() ==
+          QLatin1String("explicit") &&
+      values.isArray()) {
+    const QJsonArray list = values.toArray();
+    if (list.isEmpty() || !list.first().isDouble() || !list.last().isDouble()) {
+      *error = QStringLiteral(
+          "the exported canonical JSON carries an empty explicit "
+          "frequency grid");
+      return false;
+    }
+    *startHz = list.first().toDouble();
+    *stopHz = list.last().toDouble();
+    *points = static_cast<quint64>(list.size());
+    return true;
+  }
   const QJsonValue start = gridObject.value(QLatin1String("start_hz"));
   const QJsonValue stop = gridObject.value(QLatin1String("stop_hz"));
   const QJsonValue pointsValue = gridObject.value(QLatin1String("points"));
@@ -1642,7 +1664,16 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
     // run's engine) — negligible at the publish cadence. Serial paths
     // keep the free in-feed curves bit-identically (this branch never
     // fires when the feed carries the engine result).
-    constexpr qint64 MinReevalSeconds = 2;
+    // The re-evaluation cadence follows the monitor's update interval (the
+    // acceptance 6.3: the project graphs refresh at the SET rate — a 1 Hz
+    // interval refreshes the best point's S ~1 Hz). The floor keeps the
+    // cost bounded; the evals-only legacy default stays 2 s.
+    const qint64 MinReevalSeconds =
+        request.monitor.updateSeconds > 0.0
+            ? qBound<qint64>(1,
+                             static_cast<qint64>(request.monitor.updateSeconds),
+                             static_cast<qint64>(3600))
+            : 2;
     QElapsedTimer reevalClock;
     reevalClock.invalidate();
     quint64 lastReevalBestIndex = 0;

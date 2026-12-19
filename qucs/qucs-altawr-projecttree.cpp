@@ -50,6 +50,16 @@ AltawrProjectTreeDock::AltawrProjectTreeDock(QWidget* parent)
               emit variablesRequested();
               return;
             }
+            // A schematic row asks for the SCHEMATIC page (the acceptance
+            // 2.4/3.6 flow "open the main schematic from the tree"); the
+            // page may carry the sidecar under a derived name (the import
+            // names the page after the input file), so the resolution of
+            // the name to a page is the main window's job.
+            if(item->data(0, Qt::UserRole + 1).toString() ==
+               QStringLiteral("schematic")) {
+              emit schematicRequested(item->text(0));
+              return;
+            }
             const QString displayBase =
                 item->data(0, Qt::UserRole).toString();
             if(!displayBase.isEmpty())
@@ -100,6 +110,11 @@ void AltawrProjectTreeDock::setProject(const AltawrCanonicalProject& project)
     row->setText(0, item.name);
     row->setText(1, tr("schematic"));
     row->setText(2, item.file);
+    // The schematic-page marker: activation opens the SCHEMATIC page
+    // (UserRole+1 distinguishes it from the graph rows' display base in
+    // UserRole).
+    row->setData(0, Qt::UserRole + 1, QStringLiteral("schematic"));
+    row->setData(0, Qt::UserRole, item.file);
   }
 
   auto *datasets = new QTreeWidgetItem(tree);

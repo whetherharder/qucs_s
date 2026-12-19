@@ -241,6 +241,17 @@ bool Graph::load(const QString& _s)
 
   Var = s.section('"',1,1);  // Var
 
+  // The AWR-transcribed graphs bind dataset:variable trace names that
+  // carry SPACES ("Filt100 Res2sqT:VSWR(1)" — the AWR dataset names are
+  // free-form). The tail fields after the quoted name must be split
+  // against the text AFTER the closing quote, not against the whole
+  // line: the naive section(' ',N,N) consumed the name's spaces and the
+  // color field parse failed, i.e. every page whose traces referenced a
+  // space-named dataset failed to load with "Wrong 'diagram' line
+  // format!". Rewrite `s` to the post-name tail so the sections below
+  // index the tail exactly like the native writer's unquoted layout.
+  s = QLatin1Char(' ') + s.section('"', 2);
+
   QString n;
   n  = s.section(' ',1,1);    // Color
   Color = misc::ColorFromString(n);
