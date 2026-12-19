@@ -50,8 +50,21 @@ public:
    * \brief cppOutput holds the make output of running a C++ compiler
    */
   QPlainTextEdit *cppOutput;
+  /*!
+   * \brief altawrOutput holds the AltAWR journal (the named engine /
+   * import messages; the never-modal error surface of the AltAWR routes)
+   */
+  QPlainTextEdit *altawrOutput;
 
   void reset();
+
+  /*!
+   * \brief altawrMessage appends a timestamped named message to the AltAWR
+   * journal tab and makes it visible (show + raise). The journal is the
+   * message log of the AltAWR routes: errors surface here, never as
+   * modal dialogs.
+   */
+  void altawrMessage(const QString& text);
 
 
 private slots:

@@ -26,9 +26,9 @@
 // - Graph names use the fork convention "<display-base>#<1-based index>",
 //   so restoring regroups by the '#' prefix and re-exporting synthesizes
 //   the same names.
-// - Trace expressions carry the qucs "expression:dataset" Var suffix on
-//   the restored pages; the parse direction strips the suffix back into
-//   the (expression, dataset) pair. A Var without the suffix binds to the
+// - Trace bindings carry the qucs "<dataset>:<expression>" Var syntax on
+//   the restored pages; the parse direction strips the prefix back into
+//   the (expression, dataset) pair. A Var without the colon binds to the
 //   display page's default dataset (its base name, exactly the
 //   Schematic::setName rule a_DataSet = base + ".dat").
 
@@ -109,15 +109,17 @@ bool axisAllowed(const QString& graphType, const QString& axisName) {
 }
 
 // Splits a qucs graph Var into the (expression, dataset name) pair: the
-// "expression:dataset" suffix binds the trace to <dataset>.dat (exactly
-// what Graph::loadDatFile resolves); without the suffix the display
-// page's default dataset is the binding.
+// qucs dataset-binding syntax is "<dataset>:<expression>" (the
+// DiagramDialog writes ChooseData->currentText() + ':' + varName, and
+// Graph::loadDatFile resolves exactly that — the part BEFORE the ':' is
+// the <dataset>.dat file, the part after it the variable); without the
+// suffix the display page's default dataset is the binding.
 void splitVar(const QString& var, const QString& defaultDatasetName,
               QString* expression, QString* dataset) {
   const int position = var.indexOf(QLatin1Char(':'));
   if (position > 0) {
-    *expression = var.left(position);
-    *dataset = var.mid(position + 1);
+    *dataset = var.left(position);
+    *expression = var.mid(position + 1);
   } else {
     *expression = var;
     *dataset = defaultDatasetName;
@@ -126,7 +128,7 @@ void splitVar(const QString& var, const QString& defaultDatasetName,
 
 QString joinVar(const AltawrGraphTrace& trace) {
   if (trace.dataset.isEmpty()) return trace.expression;
-  return trace.expression + QLatin1Char(':') + trace.dataset;
+  return trace.dataset + QLatin1Char(':') + trace.expression;
 }
 
 // ---- canonical JSON reading (the "project" member) -----------------------

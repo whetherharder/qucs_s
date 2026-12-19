@@ -277,6 +277,7 @@ inline constexpr std::string_view kAwrExprGrammar =
   add_library(qucs_altawr_bridge STATIC
     qucs/qucs-altawr-bridge.cpp
     qucs/qucs-altawr-canonical.cpp
+    qucs/qucs-altawr-engine.cpp
     qucs/qucs-altawr-export.cpp
     qucs/qucs-altawr-goalvis.cpp
     qucs/qucs-altawr-layout.cpp
@@ -690,6 +691,22 @@ inline constexpr std::string_view kAwrExprGrammar =
       COMMAND altawr_layout_test
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_coaxi2.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_mean.altawr.json")
+
+  # The AltAWR engine as the GUI simulator (the sidecar-backed Simulate
+  # route): the sidecar property round trip (inject/parse/resolve with the
+  # named fail-fasts), the W-O dataset targets of the canonical project,
+  # the certified single evaluation of the real Filt6resT2 document (22
+  # rccoax + 13 coaxi2, 241-point grid) with the provenance line and the
+  # sub-5-second budget, the qucs dataset text of the restored graph
+  # bindings, and the missing/corrupt sidecar error paths — all headless.
+  add_executable(altawr_engine_test test/altawr/altawr_engine_test.cpp)
+  target_include_directories(altawr_engine_test
+      PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
+  target_compile_features(altawr_engine_test PUBLIC cxx_std_17)
+  target_link_libraries(altawr_engine_test PRIVATE qucs_altawr_bridge)
+  add_test(NAME altawr_engine_test
+      COMMAND altawr_engine_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_awrlayout.altawr.json")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of
   # Opt-marked schematics is consumed by the real altawr core canonical JSON

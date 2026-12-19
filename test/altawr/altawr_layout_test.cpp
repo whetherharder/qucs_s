@@ -682,9 +682,11 @@ int main(int argc, char* argv[])
       for(const QString& line : text.split(QLatin1Char('\n')))
         if(line.trimmed().startsWith(QLatin1String("<\""))) hasTrace = true;
       if(hasFrame && hasPlaceholder && !hasTrace) ++emptyFramePages;
+      // The qucs dataset-binding spelling "<dataset>:<expression>" (the
+      // DiagramDialog order Graph::loadDatFile resolves).
       if(hasTrace && text.contains(
-                         QLatin1String("<\"VSWR1:Filt554Res6sqT_CL")) &&
-         text.contains(QLatin1String("dB21:Filt554Res6sqT_CL_AWR_nominal")))
+                         QLatin1String("<\"Filt554Res6sqT_CL:VSWR1")) &&
+         text.contains(QLatin1String("Filt554Res6sqT_CL_AWR_nominal:dB21")))
         populatedPage = true;
     }
     checkEqInt(static_cast<long long>(emptyFramePages), 7,
