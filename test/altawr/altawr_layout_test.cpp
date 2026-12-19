@@ -25,6 +25,7 @@
 
 #include "qucs-altawr-bridge.hpp"
 #include "qucs-altawr-layout.hpp"
+#include "qucs-altawr-project.hpp"
 
 #include <core/canonical_json_importer.hpp>
 #include <core/circuit.hpp>
@@ -73,6 +74,43 @@ std::string slurp(const QString& path)
   const QByteArray all = file.readAll();
   return std::string(all.constData(), static_cast<std::size_t>(all.size()));
 }
+
+// The <Text> painting lines of the built page (the Paintings section
+// records, verbatim from the file text).
+QStringList textPaintings(const QString& schText)
+{
+  QStringList out;
+  bool inPaintings = false;
+  const QStringList lines = schText.split(QLatin1Char('\n'));
+  for(const QString& raw : lines) {
+    const QString line = raw.trimmed();
+    if(line == QLatin1String("<Paintings>")) { inPaintings = true; continue; }
+    if(line == QLatin1String("</Paintings>")) { inPaintings = false; continue; }
+    if(inPaintings && line.startsWith(QLatin1String("<Text")))
+      out << line;
+  }
+  return out;
+}
+
+// A minimal canonical document template with room for the display members
+// under test (variables/equations/annotations are optional top-level and
+// presentation members; the circuit stays empty).
+QString displayDocJson(const QString& variables, const QString& equations,
+                       const QString& annotations)
+{
+  QString json = QStringLiteral(R"({
+  "type": "schematic",
+  "circuit": {"elements": [], "ports": [], "external_ports": []},
+  "analysis": {"frequency_grid": {"type": "linear", "start_hz": 1000000,
+                                  "stop_hz": 2000000, "points": 11}},
+  "variables": %1,
+  "equations": %2,
+  "presentation": {"components": [], "wires": [], "annotations": %3}
+})")
+                      .arg(variables, equations, annotations);
+  return json;
+}
+
 
 // ---- .sch text parsing (independent of the module under test) ------------
 
@@ -476,6 +514,189 @@ int main(int argc, char* argv[])
     check(error.contains(QStringLiteral("mystery")),
           "the unknown-kind error names the kind");
   }
+
+  // --- 4. the display members: annotations round trip + fallback block ------
+  {
+    // 4a. annotations present: verbatim <Text> paintings at the canonical
+    //     coordinates, the multi-line text with the qucs "\n" escape.
+    const QString jsonText = displayDocJson(
+        QStringLiteral("[{\"name\":\"Vm\",\"value\":{\"type\":\"real\","
+                       "\"unit\":\"none\",\"value\":6}}]"),
+        QStringLiteral("[{\"name\":\"L0\",\"expression\":\"{1000*75/F0}\"}]"),
+        QStringLiteral("[{\"id\":\"eq1\",\"x\":100,\"y\":200,\"text\":"
+                       "\"line1\\nline2\",\"kind\":\"equation\"},"
+                       "{\"id\":\"t1\",\"x\":300,\"y\":400,\"text\":"
+                       "\"plain note\"}]"));
+    QString schText, error;
+    AltawrLayoutReport report;
+    check(altawrBuildCanonicalSchematicText(jsonText, &schText, &report,
+                                            &error),
+          "the annotated display document builds");
+    check(error.isEmpty(), "the annotated display document names no error");
+    const QStringList paintings = textPaintings(schText);
+    checkEqInt(static_cast<long long>(paintings.size()), 3,
+               "two annotations + the heading on the page");
+    check(paintings.contains(QStringLiteral(
+              "<Text 100 200 12 #000000 0 \"line1\\nline2\">")),
+          "the equation annotation paints verbatim at (100,200) with the "
+          "multi-line escape");
+    check(paintings.contains(QStringLiteral(
+              "<Text 300 400 12 #000000 0 \"plain note\">")),
+          "the text annotation paints verbatim at (300,400)");
+    bool hasFallback = false;
+    for(const QString& line : paintings)
+      if(line.contains(QStringLiteral("AWR equations"))) hasFallback = true;
+    check(!hasFallback,
+          "annotations present: no combined fallback block is emitted");
+
+    // 4b. no annotations: ONE combined block below the heading, one line
+    //     per variable/equation.
+    const QString fallbackJson = displayDocJson(
+        QStringLiteral("[{\"name\":\"Vm\",\"value\":{\"type\":\"real\","
+                       "\"unit\":\"none\",\"value\":6}}]"),
+        QStringLiteral("[{\"name\":\"L0\",\"expression\":\"{1000*75/F0}\"}]"),
+        QStringLiteral("[]"));
+    error = QString();
+    check(altawrBuildCanonicalSchematicText(fallbackJson, &schText, &report,
+                                            &error),
+          "the fallback display document builds");
+    const QStringList fallbackPaintings = textPaintings(schText);
+    bool blockFound = false;
+    for(const QString& line : fallbackPaintings) {
+      if(line.contains(QStringLiteral(
+             "AWR equations (1 vars, 1 eqns)"))) {
+        check(line.contains(QStringLiteral("Vm = 6")),
+              "the fallback block lists the variable");
+        check(line.contains(QStringLiteral("L0 = {1000*75/F0}")),
+              "the fallback block lists the equation");
+        blockFound = true;
+      }
+    }
+    check(blockFound,
+          "annotations absent: the combined AWR equations block is emitted");
+
+    // 4c. named fail-fasts of the display members. member: 0 = the
+    //     presentation.annotations argument, 1 = variables, 2 = equations.
+    struct FailCase {
+      const char* json;
+      const char* needle;
+      const char* what;
+      int member;
+    };
+    const FailCase failCases[] = {
+        {"[{\"id\":\"\",\"x\":1,\"y\":2,\"text\":\"t\"}]",
+         "non-empty string", "an empty annotation id fails fast", 0},
+        {"[{\"id\":\"a\",\"x\":1,\"y\":2,\"text\":\"\"}]",
+         "non-empty string", "an empty annotation text fails fast", 0},
+        {"[{\"id\":\"a\",\"x\":1.5,\"y\":2,\"text\":\"t\"}]",
+         "must be an int32", "a fractional annotation x fails fast", 0},
+        {"[{\"id\":\"a\",\"x\":1,\"y\":\"2\",\"text\":\"t\"}]",
+         "must be a number", "a string annotation y fails fast", 0},
+        {"[{\"id\":\"a\",\"x\":1,\"y\":2,\"text\":\"t\","
+         "\"kind\":\"margin\"}]",
+         "margin", "an unknown annotation kind fails fast by name", 0},
+        {"[{\"name\":\"\",\"value\":{\"type\":\"real\",\"unit\":\"none\","
+         "\"value\":1}}]",
+         "non-empty string", "an empty variable name fails fast", 1},
+        {"[{\"name\":\"V\",\"value\":{\"type\":\"mystery\",\"value\":1}}]",
+         "mystery", "an unsupported variable value type fails fast", 1},
+        {"[{\"name\":\"V\",\"value\":{\"type\":\"real\",\"unit\":\"none\","
+         "\"value\":1}},{\"name\":\"V\",\"value\":{\"type\":\"real\","
+         "\"unit\":\"none\",\"value\":2}}]",
+         "duplicate variable name", "a duplicate variable name fails fast",
+         1},
+        {"[{\"name\":\"E\",\"expression\":\"\"}]",
+         "non-empty string", "an empty equation expression fails fast", 2}};
+    for(const FailCase& failCase : failCases) {
+      const QString broken = QString::fromUtf8(failCase.json);
+      const QString annotations = failCase.member == 0
+                                      ? broken
+                                      : QStringLiteral("[]");
+      const QString variables = failCase.member == 1
+                                    ? broken
+                                    : QStringLiteral("[]");
+      const QString equations = failCase.member == 2
+                                    ? broken
+                                    : QStringLiteral("[]");
+      QString badError;
+      QString badText;
+      AltawrLayoutReport badReport;
+      const bool ok = altawrBuildCanonicalSchematicText(
+          displayDocJson(variables, equations, annotations), &badText,
+          &badReport, &badError);
+      check(!ok, std::string(failCase.what) + " (build fails)");
+      check(badError.contains(QString::fromUtf8(failCase.needle)),
+            std::string(failCase.what) + " (named error)");
+    }
+  }
+
+  // --- 5. the project tree of the fixture (the wiring's unit-testable part)
+  {
+    const QString jsonText =
+        QString::fromStdString(slurp(filterJsonPath));
+    AltawrCanonicalProject project;
+    bool present = false;
+    QString projectError;
+    check(altawrParseCanonicalProject(jsonText, &project, &present,
+                                      &projectError) && present,
+          "the Filt6resT2 document carries a canonical project member");
+    checkEqInt(static_cast<long long>(project.schematics.size()), 7,
+               "the project tree names 7 schematics");
+    checkEqInt(static_cast<long long>(project.datasets.size()), 4,
+               "the project tree names 4 datasets");
+    checkEqInt(static_cast<long long>(project.graphs.size()), 9,
+               "the project tree names 9 graphs");
+    int emptyGraphs = 0, boundGraphs = 0;
+    for(const AltawrNamedGraph& graph : project.graphs) {
+      check(!graph.dataset.isEmpty(),
+            "the graph '" + graph.name.toStdString() +
+                "' stays bound to its dataset");
+      if(graph.axes.isEmpty() && graph.traces.isEmpty())
+        ++emptyGraphs;
+      else
+        ++boundGraphs;
+    }
+    checkEqInt(static_cast<long long>(emptyGraphs), 7,
+               "the empty graphs restore with empty axes/traces "
+               "(schema-compatible with the AWR export)");
+    checkEqInt(static_cast<long long>(boundGraphs), 2,
+               "the populated graph keeps its axes and traces");
+
+    // The display pages: 8 distinct '#' prefixes; the empty graphs become
+    // typed diagram frames with auto-scale placeholders and no traces,
+    // the populated page keeps its "expression:dataset" bindings.
+    QStringList pageNames;
+    const QStringList texts = altawrBuildDisplayTexts(project, &pageNames);
+    checkEqInt(static_cast<long long>(texts.size()), 8,
+               "the graphs regroup into 8 display pages");
+    checkEqInt(static_cast<long long>(pageNames.size()), 8,
+               "the page names travel with the texts");
+    int emptyFramePages = 0;
+    bool populatedPage = false;
+    for(const QString& text : texts) {
+      const bool hasFrame =
+          text.contains(QLatin1String("<Rect")) ||
+          text.contains(QLatin1String("<Smith"));
+      const bool hasPlaceholder = text.contains(QLatin1String(" 1 0 0 0"));
+      bool hasTrace = false;
+      for(const QString& line : text.split(QLatin1Char('\n')))
+        if(line.trimmed().startsWith(QLatin1String("<\""))) hasTrace = true;
+      if(hasFrame && hasPlaceholder && !hasTrace) ++emptyFramePages;
+      if(hasTrace && text.contains(
+                         QLatin1String("<\"VSWR1:Filt554Res6sqT_CL")) &&
+         text.contains(QLatin1String("dB21:Filt554Res6sqT_CL_AWR_nominal")))
+        populatedPage = true;
+    }
+    checkEqInt(static_cast<long long>(emptyFramePages), 7,
+               "every empty graph renders a named empty plot frame (no "
+               "crash surface, the plot frame and legend stay)");
+    check(populatedPage,
+          "the populated page keeps its named trace bindings");
+  }
+
+  // --- 6. the auto-fit policy of the imported pages -------------------------
+  check(altawrImportAutoFitDefault(),
+        "the imported pages default to the fit-to-window auto-fit");
 
   std::printf("altawr_layout_test: %d checks, %d failures\n", checks,
               failures);

@@ -485,6 +485,7 @@ public:
       *editRotate, *editMirror, *editMirrorY, *editPaste, *select, *editStretch,
       *editMove, *editActivate, *wire, *editDelete, *setMarker,
       *setDiagramLimits, *resetDiagramLimits, *showGrid, *onGrid, *moveText,
+      *viewFitToWindow, // View -> Fit to window (current document); the AltAWR import pages default on
       *helpIndex, *helpGetStart, *callEditor, *callFilter, *callLine,
       *callActiveFilter, *showMsg, *showNet, *alignTop, *alignBottom,
       *alignLeft, *alignRight, *distrHor, *distrVert, *selectAll, *callMatch,
@@ -522,6 +523,7 @@ public slots:
   void slotSetDiagramLimits(bool);
   void slotResetDiagramLimits();
   void slotShowGrid();     // turn the grid on or off
+  void slotViewFitToWindow(); // toggle the auto-fit for the current document
   void slotOnGrid(bool);   // set selected elements on grid
   void slotMoveText(bool); // move property text of components
   void slotZoomIn(bool);

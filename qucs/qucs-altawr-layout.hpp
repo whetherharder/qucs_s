@@ -75,4 +75,11 @@ bool altawrBuildCanonicalSchematicText(const QString& jsonText,
                                        AltawrLayoutReport* report,
                                        QString* error);
 
+// The zoom policy of a freshly imported canonical page: the page fits the
+// window on open and follows the window size (the Schematic auto-fit flag
+// is set by the import slot; a manual wheel zoom suspends it until the
+// View -> Fit to window toggle re-enables it). The named constant keeps
+// the policy pinned by the headless altawr_layout_test.
+constexpr bool altawrImportAutoFitDefault() { return true; }
+
 #endif // QUCS_ALTAWR_LAYOUT_HPP

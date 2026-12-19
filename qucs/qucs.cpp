@@ -43,6 +43,8 @@
 #include <QSettings>
 #include <QVariant>
 #include <QDebug>
+#include <QPointer>
+#include <QTimer>
 
 #include "main.h"
 #include "qucs.h"
@@ -2293,6 +2295,17 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
   }
   const QString jsonText = QString::fromUtf8(file.readAll());
 
+  // The canonical project member (W-O): parsed up front like the patched
+  // import does — a malformed member aborts before anything is written.
+  AltawrCanonicalProject project;
+  bool projectPresent = false;
+  QString projectParseError;
+  if(!altawrParseCanonicalProject(jsonText, &project, &projectPresent,
+                                  &projectParseError)) {
+    QMessageBox::warning(this, title, projectParseError);
+    return;
+  }
+
   QString schText;
   AltawrLayoutReport report;
   QString error;
@@ -2324,6 +2337,7 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
                                       out.errorString()));
     return;
   }
+  out.close(); // the page is read back below; the write must be complete
 
   // Open the built page in a new tab (the gotoPage open pattern).
   const int previous = DocumentTab->currentIndex();
@@ -2340,6 +2354,34 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
     return;
   }
   d->setChanged(false, false);
+
+  // The UX parity of the readable import: the fresh page is a canonical
+  // AltAWR page (the certified evaluation stays on the AltAWR engine
+  // route) and fits the window on open — the auto-fit is armed BEFORE the
+  // tab realizes, so the first resize event refits against the real
+  // viewport (load() already ran showAll() against the default tiny one);
+  // the queued refit covers the no-resize corner case.
+  d->setIsAltawrImported(true);
+  d->setAutoFitView(altawrImportAutoFitDefault());
+  QPointer<Schematic> fitPage = d;
+  QTimer::singleShot(0, this, [fitPage]() {
+    if(fitPage && fitPage->getAutoFitView())
+      fitPage->showAll();
+  });
+
+  // W-O wiring (the patched import's parity): the canonical project member
+  // restores the named graph windows (one Data Display page per '#' name
+  // prefix; graphs with empty axes/traces restore as their named empty
+  // frames) and populates the project tree dock.
+  QStringList restoredPages;
+  if(projectPresent && !project.graphs.isEmpty()) {
+    QString restoreError;
+    if(!altawrRestoreProjectPages(schPath, project, &restoredPages,
+                                  &restoreError)) {
+      QMessageBox::warning(this, title, restoreError);
+      return;
+    }
+  }
 
   // The import report (the details carry the placeholder/skip lists).
   const QString route = report.layoutFromCanonical
@@ -2365,6 +2407,17 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
                QLatin1Char('\n');
   for(const QString& line : report.skipped)
     details += line + QLatin1Char('\n');
+
+  // The project tree dock and the restored graph windows go live BEFORE
+  // the report box (the patched import's order): the dock mirrors the
+  // canonical "project" member even when it carries no graphs.
+  if(projectPresent)
+    altawrShowProjectTree(project);
+  for(const QString& page : restoredPages) {
+    details += tr("restored graph window page: %1.dpl").arg(page) +
+               QLatin1Char('\n');
+    slotChangePage(schPath, page + QStringLiteral(".dpl"));
+  }
 
   QMessageBox box(QMessageBox::Information, title,
                   tr("Built %1\n\nRoute: %2")
@@ -3500,6 +3553,7 @@ void QucsApp::slotChangeView()
     // update menu entries, etc. if necessary
     magAll->setDisabled(true);
     magSel->setDisabled(true);
+    viewFitToWindow->setDisabled(true);
     if(cursorLeft->isEnabled())
       switchSchematicDoc (false);
   }
@@ -3509,6 +3563,7 @@ void QucsApp::slotChangeView()
     Doc = (QucsDoc*)d;
     magAll->setDisabled(false);
     magSel->setDisabled(false);
+    viewFitToWindow->setDisabled(false);
     // already in schematic?
     if(cursorLeft->isEnabled()) {
       // which mode: schematic or symbol editor ?
@@ -3521,6 +3576,8 @@ void QucsApp::slotChangeView()
     }
 
     showGrid->setChecked(d->getGridOn());
+    // the auto-fit toggle mirrors the current page's fit-to-window policy
+    viewFitToWindow->setChecked(d->getAutoFitView());
   }
 
   Doc->becomeCurrent(true);
@@ -3960,6 +4017,27 @@ void QucsApp::slotSimulate(QWidget *w)
                                        "for digital schematic!"));
           return;
       }
+  }
+
+  // The AltAWR import guard (the UX parity): the readable-import pages
+  // carry models qucsator/SPICE do not define (the rccoax SPfile
+  // placeholders, the negative-length COAX) — their certified evaluation
+  // runs on the AltAWR engine through the canonical document. Keep the
+  // page out of the netlisters with one named dialog instead of the SPICE
+  // netlist error.
+  Schematic* altawrPage = dynamic_cast<Schematic*>(w);
+  if (altawrPage != nullptr && altawrPage->getIsAltawrImported()) {
+      QString message = tr(
+          "Сертифицированное вычисление этой страницы выполняется движком "
+          "AltAWR через canonical-документ.\n\n"
+          "Модели импортированной страницы (RCCOAX/COAXI2) для qucsator/SPICE "
+          "не определены — обычная симуляция здесь не запускается.");
+      if (fileAltawrRun != nullptr) // the Run action only exists in ALTAWR builds
+          message += QLatin1Char('\n') + tr(
+              "Используйте AltAWR-движок: меню Файл → «Run AltAWR "
+              "optimization...».");
+      QMessageBox::information(this, tr("AltAWR canonical import"), message);
+      return;
   }
 
   if (QucsSettings.DefaultSimulator!=spicecompat::simQucsator && !isDigital) {

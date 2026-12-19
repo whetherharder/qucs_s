@@ -893,6 +893,21 @@ void QucsApp::initActions() {
       "Show / Hide Grid\n\nShow or hide the grid for the current document."));
   connect(showGrid, SIGNAL(triggered()), SLOT(slotShowGrid()));
 
+  // The fit-to-window auto-fit (the AltAWR import UX parity): the readable
+  // import pages carry it ON by default (the page fits the window on open
+  // and rescales on resize); this toggle arms or disarms it for the current
+  // document. A manual wheel zoom disarms it until re-enabled here.
+  viewFitToWindow = new QAction(tr("Fit to window (current document)"), this);
+  viewFitToWindow->setCheckable(true);
+  viewFitToWindow->setStatusTip(
+      tr("Rescales the current document to follow the window size"));
+  viewFitToWindow->setWhatsThis(tr(
+      "Fit to window\n\nKeeps the whole schematic fitted into the window: "
+      "the view rescales on every window resize. The AltAWR canonical "
+      "import pages carry it by default; a manual zoom suspends it until "
+      "re-enabled here."));
+  connect(viewFitToWindow, SIGNAL(triggered()), SLOT(slotViewFitToWindow()));
+
   showMsg = new QAction(tr("Show Last Messages"), this);
   showMsg->setShortcut(Qt::Key_F5);
   showMsg->setStatusTip(tr("Shows last simulation messages"));
@@ -1138,6 +1153,7 @@ void QucsApp::initMenuBar() {
   viewMenu->addAction(setDiagramLimits);
   viewMenu->addSeparator();
   viewMenu->addAction(showGrid);
+  viewMenu->addAction(viewFitToWindow);
   viewMenu->addSeparator();
   // viewMenu->setCheckable(true);
   viewMenu->addAction(viewBrowseDock);
