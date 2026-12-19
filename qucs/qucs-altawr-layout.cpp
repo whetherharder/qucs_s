@@ -120,11 +120,202 @@ struct CanonicalDoc
   QList<Component> components;
   struct Wire { int x1 = 0, y1 = 0, x2 = 0, y2 = 0; };
   QList<Wire> wires;
+  // presentation.annotations (the AWR equation/text blocks; coordinates
+  // are already Qucs-S canvas px): emitted verbatim as <Text> paintings.
+  struct Annotation
+  {
+    QString id;
+    int x = 0, y = 0;
+    QString text;
+    QString kind = QStringLiteral("text");
+  };
+  QList<Annotation> annotations;
+  // The top-level VAR/EQN members (the altawr core additive schema):
+  // display-only text on the page, the semantics stay on the canonical
+  // route (name -> display value text / expression).
+  QList<QPair<QString, QString>> variables;
+  QList<QPair<QString, QString>> equations;
 
   int pinCount(const QString& elementId) const {
     return std::max(1, static_cast<int>(pins.value(elementId).size()));
   }
 };
+
+// ---- the VAR/EQN/annotation members (named fail-fast parsing) ------------
+
+bool requireNonEmptyString(const QJsonObject& object, const QString& key,
+                           const QString& context, QString* out,
+                           QString* error) {
+  const QJsonValue value = object.value(key);
+  if(!value.isString() || value.toString().isEmpty()) {
+    *error = QObject::tr("%1: field '%2' must be a non-empty string")
+                 .arg(context, key);
+    return false;
+  }
+  *out = value.toString();
+  return true;
+}
+
+bool requireInt32(const QJsonObject& object, const QString& key,
+                  const QString& context, int* out, QString* error) {
+  const QJsonValue value = object.value(key);
+  if(!value.isDouble()) {
+    *error = QObject::tr("%1: field '%2' must be a number").arg(context, key);
+    return false;
+  }
+  const double number = value.toDouble();
+  if(number != std::floor(number) || number < -2147483648.0 ||
+     number > 2147483647.0) {
+    *error = QObject::tr("%1: field '%2' must be an int32").arg(context, key);
+    return false;
+  }
+  *out = static_cast<int>(number);
+  return true;
+}
+
+// The display text of one canonical typed value (the variable entry's
+// "value" member): the number spelling of the parameters plus the unit
+// when it carries one (the "none" unit spells nothing).
+bool parseVariableValue(const QJsonObject& value, const QString& context,
+                        QString* out, QString* error) {
+  const QString type = value.value(QStringLiteral("type")).toString();
+  QString text;
+  if(type == QLatin1String("integer") || type == QLatin1String("real")) {
+    const QJsonValue number = value.value(QStringLiteral("value"));
+    if(!number.isDouble()) {
+      *error = QObject::tr("%1: field 'value' must be a number").arg(context);
+      return false;
+    }
+    text = QString::number(number.toDouble(), 'g', 15);
+    const QString unit = value.value(QStringLiteral("unit")).toString();
+    if(!unit.isEmpty() && unit != QLatin1String("none"))
+      text += QLatin1Char(' ') + unit;
+  } else if(type == QLatin1String("boolean")) {
+    const QJsonValue flag = value.value(QStringLiteral("value"));
+    if(!flag.isBool()) {
+      *error = QObject::tr("%1: field 'value' must be a boolean").arg(context);
+      return false;
+    }
+    text = flag.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+  } else if(type == QLatin1String("text")) {
+    if(!requireNonEmptyString(value, QStringLiteral("value"), context, &text,
+                              error))
+      return false;
+  } else {
+    *error = QObject::tr("%1: unsupported value type '%2'").arg(context, type);
+    return false;
+  }
+  *out = text;
+  return true;
+}
+
+// The top-level "variables" member: [{name, value{type, unit, value}}]
+// (the altawr core additive VAR schema). Duplicate names within the list
+// fail (the core importer rule; a repeat across the two lists is the legal
+// AWR redefinition).
+bool parseCanonicalVariables(const QJsonArray& array, CanonicalDoc* doc,
+                             QString* error) {
+  std::set<QString> names;
+  for(int index = 0; index < array.size(); ++index) {
+    const QString context =
+        QStringLiteral("canonical variables[%1]").arg(index);
+    if(!array.at(index).isObject()) {
+      *error = QObject::tr("%1 must be an object").arg(context);
+      return false;
+    }
+    const QJsonObject o = array.at(index).toObject();
+    QString name;
+    if(!requireNonEmptyString(o, QStringLiteral("name"), context, &name,
+                              error))
+      return false;
+    const QJsonValue value = o.value(QStringLiteral("value"));
+    if(!value.isObject()) {
+      *error = QObject::tr("%1: field 'value' must be an object").arg(context);
+      return false;
+    }
+    QString text;
+    if(!parseVariableValue(value.toObject(),
+                           context + QStringLiteral(".value"), &text, error))
+      return false;
+    if(!names.insert(name).second) {
+      *error = QObject::tr("%1: duplicate variable name '%2'")
+                   .arg(context, name);
+      return false;
+    }
+    doc->variables.append({name, text});
+  }
+  return true;
+}
+
+// The top-level "equations" member: [{name, expression}].
+bool parseCanonicalEquations(const QJsonArray& array, CanonicalDoc* doc,
+                             QString* error) {
+  std::set<QString> names;
+  for(int index = 0; index < array.size(); ++index) {
+    const QString context =
+        QStringLiteral("canonical equations[%1]").arg(index);
+    if(!array.at(index).isObject()) {
+      *error = QObject::tr("%1 must be an object").arg(context);
+      return false;
+    }
+    const QJsonObject o = array.at(index).toObject();
+    QString name, expression;
+    if(!requireNonEmptyString(o, QStringLiteral("name"), context, &name,
+                              error) ||
+       !requireNonEmptyString(o, QStringLiteral("expression"), context,
+                              &expression, error))
+      return false;
+    if(!names.insert(name).second) {
+      *error = QObject::tr("%1: duplicate equation name '%2'")
+                   .arg(context, name);
+      return false;
+    }
+    doc->equations.append({name, expression});
+  }
+  return true;
+}
+
+// The "presentation.annotations" member: the exact id/x/y/text/kind
+// schema, kind optional (default "text"), an unknown kind fails fast.
+bool parseCanonicalAnnotations(const QJsonArray& array, CanonicalDoc* doc,
+                               QString* error) {
+  for(int index = 0; index < array.size(); ++index) {
+    const QString context =
+        QStringLiteral("presentation.annotations[%1]").arg(index);
+    if(!array.at(index).isObject()) {
+      *error = QObject::tr("%1 must be an object").arg(context);
+      return false;
+    }
+    const QJsonObject o = array.at(index).toObject();
+    CanonicalDoc::Annotation a;
+    if(!requireNonEmptyString(o, QStringLiteral("id"), context, &a.id,
+                              error) ||
+       !requireInt32(o, QStringLiteral("x"), context, &a.x, error) ||
+       !requireInt32(o, QStringLiteral("y"), context, &a.y, error) ||
+       !requireNonEmptyString(o, QStringLiteral("text"), context, &a.text,
+                              error))
+      return false;
+    const QJsonValue kind = o.value(QStringLiteral("kind"));
+    if(!kind.isUndefined()) {
+      if(!kind.isString()) {
+        *error = QObject::tr("%1: field 'kind' must be a string")
+                     .arg(context);
+        return false;
+      }
+      a.kind = kind.toString();
+      if(a.kind != QLatin1String("equation") &&
+         a.kind != QLatin1String("text") &&
+         a.kind != QLatin1String("global_equations") &&
+         a.kind != QLatin1String("other")) {
+        *error = QObject::tr("%1: unknown annotation kind '%2'")
+                     .arg(context, a.kind);
+        return false;
+      }
+    }
+    doc->annotations.append(a);
+  }
+  return true;
+}
 
 bool parseCanonicalDocument(const QString& jsonText, CanonicalDoc* doc,
                             QString* error)
@@ -216,8 +407,42 @@ bool parseCanonicalDocument(const QString& jsonText, CanonicalDoc* doc,
         static_cast<int>(grid.value(QStringLiteral("points")).toDouble());
   }
 
+  // The additive VAR/EQN members: optional; parsed even when the document
+  // carries no presentation layout (the auto-layout pages display them too).
+  const QJsonValue variables = root.value(QStringLiteral("variables"));
+  if(!variables.isUndefined()) {
+    if(!variables.isArray()) {
+      *error = QObject::tr("AltAWR canonical JSON: field 'variables' must "
+                           "be an array");
+      return false;
+    }
+    if(!parseCanonicalVariables(variables.toArray(), doc, error))
+      return false;
+  }
+  const QJsonValue equations = root.value(QStringLiteral("equations"));
+  if(!equations.isUndefined()) {
+    if(!equations.isArray()) {
+      *error = QObject::tr("AltAWR canonical JSON: field 'equations' must "
+                           "be an array");
+      return false;
+    }
+    if(!parseCanonicalEquations(equations.toArray(), doc, error))
+      return false;
+  }
+
   const QJsonObject presentation =
       root.value(QStringLiteral("presentation")).toObject();
+  const QJsonValue annotations =
+      presentation.value(QStringLiteral("annotations"));
+  if(!annotations.isUndefined()) {
+    if(!annotations.isArray()) {
+      *error = QObject::tr("AltAWR canonical JSON: field "
+                           "'presentation.annotations' must be an array");
+      return false;
+    }
+    if(!parseCanonicalAnnotations(annotations.toArray(), doc, error))
+      return false;
+  }
   const QJsonArray components =
       presentation.value(QStringLiteral("components")).toArray();
   const QJsonArray wires = presentation.value(QStringLiteral("wires")).toArray();
@@ -402,6 +627,48 @@ QString wireLine(int x1, int y1, int x2, int y2)
   return QStringLiteral("<%1 %2 %3 %4 \"\" 0 0 0 \"\">\n")
       .arg(QString::number(x1), QString::number(y1), QString::number(x2),
            QString::number(y2));
+}
+
+// One <Text> painting line with the qucs multi-line escape: the load path
+// is GraphicText::load + misc::convert2Unicode ("\n" -> newline, "\\" ->
+// backslash), so the emission is exactly the inverse (convert2ASCII order:
+// backslashes first, then the newlines, then the quotes).
+QString textPaintingLine(int x, int y, const QString& text)
+{
+  QString value = text;
+  value.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+  value.replace(QLatin1Char('\n'), QLatin1String("\\n"));
+  value.replace(QLatin1Char('"'), QLatin1String("\\\""));
+  return QStringLiteral("  <Text %1 %2 12 #000000 0 \"%3\">\n")
+      .arg(QString::number(x), QString::number(y), value);
+}
+
+// The display-only AWR equation/text block of the page (the semantics stay
+// on the canonical route — no <Eqn> components): annotations verbatim at
+// their canonical coordinates when the document carries them; otherwise one
+// combined block below the one-line heading listing the top-level
+// variables/equations members ("name = value/expression" lines).
+QString equationPaintings(const CanonicalDoc& doc, int headingX, int headingY)
+{
+  QString out;
+  if(!doc.annotations.isEmpty()) {
+    for(const CanonicalDoc::Annotation& a : doc.annotations)
+      out += textPaintingLine(a.x, a.y, a.text);
+    return out;
+  }
+  if(doc.variables.isEmpty() && doc.equations.isEmpty())
+    return out;
+  QString block = QStringLiteral("AWR equations (%1 vars, %2 eqns)")
+                      .arg(doc.variables.size())
+                      .arg(doc.equations.size());
+  for(const auto& variable : doc.variables)
+    block += QLatin1Char('\n') + variable.first + QStringLiteral(" = ") +
+             variable.second;
+  for(const auto& equation : doc.equations)
+    block += QLatin1Char('\n') + equation.first + QStringLiteral(" = ") +
+             equation.second;
+  out += textPaintingLine(headingX, headingY + 20, block);
+  return out;
 }
 
 // ---- element model mapping (the import direction of the bridge) ----------
@@ -1157,6 +1424,7 @@ bool buildAutoLayout(const CanonicalDoc& doc, const QString& documentName,
   text += QStringLiteral("  <Text %1 %2 12 #000000 0 %3>\n")
               .arg(QString::number(LayoutConstants::originX),
                    QString::number(engine.topY - 60), schString(heading));
+  text += equationPaintings(doc, LayoutConstants::originX, engine.topY - 60);
   text += QStringLiteral("</Paintings>\n");
   report->placeholders = placeholders;
   *schText = text;
@@ -1379,6 +1647,7 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
   text += QStringLiteral("  <Text %1 %2 12 #000000 0 %3>\n")
               .arg(QString::number(LayoutConstants::originX),
                    QString::number(topY - 60), schString(heading));
+  text += equationPaintings(doc, LayoutConstants::originX, topY - 60);
   text += QStringLiteral("</Paintings>\n");
   *schText = text;
   return true;

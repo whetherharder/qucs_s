@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <QString>
+#include <QTimer>
 #include <unordered_set>
 
 #include "components/vafile.h"
@@ -920,6 +921,38 @@ void Schematic::showAll()
     const double newScale = std::min(xScale, yScale);
 
     renderModel(newScale, newModelBounds, newModelBounds.center(), viewportRect().center());
+}
+
+// ---------------------------------------------------
+// The auto-fit response (the AltAWR import UX parity): the resize of the
+// schematic widget — the first realization of the tab (load() runs
+// showAll() before the viewport carries its real size), the window or
+// dock geometry change — refits the whole model into the viewport while
+// the auto-fit flag is on. A manual wheel zoom clears the flag (see
+// contentsWheelEvent), so manual zooming never fights the fit.
+void Schematic::resizeEvent(QResizeEvent *event)
+{
+    Q3ScrollView::resizeEvent(event);
+    if (a_autoFitView) {
+        showAll();
+    }
+}
+
+// ---------------------------------------------------
+// The after-show fit (see the showEvent doc comment in schematic.h): the
+// show of the tab re-runs the fit against the settled, realized viewport —
+// this is the path that actually fits a freshly imported page, which the
+// import slot arms while the tab is still hidden.
+void Schematic::showEvent(QShowEvent *event)
+{
+    Q3ScrollView::showEvent(event);
+    if (a_autoFitView) {
+        QTimer::singleShot(0, this, [this]() {
+            if (a_autoFitView) {
+                showAll();
+            }
+        });
+    }
 }
 
 // ------------------------------------------------------
@@ -1832,6 +1865,10 @@ void Schematic::contentsWheelEvent(QWheelEvent *Event)
     }
     // Zoom in or out
     else if (Event->modifiers() & Qt::ControlModifier) {
+        // A manual zoom suspends the auto-fit (the AltAWR import UX
+        // parity): the user took the zoom into their own hands; View ->
+        // "Fit to window" re-enables it.
+        a_autoFitView = false;
         // zoom factor scaled according to the wheel delta, to accommodate
         //  values different from 60 (slower or faster zoom)
         double scaleCoef = pow(1.1, verticalWheelAngleDelta / 60.0);

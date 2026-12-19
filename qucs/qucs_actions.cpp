@@ -333,6 +333,21 @@ void QucsApp::slotShowGrid() {
 }
 
 // -----------------------------------------------------------------------
+// Is called, when View -> "Fit to window" is triggered: toggles the
+// auto-fit of the current schematic (the readable AltAWR import pages
+// carry it ON by default). Enabling fits the page immediately; a manual
+// wheel zoom had disarmed the auto-fit, so this is the re-enable path.
+void QucsApp::slotViewFitToWindow() {
+  Schematic *schematic = static_cast<Schematic *>(DocumentTab->currentWidget());
+  if (!isTextDocument(schematic)) {
+    schematic->setAutoFitView(!schematic->getAutoFitView());
+    viewFitToWindow->setChecked(schematic->getAutoFitView());
+    if (schematic->getAutoFitView())
+      schematic->showAll();
+  }
+}
+
+// -----------------------------------------------------------------------
 // Is called, when "move component text" action is triggered.
 void QucsApp::slotMoveText(bool on) {
   performToggleAction(on, moveText, 0, &MouseActions::MMoveMoveTextB,

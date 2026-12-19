@@ -256,6 +256,19 @@ public:
   void setIsSymbolOnly(bool value) { a_isSymbolOnly = value; }
   void clearPostedPaintEvents() { a_PostedPaintEvents.clear(); }
 
+  // The auto-fit policy (the AltAWR import UX parity): when on, the view
+  // refits the whole schematic into the viewport on every resize. The
+  // readable import turns it on for the fresh page; a manual wheel zoom
+  // suspends it until View -> Fit to window re-enables it.
+  bool getAutoFitView() const { return a_autoFitView; }
+  void setAutoFitView(bool value) { a_autoFitView = value; }
+  // The readable-import marker (the AltAWR canonical page): the certified
+  // evaluation of such a page stays on the AltAWR engine route, so
+  // slotSimulate keeps it out of the qucsator/SPICE paths with a named
+  // message instead of a netlist error.
+  bool getIsAltawrImported() const { return a_isAltawrImported; }
+  void setIsAltawrImported(bool value) { a_isAltawrImported = value; }
+
   // The pointers points to the current lists, either to the schematic
   // elements "Doc..." or to the symbol elements "SymbolPaints".
   std::list<Wire*> *a_Wires;
@@ -336,6 +349,17 @@ protected:
   void contentsDragLeaveEvent(QDragLeaveEvent*)override;
   void contentsDragMoveEvent(QDragMoveEvent*)override;
   void contentsNativeGestureZoomEvent( QNativeGestureEvent* ) override;
+  // The auto-fit response (the AltAWR import UX parity): a resize of the
+  // schematic widget — the first realization of the tab, the window or
+  // dock geometry change — refits the whole model into the viewport when
+  // the auto-fit flag is on.
+  void resizeEvent(QResizeEvent*)override;
+  // The deferred fit: showAll() against the realized viewport. The readable
+  // import page is fitted while still hidden (the queued import-slot refit
+  // races the page-opening), and Q3ScrollView resets the scroll position of
+  // a hidden widget when it is shown — so the fit re-runs after every show
+  // while the auto-fit flag is on.
+  void showEvent(QShowEvent*)override;
 
 protected slots:
   void slotScrollUp();
@@ -354,6 +378,10 @@ private:
   QPoint a_previousCursorPosition;
 
   bool a_dragIsOkay;
+  // The AltAWR import UX parity: the fit-to-window policy and the readable
+  // import marker (see the accessors above).
+  bool a_autoFitView = false;
+  bool a_isAltawrImported = false;
   /*! \brief hold system-independent information about a schematic file */
   QFileInfo a_FileInfo;
 
