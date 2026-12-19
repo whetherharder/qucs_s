@@ -2332,7 +2332,9 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
       d, QPixmap(":/bitmaps/empty.xpm"), QFileInfo(schPath).fileName());
   DocumentTab->setCurrentIndex(index);
   if(!d->load()) {
-    // load() already showed the error box; keep the tab closed
+    // load() already showed the error box; keep the tab closed (the tab
+    // must go BEFORE the document object, not after it)
+    DocumentTab->removeTab(index);
     delete d;
     DocumentTab->setCurrentIndex(previous);
     return;

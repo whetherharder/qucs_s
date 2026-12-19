@@ -1226,9 +1226,19 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
   // Auto grounds: every pin on a reference node without a GND entry at that
   // exact position (the AWR COM export carries no ground symbols).
   std::set<QPair<int, int>> groundAt;
+  QList<QPoint> canonicalGrounds;
   for(const CanonicalDoc::Component& c : doc.components)
     if(c.type == QLatin1String("GND"))
-      groundAt.insert({c.x, c.y});
+      canonicalGrounds.append({c.x, c.y});
+  // A canonical ground covering a pin (within one symbol width) takes its
+  // place — the AWR ground symbols sit beside their pins, so the exact
+  // position rarely coincides and the auto ground would double the symbol.
+  const auto canonicalGroundCovers = [&](const QPoint& pin) {
+    for(const QPoint& g : canonicalGrounds)
+      if(std::abs(g.x() - pin.x()) <= 60 && std::abs(g.y() - pin.y()) <= 60)
+        return true;
+    return false;
+  };
   std::set<QString> referenceNodes;
   referenceNodes.insert(QStringLiteral("gnd"));
   for(const CanonicalDoc::ExternalPort& port : doc.externalPorts)
@@ -1260,6 +1270,7 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
     for(int i = 0; i < pins.size() && i < pinList.size(); ++i) {
       if(referenceNodes.count(pinList.at(i).second) == 0) continue;
       const QPoint at = pins.at(i);
+      if(canonicalGroundCovers(at)) continue;
       if(groundAt.count({at.x(), at.y()}) > 0) continue;
       groundAt.insert({at.x(), at.y()});
       Placed gnd;
@@ -1290,6 +1301,7 @@ bool buildPassthrough(const CanonicalDoc& doc, const QString& documentName,
     const QList<QPoint> pins = placedPins(p);
     if(pins.size() < 2) continue;
     const QPoint at = pins.at(1);
+    if(canonicalGroundCovers(at)) continue;
     if(groundAt.count({at.x(), at.y()}) > 0) continue;
     groundAt.insert({at.x(), at.y()});
     Placed gnd;
