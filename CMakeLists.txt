@@ -279,6 +279,7 @@ inline constexpr std::string_view kAwrExprGrammar =
     qucs/qucs-altawr-canonical.cpp
     qucs/qucs-altawr-export.cpp
     qucs/qucs-altawr-goalvis.cpp
+    qucs/qucs-altawr-layout.cpp
     qucs/qucs-altawr-monitor.cpp
     qucs/qucs-altawr-optsetup.cpp
     qucs/qucs-altawr-project.cpp
@@ -675,6 +676,20 @@ inline constexpr std::string_view kAwrExprGrammar =
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/msub_mlin_lopt.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_coaxi2.sch"
               "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/rccoax_rlgc.sch")
+
+  # The readable import (canonical JSON -> schematic text): passthrough
+  # round trip, the deterministic auto-layout on the real Filt6resT2
+  # document (48 elements: 22 rccoax + 13 coaxi2 + 13 capacitor) and its
+  # readability checks run headless.
+  add_executable(altawr_layout_test test/altawr/altawr_layout_test.cpp)
+  target_include_directories(altawr_layout_test
+      PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/qucs")
+  target_compile_features(altawr_layout_test PUBLIC cxx_std_17)
+  target_link_libraries(altawr_layout_test PRIVATE qucs_altawr_bridge)
+  add_test(NAME altawr_layout_test
+      COMMAND altawr_layout_test
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/coax_coaxi2.sch"
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_mean.altawr.json")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of
   # Opt-marked schematics is consumed by the real altawr core canonical JSON

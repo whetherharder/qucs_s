@@ -370,6 +370,22 @@ void QucsApp::initActions() {
   connect(fileAltawrImport, &QAction::triggered, this,
           &QucsApp::slotAltawrImportCanonicalJson);
 
+  fileAltawrImportSchematic =
+      new QAction(tr("Import AltAWR canonical schematic..."), this);
+  fileAltawrImportSchematic->setStatusTip(
+      tr("Builds a readable schematic page from an AltAWR canonical JSON "
+         "file"));
+  fileAltawrImportSchematic->setWhatsThis(tr(
+      "Import AltAWR canonical schematic\n\nReads an AltAWR canonical JSON "
+      "document and builds a new schematic page from it: elements are "
+      "placed at the canonical layout coordinates when the document "
+      "carries one (the AWR COM position export), otherwise a "
+      "deterministic topological layout spreads the circuit from the "
+      "ports (main chain left-to-right, reference shunts hanging down) "
+      "with orthogonal wires in the inter-column gaps"));
+  connect(fileAltawrImportSchematic, &QAction::triggered, this,
+          &QucsApp::slotAltawrImportCanonicalSchematic);
+
   fileAltawrRun = new QAction(tr("Run AltAWR optimization..."), this);
   fileAltawrRun->setStatusTip(
       tr("Optimizes the Opt-marked parameters of the current schematic with "
@@ -983,6 +999,7 @@ void QucsApp::initMenuBar() {
 #if ALTAWR_BRIDGE
   fileMenu->addAction(fileAltawrExport);
   fileMenu->addAction(fileAltawrImport);
+  fileMenu->addAction(fileAltawrImportSchematic);
   fileMenu->addAction(fileAltawrRun);
   fileMenu->addAction(fileAltawrContinue);
   fileMenu->addAction(fileAltawrResults);
