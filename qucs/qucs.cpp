@@ -57,6 +57,7 @@
 #include "projectView.h"
 #if ALTAWR_BRIDGE
 #include "qucs-altawr-bridge.hpp"
+#include "qucs-altawr-layout.hpp"
 #include "qucs-altawr-canonical.hpp"
 #include "qucs-altawr-export.hpp"
 #include "qucs-altawr-monitordialog.hpp"
@@ -2261,6 +2262,123 @@ void QucsApp::slotAltawrImportCanonicalJson()
                 .arg(applied)
                 .arg(plan.updates.size())
                 .arg(plan.unmatched.size()));
+}
+
+// --------------------------------------------------------------
+// File -> Import AltAWR canonical schematic...
+// The readable import: an AltAWR canonical JSON document becomes a NEW
+// schematic page. The layout travels through the canonical presentation
+// when it covers the circuit (the AWR COM position export fills it in);
+// otherwise the deterministic topological layout spreads the circuit from
+// the ports. The built page is written next to the document (a distinct
+// <name>.sch; re-import overwrites it) and opened in a new tab; a missing
+// document name falls back to the file's base name in the heading.
+void QucsApp::slotAltawrImportCanonicalSchematic()
+{
+#if ALTAWR_BRIDGE
+  const QString title = tr("Import AltAWR canonical schematic...");
+
+  QString fileName = QFileDialog::getOpenFileName(this, title,
+      lastDirOpenSave.isEmpty() ? QString(QDir::homePath()) : lastDirOpenSave,
+      tr("AltAWR canonical JSON (*.json);;All files (*)"));
+  if(fileName.isEmpty())
+    return;
+
+  QFile file(fileName);
+  if(!file.open(QIODevice::ReadOnly)) {
+    QMessageBox::warning(this, title,
+        tr("Cannot open %1: %2").arg(QDir::toNativeSeparators(fileName),
+                                     file.errorString()));
+    return;
+  }
+  const QString jsonText = QString::fromUtf8(file.readAll());
+
+  QString schText;
+  AltawrLayoutReport report;
+  QString error;
+  if(!altawrBuildCanonicalSchematicText(jsonText, &schText, &report,
+                                        &error)) {
+    QMessageBox::warning(this, title, error);
+    return;
+  }
+
+  // <name>.sch next to the document; a trailing ".altawr" is dropped
+  // (Filt6resT2.mean.clean.altawr.json -> Filt6resT2.mean.clean.sch).
+  const QFileInfo info(fileName);
+  QString base = info.completeBaseName();
+  if(base.endsWith(QStringLiteral(".altawr")))
+    base.chop(QStringLiteral(".altawr").length());
+  const QString schPath = info.absolutePath() + QDir::separator() + base +
+                          QStringLiteral(".sch");
+  QFile out(schPath);
+  if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QMessageBox::warning(this, title,
+        tr("Cannot write %1: %2").arg(QDir::toNativeSeparators(schPath),
+                                      out.errorString()));
+    return;
+  }
+  const QByteArray data = schText.toUtf8();
+  if(out.write(data) != data.size()) {
+    QMessageBox::warning(this, title,
+        tr("Cannot write %1: %2").arg(QDir::toNativeSeparators(schPath),
+                                      out.errorString()));
+    return;
+  }
+
+  // Open the built page in a new tab (the gotoPage open pattern).
+  const int previous = DocumentTab->currentIndex();
+  Schematic *d = new Schematic(this, schPath);
+  const int index = DocumentTab->addTab(
+      d, QPixmap(":/bitmaps/empty.xpm"), QFileInfo(schPath).fileName());
+  DocumentTab->setCurrentIndex(index);
+  if(!d->load()) {
+    // load() already showed the error box; keep the tab closed
+    delete d;
+    DocumentTab->setCurrentIndex(previous);
+    return;
+  }
+  d->setChanged(false, false);
+
+  // The import report (the details carry the placeholder/skip lists).
+  const QString route = report.layoutFromCanonical
+                            ? tr("canonical layout")
+                            : tr("auto-layout (deterministic, from ports)");
+  QString details;
+  if(report.layoutFromCanonical)
+    details += tr("layout: the canonical presentation coordinates") +
+               QLatin1Char('\n');
+  else
+    details += tr("layout: deterministic topological auto-layout "
+                  "(BFS depth from the ports = column)") +
+               QLatin1Char('\n');
+  details += tr("%1 element(s), %2 port(s), %3 ground(s), %4 wire segment(s)")
+                 .arg(report.componentsPlaced)
+                 .arg(report.portsPlaced)
+                 .arg(report.groundsPlaced)
+                 .arg(report.wiresDrawn) +
+             QLatin1Char('\n');
+  for(const QString& id : report.placeholders)
+    details += tr("display-only SPfile section: %1 (the certified rccoax "
+                  "evaluation stays on the canonical route)").arg(id) +
+               QLatin1Char('\n');
+  for(const QString& line : report.skipped)
+    details += line + QLatin1Char('\n');
+
+  QMessageBox box(QMessageBox::Information, title,
+                  tr("Built %1\n\nRoute: %2")
+                      .arg(QDir::toNativeSeparators(schPath), route),
+                  QMessageBox::Ok, this);
+  box.setDetailedText(details.trimmed());
+  box.exec();
+
+  statusBar()->showMessage(tr("Imported %1 element(s) from the canonical "
+                              "document (%2)")
+                               .arg(report.componentsPlaced)
+                               .arg(route),
+                           5000);
+#else
+  // no AltAWR support compiled in; the action itself is absent
+#endif
 }
 
 // --------------------------------------------------------------

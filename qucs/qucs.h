@@ -116,6 +116,7 @@ public:
   static bool isTextDocument(QWidget *);
   void slotAltawrExportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrImportCanonicalJson(); // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
+  void slotAltawrImportCanonicalSchematic(); // AltAWR bridge; readable import: canonical JSON -> new schematic page
   void slotAltawrRunOptimization();     // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
   void slotAltawrContinueOptimization(); // AltAWR bridge; resumes a stopped run's checkpoint (only built when ALTAWR_CORE_DIR is set)
   void slotAltawrShowResults();         // AltAWR bridge; only built when ALTAWR_CORE_DIR is set
@@ -339,6 +340,7 @@ public:
 
   QAction *fileAltawrExport; // File -> Export AltAWR canonical JSON (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrImport; // File -> Import AltAWR canonical JSON (patched) (only built with ALTAWR_CORE_DIR)
+  QAction *fileAltawrImportSchematic; // File -> Import AltAWR canonical schematic... (readable import; only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrRun;    // File -> Run AltAWR optimization... (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrContinue; // File -> Continue AltAWR optimization... (only built with ALTAWR_CORE_DIR)
   QAction *fileAltawrResults; // File -> Show last AltAWR optimization results (only built with ALTAWR_CORE_DIR)
