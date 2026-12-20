@@ -1963,6 +1963,146 @@ void runProjectTreeScenarios(const QString& lpfSchPath)
 // like any other non-editable model, and the optimizer update plan reports
 // the kind read-only ("unmatched") while the schematic round trip stays
 // byte-identical.
+// ---- acceptance wave-2 regression guards ------------------------------
+// (a) display-page builder: unique diagram placement (no two diagrams on
+//     one page may share coordinates — the stage-4 overlap FAIL), the top
+//     label margin (the Smith/Rect top labels clipped at page y=0), the
+//     canonical trace axis_side "right" routed onto the qucs right axis
+//     (yAxisNo = 1) and the canonical trace color verbatim;
+// (b) the display-text reader round-trips the right axis and the color;
+// (c) the canonical schematic-page resolution (the tree row reopening a
+//     closed imported page) picks the sidecar-bearing .sch.
+void runWave2DisplayPageGuards()
+{
+  AltawrCanonicalProject project;
+  project.name = QStringLiteral("wave2");
+  AltawrNamedGraph first;
+  first.name = QStringLiteral("Page#1");
+  first.graphType = QStringLiteral("rectangular");
+  first.dataset = QStringLiteral("ds");
+  AltawrGraphTrace left;
+  left.expression = QStringLiteral("VSWR(1)");
+  left.dataset = QStringLiteral("ds");
+  first.traces.append(left);
+  AltawrNamedGraph second;
+  second.name = QStringLiteral("Page#2");
+  second.graphType = QStringLiteral("rectangular");
+  second.dataset = QStringLiteral("ds");
+  AltawrGraphTrace right;
+  right.expression = QStringLiteral("dB21");
+  right.dataset = QStringLiteral("ds");
+  right.axisSide = QStringLiteral("right");
+  right.color = QStringLiteral("#800000");
+  second.traces.append(right);
+  project.graphs.append(first);
+  project.graphs.append(second);
+
+  QStringList pageNames;
+  const QStringList texts = altawrBuildDisplayTexts(project, &pageNames);
+  checkEqInt(static_cast<long long>(texts.size()), 1,
+             "wave2: both '#' graphs land on one display page");
+  checkEqInt(static_cast<long long>(pageNames.size()), 1, "wave2: page name");
+  if (texts.isEmpty()) return;
+  const QString& text = texts.first();
+
+  // Unique placement: the two diagram records sit at (0,40) and (0,480) —
+  // never the same coordinates, always below the label margin.
+  const int firstPos = text.indexOf(QStringLiteral("<Rect 0 40 600 400 "));
+  const int secondPos = text.indexOf(QStringLiteral("<Rect 0 480 600 400 "));
+  check(firstPos >= 0, "wave2: the first diagram is placed at y=40 "
+                       "(the top label margin, not the clipped y=0)");
+  check(secondPos >= 0, "wave2: the second diagram is placed at y=480");
+  check(firstPos != secondPos && secondPos > firstPos,
+        "wave2: the two diagrams never share coordinates");
+
+  // The <View> window covers the whole stack (the first open shows every
+  // diagram of the AWR window; the AWR geometry itself may exceed any
+  // screen — the reflow is the deterministic substitute).
+  check(text.contains(QStringLiteral("<View=0,0,800,920,1,0,0>")),
+        "wave2: the View window covers both stacked diagrams");
+
+  // The qucs-canonical 2-character log field (Diagram::save spelling).
+  check(text.contains(QStringLiteral("#c0c0c0 1 00 ")),
+        "wave2: the log field matches the qucs save spelling");
+
+  // The right-axis trace: canonical color verbatim, yAxisNo = 1; the left
+  // trace keeps the default color and axis.
+  check(text.contains(
+            QStringLiteral("\t<\"ds:dB21\" #800000 1 3 0 0 1 0>")),
+        "wave2: the axis_side=right trace rides the right axis (yAxisNo=1) "
+        "in the canonical color");
+  check(text.contains(
+            QStringLiteral("\t<\"ds:VSWR(1)\" #cc0000 1 3 0 0 0 0>")),
+        "wave2: the left-axis trace keeps the default color and axis");
+
+  // The reader round trip: yAxisNo reads back as axis_side=right, the
+  // color round-trips.
+  QList<AltawrNamedGraph> graphs;
+  QString error;
+  check(altawrGraphsFromDisplayText(text, QStringLiteral("Page"),
+                                    QStringLiteral("ds"), &graphs, &error),
+        QStringLiteral("wave2: the built page re-parses (error: %1)")
+            .arg(error));
+  checkEqInt(static_cast<long long>(graphs.size()), 2,
+             "wave2: both graphs re-parse");
+  bool rightRoundTrip = false;
+  bool colorRoundTrip = false;
+  for (const AltawrNamedGraph& graph : graphs) {
+    for (const AltawrGraphTrace& trace : graph.traces) {
+      if (trace.expression == QStringLiteral("dB21")) {
+        rightRoundTrip = trace.axisSide == QStringLiteral("right");
+        colorRoundTrip = trace.color == QStringLiteral("#800000");
+      }
+    }
+  }
+  check(rightRoundTrip, "wave2: the right axis reads back as axis_side");
+  check(colorRoundTrip, "wave2: the trace color round-trips");
+}
+
+void runWave2CanonicalPageResolve()
+{
+  QTemporaryDir scratch;
+  check(scratch.isValid(), "wave2 resolve: scratch dir is valid");
+  const QString dir = scratch.path() + QStringLiteral("/proj");
+  check(QDir().mkpath(dir), "wave2 resolve: project dir created");
+  const QString plain = dir + QStringLiteral("/a_plain.sch");
+  const QString sidecar = dir + QStringLiteral("/b_canonical.sch");
+  {
+    QFile out(plain);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "wave2 resolve: the plain .sch opens");
+    out.write(QString::fromLatin1(
+                  "<Qucs Schematic 26.1.1>\n<Properties>\n"
+                  "</Properties>\n").toUtf8());
+  }
+  {
+    QFile out(sidecar);
+    check(out.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "wave2 resolve: the sidecar .sch opens");
+    out.write(QString::fromLatin1(
+                  "<Qucs Schematic 26.1.1>\n<Properties>\n"
+                  "  <AltawrCanonical=proj.altawr.json>\n"
+                  "</Properties>\n").toUtf8());
+  }
+  // The directory scan alone finds the sidecar-bearing page.
+  checkEqString(altawrResolveCanonicalSchematicPage(dir, QStringList()),
+                sidecar,
+                "wave2 resolve: the scan finds the sidecar-bearing page");
+  // A known path wins even against the alphabetical scan order.
+  checkEqString(
+      altawrResolveCanonicalSchematicPage(dir, QStringList() << sidecar),
+      sidecar,
+      "wave2 resolve: the known import path resolves first");
+  // A directory without sidecar pages resolves to nothing (the caller
+  // then names the miss in the status line — never silent).
+  QTemporaryDir empty;
+  check(empty.isValid(), "wave2 resolve: empty scratch dir is valid");
+  checkEqString(
+      altawrResolveCanonicalSchematicPage(empty.path(), QStringList()),
+      QString(),
+      "wave2 resolve: no sidecar page resolves to empty");
+}
+
 void runCoaxScenarios(const QString& schPath)
 {
   QTemporaryDir dir;
@@ -2339,6 +2479,8 @@ int main(int argc, char *argv[])
   runRccoaxScenarios(QString::fromLocal8Bit(argv[9]),
                      QString::fromLocal8Bit(argv[8]));
   runProjectTreeScenarios(QString::fromLocal8Bit(argv[1]));
+  runWave2DisplayPageGuards();
+  runWave2CanonicalPageResolve();
   runVariableDrivenScenarios(QString::fromLocal8Bit(argv[1]));
 
   if(failures != 0) {

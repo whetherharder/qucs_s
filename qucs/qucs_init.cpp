@@ -348,81 +348,82 @@ void QucsApp::initActions() {
       tr("Export as image\n\nExports the current document to an image file"));
 
 #if ALTAWR_BRIDGE
-  fileAltawrExport = new QAction(tr("Export AltAWR canonical JSON..."), this);
+  fileAltawrExport = new QAction(tr("Экспортировать канонический JSON AltAWR..."), this);
   fileAltawrExport->setStatusTip(
-      tr("Exports the current schematic as AltAWR canonical JSON"));
+      tr("Экспортирует текущую схему как канонический JSON AltAWR"));
   fileAltawrExport->setWhatsThis(tr(
-      "Export AltAWR canonical JSON\n\nSaves the current document, then "
-      "imports it with the AltAWR core and writes its canonical JSON next "
-      "to the schematic file"));
+      "Экспорт канонического JSON AltAWR\n\nСохраняет текущий документ, "
+      "затем импортирует его ядром AltAWR и записывает канонический JSON "
+      "рядом с файлом схемы"));
   connect(fileAltawrExport, &QAction::triggered, this,
           &QucsApp::slotAltawrExportCanonicalJson);
 
-  fileAltawrImport = new QAction(tr("Import AltAWR canonical JSON (patched)..."), this);
+  fileAltawrImport = new QAction(tr("Импортировать канонический JSON AltAWR (исправленный)..."), this);
   fileAltawrImport->setStatusTip(
-      tr("Applies the optimized values of a patched AltAWR canonical JSON "
-         "file to the current schematic"));
+      tr("Применяет оптимизированные значения исправленного канонического "
+         "JSON AltAWR к текущей схеме"));
   fileAltawrImport->setWhatsThis(tr(
-      "Import AltAWR canonical JSON (patched)\n\nReads a patched AltAWR "
-      "canonical JSON file (as written by the AltAWR optimizer after "
-      "optimizing the export of this schematic), matches its elements to "
-      "the schematic components by name, and applies the optimized values"));
+      "Импорт канонического JSON AltAWR (исправленный)\n\nЧитает "
+      "исправленный канонический JSON AltAWR (как его записывает "
+      "оптимизатор AltAWR после оптимизации экспорта этой схемы), "
+      "сопоставляет его элементы с компонентами схемы по имени и применяет "
+      "оптимизированные значения"));
   connect(fileAltawrImport, &QAction::triggered, this,
           &QucsApp::slotAltawrImportCanonicalJson);
 
   fileAltawrImportSchematic =
-      new QAction(tr("Import AltAWR canonical schematic..."), this);
+      new QAction(tr("Импортировать каноническую схему AltAWR..."), this);
   fileAltawrImportSchematic->setStatusTip(
-      tr("Builds a readable schematic page from an AltAWR canonical JSON "
-         "file"));
+      tr("Строит читаемую страницу схемы из канонического JSON AltAWR"));
   fileAltawrImportSchematic->setWhatsThis(tr(
-      "Import AltAWR canonical schematic\n\nReads an AltAWR canonical JSON "
-      "document and builds a new schematic page from it: elements are "
-      "placed at the canonical layout coordinates when the document "
-      "carries one (the AWR COM position export), otherwise a "
-      "deterministic topological layout spreads the circuit from the "
-      "ports (main chain left-to-right, reference shunts hanging down) "
-      "with orthogonal wires in the inter-column gaps"));
+      "Импорт канонической схемы AltAWR\n\nЧитает канонический JSON "
+      "документ AltAWR и строит из него новую страницу схемы: элементы "
+      "размещаются по каноническим координатам раскладки, если документ "
+      "их несёт (экспорт позиций через AWR COM), иначе детерминированная "
+      "топологическая раскладка разводит цепь от портов (основная цепочка "
+      "слева направо, опорные шунты свисают вниз) с ортогональными "
+      "проводами в межколоночных промежутках"));
   connect(fileAltawrImportSchematic, &QAction::triggered, this,
           &QucsApp::slotAltawrImportCanonicalSchematic);
 
-  fileAltawrRun = new QAction(tr("Run AltAWR optimization..."), this);
+  fileAltawrRun = new QAction(tr("Запустить оптимизацию AltAWR..."), this);
   fileAltawrRun->setStatusTip(
-      tr("Optimizes the Opt-marked parameters of the current schematic with "
-         "the AltAWR optimizer"));
+      tr("Оптимизирует помеченные Opt параметры текущей схемы оптимизатором "
+         "AltAWR"));
   fileAltawrRun->setWhatsThis(tr(
-      "Run AltAWR optimization\n\nChecks the schematic pre-flight (one .SP "
-      "analysis, Opt-marked parameters with bounds), then runs the AltAWR "
-      "optimizer in-process on the exported canonical JSON and applies the "
-      "optimized values to the schematic. The run can be stopped; a stopped "
-      "or budget-terminated run writes a checkpoint next to the schematic"));
+      "Запуск оптимизации AltAWR\n\nПроверяет предполёт схемы (один "
+      "анализ .SP, помеченные Opt параметры с границами), затем запускает "
+      "оптимизатор AltAWR в процессе на экспортированном каноническом JSON "
+      "и применяет оптимизированные значения к схеме. Прогон можно "
+      "остановить; остановленный или завершённый по бюджету прогон пишет "
+      "контрольную точку рядом со схемой"));
   connect(fileAltawrRun, &QAction::triggered, this,
           &QucsApp::slotAltawrRunOptimization);
 
-  fileAltawrContinue = new QAction(tr("Continue AltAWR optimization..."), this);
+  fileAltawrContinue = new QAction(tr("Продолжить оптимизацию AltAWR..."), this);
   fileAltawrContinue->setStatusTip(
-      tr("Resumes the stopped AltAWR optimization of the current schematic "
-         "from its checkpoint"));
+      tr("Возобновляет остановленную оптимизацию AltAWR текущей схемы из её "
+         "контрольной точки"));
   fileAltawrContinue->setWhatsThis(tr(
-      "Continue AltAWR optimization\n\nLoads the checkpoint next to the "
-      "current schematic (written by a stopped or budget-terminated AltAWR "
-      "run), verifies it still matches the schematic's Opt markings and "
-      "bounds, and re-runs the optimization warm-started from the checkpoint "
-      "best point with a fresh budget. Completing the run removes the "
-      "checkpoint"));
+      "Продолжение оптимизации AltAWR\n\nЗагружает контрольную точку "
+      "рядом с текущей схемой (записанную остановленным или завершённым "
+      "по бюджету прогоном AltAWR), проверяет, что она всё ещё "
+      "соответствует пометкам Opt и границам схемы, и повторно запускает "
+      "оптимизацию с тёплым стартом из лучшей точки контрольной точки и "
+      "свежим бюджетом. Завершение прогона удаляет контрольную точку"));
   connect(fileAltawrContinue, &QAction::triggered, this,
           &QucsApp::slotAltawrContinueOptimization);
 
   fileAltawrResults = new QAction(
-      tr("Show last AltAWR optimization results"), this);
+      tr("Показать последние результаты оптимизации AltAWR"), this);
   fileAltawrResults->setStatusTip(
-      tr("Reopens the S-parameter curves view of the last AltAWR "
-         "optimization run in the current project"));
+      tr("Заново открывает вид S-параметров последнего прогона оптимизации "
+         "AltAWR в текущем проекте"));
   fileAltawrResults->setWhatsThis(tr(
-      "Show last AltAWR optimization results\n\nReopens the before/after "
-      "S-parameter curves of the last \"Run AltAWR optimization\" of the "
-      "current project. The results are kept in memory for the current "
-      "session only"));
+      "Показать последние результаты оптимизации AltAWR\n\nЗаново "
+      "открывает кривые S-параметров до/после последнего \«Запустить "
+      "оптимизацию AltAWR\» текущего проекта. Результаты хранятся в "
+      "памяти только в текущем сеансе"));
   connect(fileAltawrResults, &QAction::triggered, this,
           &QucsApp::slotAltawrShowResults);
 
@@ -433,16 +434,17 @@ void QucsApp::initActions() {
   // stopped-run bundle (checkpoint + certified-patched .emp + manifest)
   // the AWR COM window consumes.
   fileAltawrSessionExport =
-      new QAction(tr("AltAWR session..."), this);
+      new QAction(tr("Сеанс AltAWR..."), this);
   fileAltawrSessionExport->setStatusTip(
-      tr("Saves the stopped-run AltAWR session for AWR (checkpoint + "
-         "patched .emp + manifest) as a Save As variant"));
+      tr("Сохраняет сеанс остановленного прогона AltAWR для AWR "
+         "(контрольная точка + исправленный .emp + манифест) как вариант "
+         "«Сохранить как»"));
   fileAltawrSessionExport->setWhatsThis(tr(
-      "Save as -> AltAWR session\n\nExports the stopped-run AltAWR "
-      "optimization session for AWR: the checkpoint next to the schematic "
-      "(the goals manifest), the original .emp patched to the checkpoint "
-      "best values through the certified patcher, and the session manifest. "
-      "This is a Save As variant, not a separate export action"));
+      "Сохранить как -> Сеанс AltAWR\n\nЭкспортирует сеанс остановленного "
+      "прогона оптимизации AltAWR для AWR: контрольную точку рядом со "
+      "схемой (манифест целей), исходный .emp, исправленный сертифицированным "
+      "патчером до лучших значений контрольной точки, и манифест сеанса. "
+      "Это вариант «Сохранить как», а не отдельное действие экспорта"));
   connect(fileAltawrSessionExport, &QAction::triggered, this,
           &QucsApp::slotAltawrExportAwrSession);
 
@@ -450,37 +452,39 @@ void QucsApp::initActions() {
   // rule: export is never a standalone button) and the global variables
   // editor (the project tree's Global Equations node opens it too).
   fileAltawrProjectSaveAs =
-      new QAction(tr("AltAWR project (.altawr.json)..."), this);
+      new QAction(tr("Проект AltAWR (.altawr.json)..."), this);
   fileAltawrProjectSaveAs->setStatusTip(
-      tr("Saves the canonical AltAWR project of the current page as a "
-         "Save As variant"));
+      tr("Сохраняет канонический проект AltAWR текущей страницы как вариант "
+         "«Сохранить как»"));
   fileAltawrProjectSaveAs->setWhatsThis(tr(
-      "Save as -> AltAWR project\n\nWrites the canonical AltAWR JSON of "
-      "the current page (a sidecar page syncs its edits first; a native "
-      "page runs the certified bridge export) to a chosen file"));
+      "Сохранить как -> Проект AltAWR\n\nЗаписывает канонический JSON "
+      "AltAWR текущей страницы (страница с сайдкаром сначала синхронизирует "
+      "правки; обычная страница выполняет сертифицированный экспорт моста) "
+      "в выбранный файл"));
   connect(fileAltawrProjectSaveAs, &QAction::triggered, this,
           &QucsApp::slotAltawrSaveCanonicalAs);
   fileAltawrEmpSaveAs =
-      new QAction(tr("AWR project (.emp)..."), this);
+      new QAction(tr("Проект AWR (.emp)..."), this);
   fileAltawrEmpSaveAs->setStatusTip(
-      tr("Saves the project as a genuine .emp through the AWRDE worker as "
-         "a Save As variant"));
+      tr("Сохраняет проект как подлинный .emp через рабочий процесс AWRDE "
+         "как вариант «Сохранить как»"));
   fileAltawrEmpSaveAs->setWhatsThis(tr(
-      "Save as -> AWR project (.emp)\n\nSends the canonical AltAWR JSON "
-      "of the current page to the altawr-worker (EMP_EXPORT job); the "
-      "worker host builds the project in AWRDE and answers the genuine "
-      ".emp, which is saved next to the project"));
+      "Сохранить как -> Проект AWR (.emp)\n\nОтправляет канонический JSON "
+      "AltAWR текущей страницы в altawr-worker (задание EMP_EXPORT); "
+      "машина рабочего процесса собирает проект в AWRDE и возвращает "
+      "подлинный .emp, который сохраняется рядом с проектом"));
   connect(fileAltawrEmpSaveAs, &QAction::triggered, this,
           &QucsApp::slotAltawrSaveEmpAs);
   altawrEditVariablesAction =
-      new QAction(tr("Global variables of the project..."), this);
+      new QAction(tr("Глобальные переменные проекта..."), this);
   altawrEditVariablesAction->setStatusTip(
-      tr("Opens the global variables editor of the canonical project"));
+      tr("Открывает редактор глобальных переменных канонического проекта"));
   altawrEditVariablesAction->setWhatsThis(tr(
-      "AltAWR global variables\n\nEdits the canonical variables and "
-      "equations verbatim; Apply re-resolves the dependent element "
-      "parameters through the certified evaluator; a broken expression is "
-      "a named error and the document stays untouched"));
+      "Глобальные переменные AltAWR\n\nПравит канонические переменные и "
+      "уравнения дословно; «Применить» заново разрешает зависимые "
+      "параметры элементов через сертифицированный вычислитель; "
+      "неразрешимое выражение — именованная ошибка, документ остаётся "
+      "нетронутым"));
   connect(altawrEditVariablesAction, &QAction::triggered, this,
           &QucsApp::slotAltawrEditVariables);
 #endif

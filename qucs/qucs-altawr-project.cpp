@@ -247,6 +247,14 @@ bool parseGraphTraces(const QJsonArray& array, const QString& fieldPath,
                        &trace.dataset, error)) {
       return false;
     }
+    // The optional display members (acceptance wave 2): the AWR axis side
+    // and the curve color. Unknown spellings of axis_side fall back to the
+    // left axis; a non-#rrggbb color string falls back to the builder
+    // default — the model never rejects a document over them.
+    const QJsonValue axisSide = object.value(QStringLiteral("axis_side"));
+    if (axisSide.isString()) trace.axisSide = axisSide.toString();
+    const QJsonValue color = object.value(QStringLiteral("color"));
+    if (color.isString()) trace.color = color.toString();
     traces->append(trace);
   }
   return true;
@@ -493,15 +501,23 @@ bool altawrGraphsFromDisplayText(const QString& displayText,
         }
         const QString logField = tokens.at(8);
         const QStringList quoted = line.split(QLatin1Char('"'));
-        const auto appendAxis = [&](const QString& name, int logBit,
+        // The log field spellings this reader accepts: the fork builder's
+        // historical three characters (x | y | z) and the qucs-canonical
+        // two characters (x | yz packed: bit 1 = y log, bit 2 = z log) the
+        // shared Diagram::save writes (the wave-2 builder emits the
+        // canonical packing).
+        const bool yLogBit = logField.size() > 1 &&
+            ((logField.at(1).toLatin1() - '0') & 1) == 1;
+        const bool zLogBit = (logField.size() > 1 &&
+            ((logField.at(1).toLatin1() - '0') & 2) == 2) ||
+            (logField.size() > 2 && logField.at(2).toLatin1() == '1');
+        const auto appendAxis = [&](const QString& name, bool log,
                                     int autoPosition, int minimumPosition,
                                     int stepPosition, int maximumPosition,
                                     int labelSection) {
           AltawrGraphAxis axis;
           axis.name = name;
-          // Older files may carry a two-character log field (no z bit).
-          axis.log = logBit < logField.size() &&
-                     logField.at(logBit).toLatin1() != '0';
+          axis.log = log;
           axis.autoScale = tokens.at(autoPosition) == QLatin1String("1");
           axis.minimum = tokens.at(minimumPosition).toDouble();
           axis.step = tokens.at(stepPosition).toDouble();
@@ -511,12 +527,15 @@ bool altawrGraphsFromDisplayText(const QString& displayText,
                            : QString();
           axes.append(axis);
         };
-        appendAxis(QStringLiteral("x"), 0, 9, 10, 11, 12, 1);
-        appendAxis(QStringLiteral("y"), 1, 13, 14, 15, 16, 3);
+        appendAxis(QStringLiteral("x"),
+                   logField.size() > 0 &&
+                       logField.at(0).toLatin1() != '0',
+                   9, 10, 11, 12, 1);
+        appendAxis(QStringLiteral("y"), yLogBit, 13, 14, 15, 16, 3);
         appendAxis(graphType == QLatin1String("rectangular")
                        ? QStringLiteral("y2")
                        : QStringLiteral("z"),
-                   2, 17, 18, 19, 20, 5);
+                   zLogBit, 17, 18, 19, 20, 5);
       }
       inDiagram = true;
       continue;
@@ -559,6 +578,19 @@ bool altawrGraphsFromDisplayText(const QString& displayText,
               .arg(index);
       return false;
     }
+    // The record tail after the closing quote (the Graph::load field
+    // order): Color Thick Precision numMode Style yAxisNo MarkerStyle.
+    // The color rides into the model (the AWR curve colors round-trip) and
+    // yAxisNo = 1 reads back as the canonical right axis side.
+    const QStringList tail =
+        line.mid(varEnd + 1).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (tail.size() > 0) {
+      const QString color = tail.at(0);
+      if (color.startsWith(QLatin1Char('#')))
+        trace.color = color;
+    }
+    if (tail.size() > 5 && tail.at(5) == QLatin1String("1"))
+      trace.axisSide = QStringLiteral("right");
     current.traces.append(trace);
   }
   if (inDiagrams) {
@@ -582,13 +614,33 @@ QStringList altawrBuildDisplayTexts(const AltawrCanonicalProject& project,
     pages[page].append(graph);
   }
 
+  // The deterministic layout of the page's diagrams (acceptance wave 2,
+  // stage 4 FAIL: every diagram used to land at (0,0) with 600x400, so two
+  // AWR graphs on one page overlapped and the top axis labels clipped at
+  // the page edge). The cell reserves the diagram's own label zones (the
+  // Rect type draws its labels up to ~33 px above the frame): a single
+  // column, the top margin 40 px, the vertical stride 440 px — no overlap
+  // at any diagram count, and the <View> window covers the whole stack so
+  // the first open shows every diagram of the AWR window (the AWR window
+  // geometry itself is not carried by the canonical model — the reflow is
+  // the deterministic substitute).
+  constexpr int DiagramWidth = 600;
+  constexpr int DiagramHeight = 400;
+  constexpr int LayoutTopMargin = 40;
+  constexpr int LayoutStrideY = 440;
+  constexpr int PageWidth = 800;
+
   QStringList texts;
   for (auto page = pages.constBegin(); page != pages.constEnd(); ++page) {
     if (pageNames) pageNames->append(page.key());
     QString text;
     text += QStringLiteral("<Qucs Schematic " ALTAWR_DPL_VERSION ">\n");
     text += QStringLiteral("<Properties>\n");
-    text += QStringLiteral("  <View=0,0,800,600,1,0,0>\n");
+    const int contentHeight = LayoutTopMargin +
+        page.value().size() * LayoutStrideY;
+    text += QStringLiteral("  <View=0,0,%1,%2,1,0,0>\n")
+                .arg(PageWidth)
+                .arg(qMax(600, contentHeight));
     text += QStringLiteral("  <Grid=10,10,0>\n");
     text += QStringLiteral("  <DataSet=%1.dat>\n").arg(page.key());
     text += QStringLiteral("  <DataDisplay=%1.sch>\n").arg(page.key());
@@ -599,26 +651,32 @@ QStringList altawrBuildDisplayTexts(const AltawrCanonicalProject& project,
     text += QStringLiteral("<Components>\n</Components>\n");
     text += QStringLiteral("<Wires>\n</Wires>\n");
     text += QStringLiteral("<Diagrams>\n");
+    int diagramIndex = 0;
     for (const AltawrNamedGraph& graph : page.value()) {
-      // The shared Diagram::save line: type, geometry (defaults), the
-      // flags/grid fields, the packed axis-log characters, the per-axis
-      // fields and the quoted labels. Auto-scaled axes carry qucs's
-      // 1 0 0 0 placeholders; a manual axis writes limits and step.
+      const int cy = LayoutTopMargin + diagramIndex * LayoutStrideY;
+      ++diagramIndex;
+      // The shared Diagram::save line: type, geometry, the flags/grid
+      // fields, the packed axis-log characters (qucs packs y/z into ONE
+      // character: bit 1 = y log, bit 2 = z log), the per-axis fields, the
+      // rotation/notation/units tail and the quoted labels. Auto-scaled
+      // axes carry qucs's 1 0 0 0 placeholders; a manual axis writes
+      // limits and step.
       QString third;
       axisRoles(graph, &third);
       const QChar xLog = axisIsLog(graph, QStringLiteral("x")) ? QLatin1Char('1')
                                                               : QLatin1Char('0');
-      const QChar yLog = axisIsLog(graph, QStringLiteral("y")) ? QLatin1Char('1')
-                                                              : QLatin1Char('0');
-      const QChar zLog = axisIsLog(graph, third) ? QLatin1Char('1')
-                                                 : QLatin1Char('0');
-      QString line = QStringLiteral("<%1 0 0 600 400 3 #c0c0c0 1 ")
-                         .arg(graphTypeToQucsName(graph.graphType));
-      line += QString(xLog) + yLog + zLog + QLatin1Char(' ');
+      const int yzLog = (axisIsLog(graph, QStringLiteral("y")) ? 1 : 0) +
+                        (axisIsLog(graph, third) ? 2 : 0);
+      QString line = QStringLiteral("<%1 0 %2 %3 %4 3 #c0c0c0 1 ")
+                         .arg(graphTypeToQucsName(graph.graphType))
+                         .arg(cy)
+                         .arg(DiagramWidth)
+                         .arg(DiagramHeight);
+      line += xLog + QString::number(yzLog) + QLatin1Char(' ');
       line += axisFieldOf(graph, QStringLiteral("x")) + QLatin1Char(' ');
       line += axisFieldOf(graph, QStringLiteral("y")) + QLatin1Char(' ');
       line += axisFieldOf(graph, third) + QLatin1Char(' ');
-      line += QStringLiteral("0 0 0 1 \"");
+      line += QStringLiteral("0 0 0 1 0 0 \"");
       line += axisLabelOf(graph, QStringLiteral("x"));
       line += QStringLiteral("\" \"");
       line += axisLabelOf(graph, QStringLiteral("y"));
@@ -627,8 +685,24 @@ QStringList altawrBuildDisplayTexts(const AltawrCanonicalProject& project,
       line += QStringLiteral("\">\n");
       text += line;
       for (const AltawrGraphTrace& trace : graph.traces) {
-        text += QStringLiteral("\t<\"%1\" #cc0000 1 3 0 0 0 0>\n")
-                    .arg(joinVar(trace));
+        // The trace color: the canonical #rrggbb when present (the AWR
+        // curve colors), the historical builder default otherwise.
+        QString color = QStringLiteral("#cc0000");
+        if (trace.color.startsWith(QLatin1Char('#')))
+          color = trace.color;
+        // The axis side (acceptance wave 2): a canonical "right" trace of
+        // a rectangular graph rides the qucs right axis (yAxisNo = 1, the
+        // zAxis the Rect diagram draws on the right); every other shape
+        // keeps the left axis.
+        const int yAxisNo =
+            trace.axisSide.compare(QLatin1String("right"),
+                                   Qt::CaseInsensitive) == 0 &&
+                    graph.graphType == QLatin1String("rectangular")
+                ? 1
+                : 0;
+        text += QStringLiteral("\t<\"%1\" %2 1 3 0 0 %3 0>\n")
+                    .arg(joinVar(trace), color)
+                    .arg(yAxisNo);
       }
       text += QStringLiteral("  </%1>\n")
                   .arg(graphTypeToQucsName(graph.graphType));
@@ -725,4 +799,37 @@ bool altawrCollectProject(const QString& schPath,
     }
   }
   return true;
+}
+
+QString altawrResolveCanonicalSchematicPage(const QString& directory,
+                                            const QStringList& knownPaths) {
+  // The known page paths first (the import recorded exactly the page it
+  // built), then the sorted directory scan. A candidate counts only when
+  // it exists and its text carries the sidecar property line — the same
+  // marker loadProperties restores into Schematic::getAltawrCanonical.
+  QStringList candidates;
+  const auto addCandidate = [&candidates](const QString& path) {
+    if (path.isEmpty()) return;
+    if (candidates.contains(path)) return;
+    candidates.append(path);
+  };
+  for (const QString& known : knownPaths) addCandidate(known);
+  const QFileInfo dirInfo(directory);
+  if (dirInfo.isDir()) {
+    const QList<QFileInfo> schematics =
+        QDir(directory).entryInfoList(QStringList{QStringLiteral("*.sch")},
+                                      QDir::Files, QDir::Name);
+    for (const QFileInfo& entry : schematics)
+      addCandidate(entry.absoluteFilePath());
+  }
+  for (const QString& candidate : candidates) {
+    if (!QFileInfo::exists(candidate)) continue;
+    QFile page(candidate);
+    if (!page.open(QIODevice::ReadOnly)) continue;
+    const bool sidecar = QString::fromUtf8(page.readAll())
+                             .contains(QStringLiteral("<AltawrCanonical="));
+    page.close();
+    if (sidecar) return candidate;
+  }
+  return QString();
 }

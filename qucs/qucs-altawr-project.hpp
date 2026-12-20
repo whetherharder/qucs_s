@@ -64,6 +64,16 @@ struct AltawrGraphAxis {
 struct AltawrGraphTrace {
   QString expression; // the qucs data expression WITHOUT the ':' suffix
   QString dataset;    // dataset name (an AltawrProjectItem of "datasets")
+  // The canonical "axis_side" of the trace ("left" default / "right"): the
+  // right side routes the trace onto the qucs Rect diagram's second y axis
+  // (yAxisNo = 1; the acceptance wave-2 stage 4: the dB21 curve of the
+  // canonical fixture is a right-axis trace and was invisible on the left
+  // axis scale). Non-rectangular graphs keep the left axis.
+  QString axisSide;
+  // The canonical trace color (#rrggbb) when the document carries one; the
+  // display-page builder uses it verbatim (the AWR curve colors), empty =
+  // the historical builder default.
+  QString color;
 };
 
 // One named graph (the canonical "named_graph"): an AWR-style plot window.
@@ -133,5 +143,15 @@ QStringList altawrBuildDisplayTexts(const AltawrCanonicalProject& project,
 // passes. Fails with *error naming the problem file.
 bool altawrCollectProject(const QString& schPath,
                           AltawrCanonicalProject* project, QString* error);
+
+// Resolves the sidecar-bearing schematic page of a project directory
+// (acceptance wave 2, stage 3: the project-tree schematic row restores the
+// imported page on demand, even when its tab is closed): the knownPaths
+// candidates first (the import recorded the page it built), then the
+// sorted *.sch scan of the directory. Returns the first existing .sch whose
+// text carries the <AltawrCanonical= property line, or an empty string when
+// none does. Pure QtCore (the bridge tests exercise it headless).
+QString altawrResolveCanonicalSchematicPage(const QString& directory,
+                                            const QStringList& knownPaths);
 
 #endif // QUCS_ALTAWR_PROJECT_HPP

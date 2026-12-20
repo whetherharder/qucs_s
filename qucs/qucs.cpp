@@ -1852,9 +1852,14 @@ bool QucsApp::saveFile(QucsDoc *Doc)
 #if ALTAWR_BRIDGE
   // The import-editability save path: a sidecar-backed page syncs its
   // canonical document from the just-saved page text (the .sch itself is
-  // untouched; failures are named journal lines).
+  // untouched; failures are named journal lines). Display pages (.dpl)
+  // NEVER sync: a canonical-sync attempt on a data display was the false
+  // "canonical document was not updated" journal line of the acceptance
+  // wave-2 .dpl save — only an actual schematic-page sync attempt journals.
   if(Schematic *AltawrPage = dynamic_cast<Schematic*>(Doc))
-    if(!AltawrPage->getAltawrCanonical().isEmpty())
+    if(!AltawrPage->getAltawrCanonical().isEmpty() &&
+       !Doc->getDocName().endsWith(QStringLiteral(".dpl"),
+                                   Qt::CaseInsensitive))
       altawrSyncSidecarAfterSave(AltawrPage);
 #endif
 
@@ -1933,10 +1938,10 @@ void QucsApp::slotAltawrExportCanonicalJson()
         altawrShowProjectTree(project);
       }
     }
-    QMessageBox::information(this, tr("Export AltAWR canonical JSON"),
-        tr("Canonical JSON exported to:\n%1").arg(QDir::toNativeSeparators(jsonPath)));
+    QMessageBox::information(this, tr("Экспорт канонического JSON AltAWR"),
+        tr("Канонический JSON экспортирован в:\n%1").arg(QDir::toNativeSeparators(jsonPath)));
   } else {
-    QMessageBox::warning(this, tr("Export AltAWR canonical JSON"), error);
+    QMessageBox::warning(this, tr("Экспорт канонического JSON AltAWR"), error);
   }
 }
 
@@ -2090,11 +2095,14 @@ void QucsApp::altawrLiveProjectPageUpdate(const QString& schematicPath,
 // prefix; slotChangePage creates the page when it does not exist yet).
 // A schematic row activation (acceptance 2.4/3.6 "open the main schematic
 // from the tree"): open "<name>.sch" next to the current document when it
-// exists; otherwise fall back to the single sidecar-backed schematic page
-// of the session (the import builds ONE page for the canonical circuit and
-// names it after the input file, so the AWR schematic names rarely match a
-// file; the imported page IS that schematic's content). Named status
-// message when neither resolves — never silent.
+// exists; otherwise restore the imported canonical page ON DEMAND — the
+// import builds ONE page for the canonical circuit and names it after the
+// input file, so the AWR schematic names rarely match a file and the page
+// may be closed at click time. The candidates are the session's known
+// canonical page paths (recorded at import) plus a directory scan for
+// sidecar-bearing .sch files; slotChangePage loads a closed page from disk
+// and the <AltawrCanonical> property line restores the engine route. Named
+// status message when neither resolves — never silent.
 void QucsApp::altawrOpenProjectSchematic(const QString& schematicName)
 {
   const QucsDoc *Doc = getDoc();
@@ -2118,6 +2126,20 @@ void QucsApp::altawrOpenProjectSchematic(const QString& schematicName)
           5000);
       return;
     }
+  }
+  // The closed-page restore (acceptance wave 2, stage 3 FAIL): the known
+  // canonical page paths first (the import recorded them), then a scan of
+  // the current document's directory for a sidecar-bearing .sch — the
+  // single sidecar-backed page IS the project schematic's content.
+  const QString restored =
+      altawrResolveCanonicalSchematicPage(dir, altawrCanonicalPagePaths);
+  if(!restored.isEmpty()) {
+    slotChangePage(restored, QFileInfo(restored).fileName());
+    statusBar()->showMessage(
+        tr("Project schematic %1: the page %2 was reopened from disk")
+            .arg(schematicName, QFileInfo(restored).fileName()),
+        5000);
+    return;
   }
   statusBar()->showMessage(
       tr("No page for project schematic %1 (import the project first)")
@@ -2344,11 +2366,11 @@ void QucsApp::slotAltawrImportCanonicalJson()
   if(!Doc)
     return;
 
-  const QString title = tr("Import AltAWR canonical JSON (patched)");
+  const QString title = tr("Импорт канонического JSON AltAWR (исправленный)");
   Schematic *Sch = dynamic_cast<Schematic*>(Doc);
   if(!Sch) {
     QMessageBox::warning(this, title,
-        tr("The current document is not a schematic."));
+        tr("Текущий документ — не схема."));
     return;
   }
 
@@ -2420,7 +2442,7 @@ void QucsApp::slotAltawrImportCanonicalJson()
                QLatin1Char('\n');
   }
   for (const AltawrUnmatchedElement &Unmatched : plan.unmatched) {
-    details += tr("not matched: %1 (%2): %3")
+    details += tr("не сопоставлено: %1 (%2): %3")
                    .arg(Unmatched.id, Unmatched.kind, Unmatched.reason) +
                QLatin1Char('\n');
   }
@@ -2453,16 +2475,16 @@ void QucsApp::slotAltawrImportCanonicalJson()
 
   if(plan.updates.isEmpty()) {
     statusBar()->showMessage(tr("Ready."));
-    reportBox(tr("No component value differs from the canonical JSON "
-                 "(%1 element(s) not matched).")
+    reportBox(tr("Ни одно значение компонента не отличается от "
+                 "канонического JSON (не сопоставлено элементов: %1).")
                   .arg(plan.unmatched.size()));
     return;
   }
 
   // confirmation before touching the schematic
   const QMessageBox::StandardButton answer = QMessageBox::question(this, title,
-      tr("%1 element(s) will be updated, %2 not matched.\n"
-         "Apply the patched values to the schematic?")
+      tr("Будут обновлены элементы: %1, не сопоставлено: %2.\n"
+         "Применить исправленные значения к схеме?")
           .arg(plan.updates.size())
           .arg(plan.unmatched.size()),
       QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
@@ -2501,8 +2523,8 @@ void QucsApp::slotAltawrImportCanonicalJson()
                                .arg(plan.updates.size())
                                .arg(plan.unmatched.size()),
                            5000);
-  reportBox(tr("Applied %1 of %2 planned value(s).\n"
-               "%3 element(s) were not matched; the document is not saved yet.")
+  reportBox(tr("Применено %1 из %2 запланированных значений.\n"
+               "Не сопоставлено элементов: %3; документ ещё не сохранён.")
                 .arg(applied)
                 .arg(plan.updates.size())
                 .arg(plan.unmatched.size()));
@@ -2520,7 +2542,7 @@ void QucsApp::slotAltawrImportCanonicalJson()
 void QucsApp::slotAltawrImportCanonicalSchematic()
 {
 #if ALTAWR_BRIDGE
-  const QString title = tr("Import AltAWR canonical schematic...");
+  const QString title = tr("Импорт канонической схемы AltAWR...");
 
   QString fileName = QFileDialog::getOpenFileName(this, title,
       lastDirOpenSave.isEmpty() ? QString(QDir::homePath()) : lastDirOpenSave,
@@ -2619,6 +2641,10 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
   d->setIsAltawrImported(true);
   d->setAltawrCanonical(info.fileName()); // the in-memory sidecar of the
                                           // property line the page carries
+  // The project-tree rows restore this page on demand even after the tab
+  // is closed (acceptance wave 2): remember the absolute path.
+  if(!altawrCanonicalPagePaths.contains(schPath))
+    altawrCanonicalPagePaths.append(schPath);
   d->setAutoFitView(altawrImportAutoFitDefault());
   QPointer<Schematic> fitPage = d;
   QTimer::singleShot(0, this, [fitPage]() {
@@ -2642,25 +2668,26 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
 
   // The import report (the details carry the placeholder/skip lists).
   const QString route = report.layoutFromCanonical
-                            ? tr("canonical layout")
-                            : tr("auto-layout (deterministic, from ports)");
+                            ? tr("каноническая раскладка")
+                            : tr("авто-раскладка (детерминированная, от портов)");
   QString details;
   if(report.layoutFromCanonical)
-    details += tr("layout: the canonical presentation coordinates") +
+    details += tr("раскладка: канонические координаты представления") +
                QLatin1Char('\n');
   else
-    details += tr("layout: deterministic topological auto-layout "
-                  "(BFS depth from the ports = column)") +
+    details += tr("раскладка: детерминированная топологическая "
+                  "авто-раскладка (глубина BFS от портов = столбец)") +
                QLatin1Char('\n');
-  details += tr("%1 element(s), %2 port(s), %3 ground(s), %4 wire segment(s)")
+  details += tr("элементов: %1, портов: %2, земель: %3, сегментов проводов: %4")
                  .arg(report.componentsPlaced)
                  .arg(report.portsPlaced)
                  .arg(report.groundsPlaced)
                  .arg(report.wiresDrawn) +
              QLatin1Char('\n');
   for(const QString& id : report.placeholders)
-    details += tr("display-only SPfile section: %1 (the certified rccoax "
-                  "evaluation stays on the canonical route)").arg(id) +
+    details += tr("секция SPfile только для отображения: %1 "
+                  "(сертифицированный расчёт rccoax остаётся на "
+                  "каноническом маршруте)").arg(id) +
                QLatin1Char('\n');
   for(const QString& line : report.skipped)
     details += line + QLatin1Char('\n');
@@ -2720,6 +2747,10 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
 void QucsApp::altawrSyncSidecarAfterSave(Schematic* page)
 {
   const QString schPath = page->getDocName();
+  // A display page is never a sidecar carrier (defense in depth for the
+  // save hook's .dpl guard): saving a .dpl journals nothing.
+  if(schPath.endsWith(QStringLiteral(".dpl"), Qt::CaseInsensitive))
+    return;
   QString sidecarPath, resolveError;
   if(!altawrResolveSidecarPath(schPath, page->getAltawrCanonical(),
                                &sidecarPath, &resolveError)) {
@@ -2848,7 +2879,7 @@ void QucsApp::slotAltawrSaveCanonicalAs()
   const QString suggested =
       pageInfo.completeBaseName() + QStringLiteral(".altawr.json");
   const QString chosen = QFileDialog::getSaveFileName(
-      this, tr("Save as AltAWR project"),
+      this, tr("Сохранить как проект AltAWR"),
       pageInfo.absolutePath() + QDir::separator() + suggested,
       tr("AltAWR canonical project (*.json)"));
   if(chosen.isEmpty()) return;
@@ -2933,7 +2964,7 @@ void QucsApp::slotAltawrSaveEmpAs()
       new QProgressDialog(tr("Экспорт через AWRDE-воркер %1...")
                                .arg(endpoint),
                           tr("Отмена"), 0, 0, this);
-  progress->setWindowTitle(tr("Save as AWR project (.emp)"));
+  progress->setWindowTitle(tr("Сохранить как проект AWR (.emp)"));
   progress->setWindowModality(Qt::WindowModal);
   progress->setMinimumDuration(0);
   connect(progress, &QProgressDialog::canceled, this,
@@ -3223,15 +3254,15 @@ QDialog* altawrMakeProgressDialog(QucsApp* app, QLabel** labelOut,
 {
   QDialog* dialog = new QDialog(app);
   dialog->setObjectName(QStringLiteral("altawrRunProgressDialog"));
-  dialog->setWindowTitle(QucsApp::tr("Run AltAWR optimization"));
+  dialog->setWindowTitle(QucsApp::tr("Выполняется оптимизация AltAWR"));
   dialog->setModal(true);
   dialog->setWindowFlag(Qt::WindowCloseButtonHint, false);
   QVBoxLayout* layout = new QVBoxLayout(dialog);
   QLabel* label =
-      new QLabel(QucsApp::tr("Running AltAWR optimization..."), dialog);
+      new QLabel(QucsApp::tr("Выполняется оптимизация AltAWR..."), dialog);
   label->setObjectName(QStringLiteral("altawrRunProgressLabel"));
   layout->addWidget(label);
-  QPushButton* stop = new QPushButton(QucsApp::tr("Stop"), dialog);
+  QPushButton* stop = new QPushButton(QucsApp::tr("Стоп"), dialog);
   stop->setObjectName(QStringLiteral("altawrRunStopButton"));
   layout->addWidget(stop);
   layout->addStretch(1);
@@ -3308,8 +3339,8 @@ bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
                    [cancelled, label]() {
                      cancelled->store(true, std::memory_order_relaxed);
                      label->setText(
-                         QucsApp::tr("Stopping after the current "
-                                     "evaluation..."));
+                         QucsApp::tr("Остановка после текущей "
+                                     "оценки..."));
                    });
   QObject::connect(thread, &QThread::finished, progress,
                    [progress]() { progress->done(QDialog::Accepted); },
@@ -3404,8 +3435,9 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   if(canonicalMode) {
     if(stopped || budget) {
       checkpointNote = QucsApp::tr(
-          "The variable-driven document mode writes no Continue checkpoint "
-          "in this slice (the checkpoint surface is the element mode's).\n");
+          "Режим документа с переменными не пишет контрольную точку "
+          "продолжения в этом срезе (контрольные точки — поверхность "
+          "элементного режима).\n");
     }
   } else if(stopped || budget) {
     QString checkpointError;
@@ -3415,8 +3447,8 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
       return false;
     }
     checkpointNote = QucsApp::tr(
-        "A checkpoint was saved next to the schematic.\n"
-        "Use File -> Continue AltAWR optimization... to resume.\n");
+        "Контрольная точка сохранена рядом со схемой.\n"
+        "Продолжение: Файл -> Продолжить оптимизацию AltAWR...\n");
   } else {
     QFile::remove(altawrCheckpointPath(schPath)); // completed: clear one
   }
@@ -3428,20 +3460,58 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   const int applied = (failed || canonicalMode)
       ? 0 : altawrApplyPlan(Sch, report);
 
+  // The named journal line of EVERY terminal outcome (acceptance wave 2,
+  // stage 6: a finished/stopped/failed run must name itself in the AltAWR
+  // journal — the bare status line alone was the defect). The same
+  // "AltAWR ..." journal style the save/import routes use; the modal
+  // report box below stays the rich surface.
+  if(failed) {
+    app->altawrJournalMessage(
+        QucsApp::tr("AltAWR run FAILED after %1 evaluation(s) "
+                    "(termination: %2%3): cost %4 -> %5; nothing was "
+                    "applied to the schematic")
+            .arg(report.evaluations)
+            .arg(report.termination,
+                 report.terminationDetail.isEmpty()
+                     ? QString()
+                     : QStringLiteral(": ") + report.terminationDetail)
+            .arg(QString::number(report.initialCost, 'g', 10),
+                 QString::number(report.bestCost, 'g', 10)));
+  } else if(stopped) {
+    app->altawrJournalMessage(
+        QucsApp::tr("AltAWR run stopped at %1 evaluation(s): cost %2 -> %3 "
+                    "(%4 of %5 planned value(s) applied)")
+            .arg(report.evaluations)
+            .arg(QString::number(report.initialCost, 'g', 10),
+                 QString::number(report.bestCost, 'g', 10))
+            .arg(applied)
+            .arg(report.changes.size()));
+  } else {
+    app->altawrJournalMessage(
+        QucsApp::tr("AltAWR run finished: %1 evaluation(s), termination "
+                    "%2, cost %3 -> %4 (%5 of %6 planned value(s) applied)")
+            .arg(report.evaluations)
+            .arg(report.termination)
+            .arg(QString::number(report.initialCost, 'g', 10),
+                 QString::number(report.bestCost, 'g', 10))
+            .arg(applied)
+            .arg(report.changes.size()));
+  }
+
   QString details;
-  details += QucsApp::tr("Engine: %1").arg(report.engine) + QLatin1Char('\n');
-  details += QucsApp::tr("Algorithm: %1").arg(report.algorithm) + QLatin1Char('\n');
-  details += QucsApp::tr("Termination: %1").arg(report.termination) + QLatin1Char('\n');
+  details += QucsApp::tr("Движок: %1").arg(report.engine) + QLatin1Char('\n');
+  details += QucsApp::tr("Алгоритм: %1").arg(report.algorithm) + QLatin1Char('\n');
+  details += QucsApp::tr("Завершение: %1").arg(report.termination) + QLatin1Char('\n');
   if(!report.terminationDetail.isEmpty())
-    details += QucsApp::tr("Termination detail: %1").arg(report.terminationDetail) +
+    details += QucsApp::tr("Детали завершения: %1").arg(report.terminationDetail) +
                QLatin1Char('\n');
-  details += QucsApp::tr("Cost (initial -> best): %1 -> %2")
+  details += QucsApp::tr("Стоимость (начальная -> лучшая): %1 -> %2")
                  .arg(QString::number(report.initialCost, 'g', 10),
                       QString::number(report.bestCost, 'g', 10)) +
              QLatin1Char('\n');
-  details += QucsApp::tr("Evaluations: %1").arg(report.evaluations) + QLatin1Char('\n');
+  details += QucsApp::tr("Оценок: %1").arg(report.evaluations) + QLatin1Char('\n');
   if(report.priorEvaluations > 0)
-    details += QucsApp::tr("Evaluations accumulated (prior + this run): %1 + %2 = %3")
+    details += QucsApp::tr("Оценок накоплено (прошлые + этот прогон): %1 + %2 = %3")
                    .arg(report.priorEvaluations)
                    .arg(report.evaluations)
                    .arg(report.priorEvaluations + report.evaluations) +
@@ -3449,7 +3519,7 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   int goalCostIndex = 0;
   for (const AltawrRunoptGoalCost &GoalCost : report.goalCosts) {
     ++goalCostIndex;
-    details += QucsApp::tr("Goal %1 (%2, %3 at %4, weight %5): cost %6")
+    details += QucsApp::tr("Цель %1 (%2, %3 при %4, вес %5): стоимость %6")
                    .arg(QString::number(goalCostIndex),
                         GoalCost.measurement, GoalCost.rule,
                         QString::number(GoalCost.target, 'g', 10),
@@ -3458,9 +3528,9 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
                QLatin1Char('\n');
   }
   if(report.changes.isEmpty())
-    details += QucsApp::tr("No component value changed.") + QLatin1Char('\n');
+    details += QucsApp::tr("Ни одно значение компонента не изменилось.") + QLatin1Char('\n');
   else if(failed)
-    details += QucsApp::tr("Import-back plan (NOT applied):") + QLatin1Char('\n');
+    details += QucsApp::tr("План обратного импорта (НЕ применён):") + QLatin1Char('\n');
   for (const AltawrRunoptChange &Change : report.changes) {
     details += QucsApp::tr("%1 (%2): %3 -> %4")
                    .arg(Change.componentName, Change.propertyName,
@@ -3481,31 +3551,31 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
     QString reason;
     if(libraryError)
       reason = QucsApp::tr(
-          "the optimizer library reported an error "
-          "(termination: library_error).");
+          "библиотека оптимизатора сообщила об ошибке "
+          "(завершение: library_error).");
     else
       reason = QucsApp::tr(
-          "the best point found (cost %1) is worse than the start "
-          "(cost %2).")
+          "найденная лучшая точка (стоимость %1) хуже стартовой "
+          "(стоимость %2).")
           .arg(QString::number(report.bestCost, 'g', 10),
                QString::number(report.initialCost, 'g', 10));
     if(!report.terminationDetail.isEmpty())
       reason += QLatin1Char('\n') +
-          QucsApp::tr("Termination detail: %1").arg(report.terminationDetail);
+          QucsApp::tr("Детали завершения: %1").arg(report.terminationDetail);
     headline = QucsApp::tr(
-        "Optimization FAILED after %1 evaluation(s): %2"
-        "\nNothing was applied to the schematic; the document is unchanged."
+        "Оптимизация ЗАВЕРШИЛАСЬ НЕУДАЧНО после %1 оценок: %2"
+        "\nК схеме ничего не применено; документ не изменён."
         "\n%3")
         .arg(report.evaluations)
         .arg(reason)
         .arg(checkpointNote);
   } else if(stopped) {
     headline = QucsApp::tr(
-        "Optimization stopped at %1 evaluation(s); the best point found so "
-        "far was applied (cost %2 -> %3)."
-        "\nApplied %4 of %5 planned value(s)."
+        "Оптимизация остановлена на %1 оценках; применена лучшая найденная "
+        "точка (стоимость %2 -> %3)."
+        "\nПрименено %4 из %5 запланированных значений."
         "\n%6"
-        "The document is not saved yet.")
+        "Документ ещё не сохранён.")
         .arg(report.evaluations)
         .arg(QString::number(report.initialCost, 'g', 10))
         .arg(QString::number(report.bestCost, 'g', 10))
@@ -3514,10 +3584,10 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
         .arg(checkpointNote);
   } else {
     headline = QucsApp::tr(
-        "Optimization finished: %1 evaluation(s), cost %2 -> %3."
-        "\nApplied %4 of %5 planned value(s)."
+        "Оптимизация завершена: %1 оценок, стоимость %2 -> %3."
+        "\nПрименено %4 из %5 запланированных значений."
         "\n%6"
-        "The document is not saved yet.")
+        "Документ ещё не сохранён.")
         .arg(report.evaluations)
         .arg(QString::number(report.initialCost, 'g', 10))
         .arg(QString::number(report.bestCost, 'g', 10))
@@ -3554,7 +3624,7 @@ constexpr quint64 AltawrRunBudgetEvals = 200;
 void QucsApp::slotAltawrRunOptimization()
 {
 #if ALTAWR_BRIDGE
-  const QString title = tr("Run AltAWR optimization");
+  const QString title = tr("Запуск оптимизации AltAWR");
   QString schPath;
   QString schText;
   AltawrRunoptPreflight preflight;
@@ -3583,6 +3653,12 @@ void QucsApp::slotAltawrRunOptimization()
   const bool ok = altawrRunAsync(this, request, &report, &runError, &live);
   statusBar()->showMessage(tr("Ready."));
   if(!ok) {
+    // The named journal line (acceptance wave 2, stage 6: every failed or
+    // interrupted run names itself in the AltAWR journal — an unlabeled
+    // status alone is a defect).
+    altawrJournalMessage(tr("AltAWR run failed before any evaluation "
+                            "report: %1")
+                             .arg(runError));
     if(live != nullptr) live->close();
     QMessageBox::warning(this, title, runError);
     return;
@@ -3604,7 +3680,7 @@ void QucsApp::slotAltawrRunOptimization()
 void QucsApp::slotAltawrContinueOptimization()
 {
 #if ALTAWR_BRIDGE
-  const QString title = tr("Continue AltAWR optimization");
+  const QString title = tr("Продолжение оптимизации AltAWR");
   QString schPath;
   QString schText;
   AltawrRunoptPreflight preflight;
@@ -3615,7 +3691,8 @@ void QucsApp::slotAltawrContinueOptimization()
   QString error;
   if(!altawrLoadRunCheckpoint(schPath, &checkpoint, &error)) {
     QMessageBox::warning(this, title,
-        tr("No usable AltAWR optimization checkpoint next to %1:\n%2")
+        tr("Рядом с %1 нет пригодной контрольной точки оптимизации "
+           "AltAWR:\n%2")
             .arg(QDir::toNativeSeparators(schPath), error));
     return;
   }
@@ -3639,6 +3716,11 @@ void QucsApp::slotAltawrContinueOptimization()
   const bool ok = altawrRunAsync(this, request, &report, &runError);
   statusBar()->showMessage(tr("Ready."));
   if(!ok) {
+    // The named journal line (acceptance wave 2, stage 6): the failed
+    // continue names itself in the AltAWR journal too.
+    altawrJournalMessage(tr("AltAWR continue failed before any evaluation "
+                            "report: %1")
+                             .arg(runError));
     QMessageBox::warning(this, title, runError);
     return;
   }
@@ -3665,7 +3747,7 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
   Schematic *Sch = dynamic_cast<Schematic*>(Doc);
   if(!Sch) {
     QMessageBox::warning(this, title,
-        tr("The current document is not a schematic."));
+        tr("Текущий документ — не схема."));
     return false;
   }
 
@@ -3741,7 +3823,7 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
       if(!QFileInfo::exists(documentPath)) {
         QMessageBox::warning(
             this, title,
-            tr("The AltAWR sidecar file does not exist: %1")
+            tr("Файл сайдкара AltAWR не существует: %1")
                 .arg(QDir::toNativeSeparators(documentPath)));
         statusBar()->showMessage(tr("Ready."));
         return false;
@@ -3757,10 +3839,10 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
     }
     const QMessageBox::StandardButton answer = QMessageBox::question(
         this, title,
-        tr("The schematic pre-flight failed:\n%1\n\n"
-           "Run a variable-driven AltAWR canonical JSON document instead? "
-           "(its optimize variables become the optimization axes; the "
-           "variables start at mean(min,max).)")
+        tr("Предполёт схемы не прошёл:\n%1\n\n"
+           "Запустить вместо неё канонический JSON-документ AltAWR с "
+           "переменными? (его optimize-переменные становятся осями "
+           "оптимизации; переменные стартуют из mean(min,max).)")
             .arg(error),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if(answer != QMessageBox::Yes) {
@@ -3814,7 +3896,7 @@ void QucsApp::slotAltawrShowResults()
 {
   if(altawrShowStoredResultDialog(this, altawrResultsStoreKey()))
     return;
-  QMessageBox::information(this, tr("AltAWR optimization results"),
+  QMessageBox::information(this, tr("Результаты оптимизации AltAWR"),
       tr("No AltAWR optimization has run for the current project in this "
          "session. Run \"File -> Run AltAWR optimization...\" first."));
 }
@@ -3864,7 +3946,7 @@ void QucsApp::altawrUpdateContinueAction()
 void QucsApp::slotAltawrExportAwrSession()
 {
 #if ALTAWR_BRIDGE
-  const QString title = tr("Save as -> AltAWR session");
+  const QString title = tr("Сохранить как -> Сеанс AltAWR");
   QWidget *w = DocumentTab->currentWidget();
   QucsDoc *Doc = getDoc();
   if(!w || !Doc || isTextDocument(w) || Doc->getDocName().isEmpty()) {
@@ -3895,11 +3977,11 @@ void QucsApp::slotAltawrExportAwrSession()
                  empFiles.first();
   }
   const QString sourceEmp = QFileDialog::getOpenFileName(
-      this, tr("Select the original AWR .emp of the session"),
+      this, tr("Выберите исходный .emp сеанса AWR"),
       defaultEmp.isEmpty() ? QucsSettings.QucsWorkDir.absolutePath()
                            : defaultEmp,
-      tr("AWR project files") + QStringLiteral(" (*.emp);;") +
-          tr("Any File") + QStringLiteral(" (*)"));
+      tr("Файлы проектов AWR") + QStringLiteral(" (*.emp);;") +
+          tr("Любой файл") + QStringLiteral(" (*)"));
   if(sourceEmp.isEmpty()) {
     statusBar()->showMessage(tr("Ready."));
     return;
@@ -3912,9 +3994,9 @@ void QucsApp::slotAltawrExportAwrSession()
       QFileInfo(schPath).completeBaseName() +
       QStringLiteral(".altawr-session.json");
   const QString manifestPath = QFileDialog::getSaveFileName(
-      this, tr("Save the AltAWR session bundle"),
+      this, tr("Сохранить пакет сеанса AltAWR"),
       defaultManifest,
-      tr("AltAWR session manifests") + QStringLiteral(" (*.altawr-session.json)"));
+      tr("Манифесты сеансов AltAWR") + QStringLiteral(" (*.altawr-session.json)"));
   if(manifestPath.isEmpty()) {
     statusBar()->showMessage(tr("Ready."));
     return;

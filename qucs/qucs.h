@@ -166,6 +166,12 @@ public:
   // The dataset files THIS run created (the final-result protection above);
   // reset at every Run action.
   QStringList altawrLiveOwnedDatasets;
+  // The canonical (sidecar-backed) schematic page paths this session has
+  // seen (acceptance wave 2): the project-tree schematic rows open the
+  // imported page on demand even after its tab was closed (the import
+  // names the page after the input JSON while the AWR tree rows carry the
+  // AWR schematic names — the resolution is path-based, not tab-based).
+  QStringList altawrCanonicalPagePaths;
   AltawrProjectTreeDock *altawrProjectDock = nullptr;
   // The import-editability save path (the owner requirement: an imported
   // project stays editable and saves BOTH to the canonical JSON and to a
