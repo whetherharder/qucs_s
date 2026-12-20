@@ -1687,7 +1687,8 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
       return file.write(data) == static_cast<qint64>(data.size());
     };
     config.monitor = [&accumulator, &monitorSink, &request, &jsonIn,
-                      &reevalClock, &lastReevalBestIndex, &writeTextFile](
+                      &reevalClock, &lastReevalBestIndex, &writeTextFile,
+                      MinReevalSeconds](
         const altawr::optimizer::EvaluationMonitorRecord& record) {
       try {
         AltawrRunoptSCurves curves;
