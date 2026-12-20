@@ -328,12 +328,25 @@ AltawrMonitorDialog::AltawrMonitorDialog(const AltawrMonitorSetup& setup,
     gridStartHz_(gridStartHz), gridStopHz_(gridStopHz)
 {
   setAttribute(Qt::WA_DeleteOnClose);
-  setWindowTitle(QObject::tr("AltAWR live monitoring"));
+  setWindowTitle(QObject::tr("Живой мониторинг AltAWR"));
   setProperty("altawrResultDialog", true);
   setModal(false);
 
+  // The wall-clock publish cadence (the acceptance wave-2 stage-6 fix): a
+  // positive update interval drives the repeating timer; the snapshots the
+  // worker publishes coalesce into the pending slot and the timer applies
+  // the latest one. 0/negative = the legacy evaluation-driven cadence
+  // (every publish applies immediately).
+  if(setup_.updateSeconds > 0.0) {
+    publishTimer_.setInterval(
+        qMax(1, static_cast<int>(setup_.updateSeconds * 1000.0)));
+    connect(&publishTimer_, &QTimer::timeout, this,
+            &AltawrMonitorDialog::applyPendingSnapshot);
+    publishTimer_.start();
+  }
+
   auto* layout = new QVBoxLayout(this);
-  statusLabel = new QLabel(QObject::tr("Waiting for the first evaluations..."),
+  statusLabel = new QLabel(QObject::tr("Ожидание первых оценок..."),
                            this);
   statusLabel->setObjectName(QStringLiteral("altawrMonitorStatusLabel"));
   layout->addWidget(statusLabel);
@@ -341,7 +354,7 @@ AltawrMonitorDialog::AltawrMonitorDialog(const AltawrMonitorSetup& setup,
   // быть указано число итераций в секунду и максимальное время итерации» —
   // the mean and trailing-window rates plus the elapsed time, refreshed
   // per publish from the snapshot's accumulator timings).
-  perfLabel = new QLabel(QObject::tr("evals/sec: —"), this);
+  perfLabel = new QLabel(QObject::tr("оценок/с: —"), this);
   perfLabel->setObjectName(QStringLiteral("altawrMonitorPerfLabel"));
   layout->addWidget(perfLabel);
 
@@ -408,38 +421,67 @@ void AltawrMonitorDialog::publishSnapshot(const AltawrMonitorSnapshot& snapshot)
   QMetaObject::invokeMethod(
       this,
       [this, snapshot]() {
-        if(statusLabel == nullptr) return;
-        if(snapshot.hasBest) {
-          statusLabel->setText(QObject::tr(
-              "Evaluation %1 | best cost: %2")
-              .arg(snapshot.evaluations)
-              .arg(QString::number(snapshot.bestCost, 'g', 10)));
-        } else {
-          statusLabel->setText(QObject::tr("Evaluation %1")
-                                   .arg(snapshot.evaluations));
+        // The timer-driven cadence (the wave-2 stage-6 fix): with a set
+        // interval the snapshot lands in the pending slot — the wall clock
+        // applies the latest one, so the bursty feed arrivals (the
+        // archipelago barrier commits) neither stretch the cadence nor
+        // pile up GUI work. The completion flush bypasses the timer (the
+        // final state must reach the window at once).
+        if(snapshot.finalFlush || setup_.updateSeconds <= 0.0) {
+          applySnapshotNow(snapshot);
+          return;
         }
-        if(perfLabel != nullptr) {
-          const int minutes = static_cast<int>(snapshot.elapsedSeconds) / 60;
-          const int seconds =
-              static_cast<int>(snapshot.elapsedSeconds) % 60;
-          perfLabel->setText(QObject::tr(
-              "evals/sec: mean %1 | last 10 s %2 | elapsed %3:%4")
-              .arg(QString::number(snapshot.meanEvalsPerSecond, 'f', 2),
-                   QString::number(snapshot.windowEvalsPerSecond, 'f', 2))
-              .arg(minutes, 2, 10, QLatin1Char('0'))
-              .arg(seconds, 2, 10, QLatin1Char('0')));
-        }
-        plot->applySnapshot(snapshot);
-        // The live project-graphs publisher (the main window's slot,
-        // connected by altawrRunAsync): refreshes the open display pages'
-        // live datasets with THIS snapshot on the GUI thread.
-        emit snapshotPublished(snapshot);
+        pendingSnapshot_ = snapshot;
+        hasPendingSnapshot_ = true;
       },
       Qt::QueuedConnection);
 }
 
+void AltawrMonitorDialog::applyPendingSnapshot()
+{
+  if(!hasPendingSnapshot_)
+    return;
+  const AltawrMonitorSnapshot snapshot = pendingSnapshot_;
+  hasPendingSnapshot_ = false;
+  applySnapshotNow(snapshot);
+}
+
+void AltawrMonitorDialog::applySnapshotNow(
+    const AltawrMonitorSnapshot& snapshot)
+{
+  if(statusLabel == nullptr) return;
+  if(snapshot.hasBest) {
+    statusLabel->setText(QObject::tr(
+        "Оценка %1 | лучшая стоимость: %2")
+        .arg(snapshot.evaluations)
+        .arg(QString::number(snapshot.bestCost, 'g', 10)));
+  } else {
+    statusLabel->setText(QObject::tr("Оценка %1")
+                             .arg(snapshot.evaluations));
+  }
+  if(perfLabel != nullptr) {
+    const int minutes = static_cast<int>(snapshot.elapsedSeconds) / 60;
+    const int seconds =
+        static_cast<int>(snapshot.elapsedSeconds) % 60;
+    perfLabel->setText(QObject::tr(
+        "оценок/с: среднее %1 | последние 10 с %2 | прошло %3:%4")
+        .arg(QString::number(snapshot.meanEvalsPerSecond, 'f', 2),
+             QString::number(snapshot.windowEvalsPerSecond, 'f', 2))
+        .arg(minutes, 2, 10, QLatin1Char('0'))
+        .arg(seconds, 2, 10, QLatin1Char('0')));
+  }
+  if(plot != nullptr) plot->applySnapshot(snapshot);
+  // The live project-graphs publisher (the main window's slot,
+  // connected by altawrRunAsync): refreshes the open display pages'
+  // live datasets with THIS snapshot on the GUI thread.
+  emit snapshotPublished(snapshot);
+}
+
 void AltawrMonitorDialog::showFinalResults(const AltawrRunoptReport& report)
 {
+  // The run is over: the coalescing timer has nothing left to deliver (the
+  // final flush applied immediately on the publish path).
+  publishTimer_.stop();
   // The completion transition: this window remains open and gains the
   // final before/after results panel (the results view) below the live
   // plots. The worker is joined by now, so closing is safe again. The
@@ -461,11 +503,11 @@ void AltawrMonitorDialog::showFinalResults(const AltawrRunoptReport& report)
       ++index) {
     goalChipLabels.at(index)->setText(
         goalChipLabels.at(index)->text() +
-        QObject::tr(" — cost %1")
+        QObject::tr(" — стоимость %1")
             .arg(QString::number(report.goalCosts.at(index).cost, 'g', 10)));
   }
   if(finalPanel != nullptr) return;
-  setWindowTitle(QObject::tr("AltAWR optimization results"));
+  setWindowTitle(QObject::tr("Результаты оптимизации AltAWR"));
   if(plotsLayout == nullptr || !report.curvesError.isEmpty()) {
     // The before/after collection failed (or the layout is unexpected):
     // the live plots and the status line stay; the named curves failure

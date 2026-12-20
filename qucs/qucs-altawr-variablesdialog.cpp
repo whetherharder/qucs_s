@@ -81,29 +81,29 @@ QList<AltawrVariableEdit> parseMembers(const QJsonObject& root,
 AltawrVariablesDialog::AltawrVariablesDialog(QWidget* parent)
   : QDialog(parent)
 {
-  setWindowTitle(tr("AltAWR global variables"));
+  setWindowTitle(tr("Глобальные переменные AltAWR"));
   setModal(true);
   resize(560, 480);
 
   QVBoxLayout* layout = new QVBoxLayout(this);
   layout->addWidget(new QLabel(
-      tr("Project global variables (name = value) and equations (name = "
+      tr("Глобальные переменные проекта (имя = значение) и уравнения (имя = "
          "expression), verbatim from the canonical document. Apply "
          "re-resolves the dependent element parameters through the "
          "certified evaluator; a broken expression is a named error and "
          "the document stays untouched."), this));
-  layout->addWidget(new QLabel(tr("Variables"), this));
+  layout->addWidget(new QLabel(tr("Переменные"), this));
 
   table = new QTableWidget(0, 2, this);
-  table->setHorizontalHeaderLabels({tr("Name"), tr("Value")});
+  table->setHorizontalHeaderLabels({tr("Имя"), tr("Значение")});
   table->horizontalHeader()->setStretchLastSection(true);
   table->verticalHeader()->setVisible(false);
   layout->addWidget(table, 2);
 
-  layout->addWidget(new QLabel(tr("Equations"), this));
+  layout->addWidget(new QLabel(tr("Уравнения"), this));
   QTableWidget* equationsTable = new QTableWidget(0, 2, this);
   equationsTable->setObjectName(QStringLiteral("altawrEquationsTable"));
-  equationsTable->setHorizontalHeaderLabels({tr("Name"), tr("Expression")});
+  equationsTable->setHorizontalHeaderLabels({tr("Имя"), tr("Выражение")});
   equationsTable->horizontalHeader()->setStretchLastSection(true);
   equationsTable->verticalHeader()->setVisible(false);
   layout->addWidget(equationsTable, 3);
@@ -115,13 +115,13 @@ AltawrVariablesDialog::AltawrVariablesDialog(QWidget* parent)
   layout->addWidget(errorLabel);
 
   QHBoxLayout* buttons = new QHBoxLayout();
-  QPushButton* apply = new QPushButton(tr("Apply"), this);
+  QPushButton* apply = new QPushButton(tr("Применить"), this);
   connect(apply, &QPushButton::clicked, this,
           &AltawrVariablesDialog::collectAndApply);
-  QPushButton* revert = new QPushButton(tr("Revert"), this);
+  QPushButton* revert = new QPushButton(tr("Вернуть"), this);
   connect(revert, &QPushButton::clicked, this,
           &AltawrVariablesDialog::revertRequested);
-  QPushButton* close = new QPushButton(tr("Close"), this);
+  QPushButton* close = new QPushButton(tr("Закрыть"), this);
   connect(close, &QPushButton::clicked, this, &QDialog::close);
   buttons->addWidget(apply);
   buttons->addWidget(revert);

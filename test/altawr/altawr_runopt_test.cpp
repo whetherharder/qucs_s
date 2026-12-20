@@ -101,7 +101,11 @@
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QEventLoop>
+#include <QRect>
+#include <QScreen>
+#include <QScrollArea>
 #include <QThread>
 #include <QFile>
 #include <QFileInfo>
@@ -661,7 +665,7 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
       table ? qobject_cast<QComboBox*>(table->cellWidget(0, 3)) : nullptr;
   check(ruleCombo != nullptr, "the goal row carries the rule combo");
   if(ruleCombo) {
-    const int lessIndex = ruleCombo->findText(QStringLiteral("less than"));
+    const int lessIndex = ruleCombo->findText(QStringLiteral("меньше"));
     check(lessIndex >= 0, "the rule combo lists 'less than'");
     ruleCombo->setCurrentIndex(lessIndex);
     AltawrRunoptRequest ruleRequest;
@@ -701,6 +705,124 @@ void runDialogSmoke(const AltawrRunoptPreflight& preflight)
 // the selection mapped onto the request, and the named validation against
 // the registry (mkl is the deterministic not-compiled-in name in every
 // build).
+// The acceptance wave-2 dialog guards: the screen-fit cap (stage 5 FAIL:
+// the dialog measured 1178 px on a 1024 px screen — Run/Cancel outside the
+// viewport), the internal scroll host, the full algorithm registry in the
+// combo (stage 5: the popup viewport truncated the list at the
+// QComboBox default of 10 visible items) and the Russian dialog surface.
+void runDialogScreenFitAndRegistry(const AltawrRunoptPreflight& preflight)
+{
+  AltawrRunDialog dialog(preflight);
+
+  // The Russian dialog surface (the mixed-language finding): the title and
+  // the run button are Russian literals now.
+  check(dialog.windowTitle() == QStringLiteral("Запуск оптимизации AltAWR"),
+        "wave2: the run dialog title is Russian");
+  auto* buttons = dialog.findChild<QDialogButtonBox*>();
+  check(buttons != nullptr &&
+            buttons->button(QDialogButtonBox::Ok)->text() ==
+                QStringLiteral("Запустить"),
+        "wave2: the run button is Russian");
+
+  // The screen-fit cap: the dialog never exceeds the available screen
+  // geometry, the scroll host exists, and the button box stays OUTSIDE the
+  // scrolled content (always reachable).
+  const QRect available = QApplication::primaryScreen()->availableGeometry();
+  check(dialog.maximumWidth() > 0 &&
+            dialog.maximumWidth() <= available.width(),
+        "wave2: the run dialog width is capped by the screen");
+  check(dialog.maximumHeight() > 0 &&
+            dialog.maximumHeight() <= available.height(),
+        "wave2: the run dialog height is capped by the screen "
+        "(the 1178-px-on-1024 screen defect class)");
+  auto* scroll = dialog.findChild<QScrollArea*>(
+      QStringLiteral("altawrRunDialogContentScroll"));
+  check(scroll != nullptr, "wave2: the run dialog hosts an internal scroll");
+  if(buttons != nullptr && scroll != nullptr) {
+    check(buttons->parentWidget() != scroll->widget(),
+          "wave2: Run/Cancel stay pinned outside the scrolled content");
+  }
+
+  // The algorithm registry is fully enumerable: the combo item count
+  // equals the available registry entries, and the popup budget covers the
+  // whole list (the 10-of-16 acceptance read).
+  QComboBox* algorithm =
+      dialog.findChild<QComboBox*>(QStringLiteral("altawrAlgorithmCombo"));
+  check(algorithm != nullptr, "wave2: the algorithm combo exists");
+  if(algorithm != nullptr) {
+    int availableCount = 0;
+    bool sgaAvailable = false;
+    bool mbhAvailable = false;
+    for(const AltawrRunoptAlgorithmEntry& entry :
+        altawrRunoptAlgorithmEntries()) {
+      if(!entry.available) continue;
+      ++availableCount;
+      sgaAvailable |= entry.name == QStringLiteral("pagmo_sga");
+      mbhAvailable |= entry.name == QStringLiteral("pagmo_mbh");
+    }
+    check(algorithm->count() == availableCount,
+          "wave2: the combo lists exactly the available registry entries");
+    check(algorithm->maxVisibleItems() >= algorithm->count(),
+          "wave2: the popup budget covers the whole list (no 10-item "
+          "viewport truncation)");
+#if defined(ALTAWR_WITH_PAGMO)
+    check(availableCount >= 16,
+          "wave2: the pagmo+NLopt build registers all 16 algorithms");
+    check(sgaAvailable && mbhAvailable,
+          "wave2: the pagmo kernel entries are available");
+    check(algorithm->findText(QStringLiteral("pagmo sga")) >= 0 &&
+              algorithm->findText(QStringLiteral("pagmo mbh (restart wrapper)"))
+                  >= 0,
+          "wave2: the pagmo kernel labels are in the combo");
+#endif
+  }
+}
+
+// The live-publish cadence guard (stage 6: the feed-driven publishes
+// decayed to 0.74 Hz with 0.28-2.57 s jitter under the archipelago
+// barriers): with a set interval the snapshot lands in the pending slot
+// (nothing applies before the timer tick) and the wall clock applies it —
+// the completion flush bypasses the timer.
+void runMonitorDialogCadence()
+{
+  AltawrMonitorSetup setup;
+  setup.enabled = true;
+  setup.updateSeconds = 1.0;
+  AltawrMonitorDialog dialog(setup, QList<AltawrRunoptGoal>(), 1.0e6, 2.0e6,
+                             nullptr);
+  QLabel* status = dialog.findChild<QLabel*>(
+      QStringLiteral("altawrMonitorStatusLabel"));
+  check(status != nullptr, "wave2 cadence: the status label exists");
+
+  AltawrMonitorSnapshot snapshot;
+  snapshot.evaluations = 7;
+  snapshot.hasBest = true;
+  snapshot.bestCost = 0.5;
+  dialog.publishSnapshot(snapshot);
+  // The publish must NOT apply synchronously (the pending slot + timer).
+  check(status->text().contains(QStringLiteral("Ожидание")),
+        "wave2 cadence: a timed publish defers to the wall-clock tick");
+
+  // The timer applies within its interval (+ slack for the CI scheduler).
+  QElapsedTimer waitClock;
+  waitClock.start();
+  while(waitClock.elapsed() < 2500 &&
+        !status->text().contains(QStringLiteral("Оценка")))
+    QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(status->text().contains(QStringLiteral("Оценка")),
+        "wave2 cadence: the timer applies the pending snapshot at the set "
+        "interval");
+
+  // The completion flush bypasses the timer: immediate apply.
+  AltawrMonitorSnapshot finalSnapshot;
+  finalSnapshot.evaluations = 9;
+  finalSnapshot.finalFlush = true;
+  dialog.publishSnapshot(finalSnapshot);
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(status->text().contains(QStringLiteral("Оценка 9")),
+        "wave2 cadence: the completion flush applies immediately");
+}
+
 void runSolverBackendCombo(const AltawrRunoptPreflight& preflight)
 {
   AltawrRunDialog dialog(preflight);
@@ -4581,6 +4703,10 @@ void runMonitorDialogSmoke()
   AltawrMonitorSetup setup;
   setup.enabled = true;
   setup.everyEvaluations = 1;
+  // The legacy immediate-publish path (updateSeconds <= 0): this smoke
+  // asserts the delivered snapshot, not the timed cadence — the wave-2
+  // timer coalescing owns the timed path (runMonitorDialogCadence).
+  setup.updateSeconds = 0.0;
   setup.plotBestCost = true;
   setup.plotScatter = true;
   setup.plotSCurves = true;
@@ -5056,6 +5182,10 @@ void runAcceptanceDryRun(const QString& runoptPath)
   AltawrMonitorSetup setup;
   setup.enabled = true;
   setup.everyEvaluations = 1;
+  // The legacy immediate-publish path (updateSeconds <= 0): this
+  // acceptance view asserts the delivered snapshot's pixels, not the
+  // timed cadence (runMonitorDialogCadence covers that).
+  setup.updateSeconds = 0.0;
   setup.plotBestCost = true;
   setup.plotScatter = true;
   setup.plotSCurves = true;
@@ -5637,7 +5767,7 @@ void runRemoteEndpointProbe()
   // The flight lands within a few seconds (loopback connect + greeting);
   // the button returns to "Check" when it does.
   const auto probeFinished = [&]() {
-    return probeButton->text() == QLatin1String("Check") &&
+    return probeButton->text() == QStringLiteral("Проверить") &&
            table->item(0, 1) != nullptr &&
            table->item(0, 1)->text().startsWith(QLatin1String("OK"));
   };
@@ -5674,9 +5804,9 @@ void runRemoteEndpointProbe()
                    &QEventLoop::quit);
   deadTimeout.start(30000);
   const auto deadProbeFinished = [&]() {
-    return probeButton->text() == QLatin1String("Check") &&
+    return probeButton->text() == QStringLiteral("Проверить") &&
         table->item(0, 1) != nullptr &&
-        table->item(0, 1)->text().startsWith(QLatin1String("FAIL"));
+        table->item(0, 1)->text().startsWith(QStringLiteral("СБОЙ"));
   };
   while(!deadProbeFinished() && deadTimeout.isActive()) {
     deadLoop.processEvents(QEventLoop::AllEvents, 50);
@@ -6166,11 +6296,13 @@ int main(int argc, char* argv[])
           "dialog smoke: pre-flight succeeds");
     if(failures == 0) {
       runDialogSmoke(preflight);
+      runDialogScreenFitAndRegistry(preflight);
       runSolverBackendCombo(preflight);
       runGoalRangesDialog(preflight);
       runRegistryDrivenCombo(preflight);
     }
   }
+  runMonitorDialogCadence();
   runAlgorithmFailFasts();
   runAlgorithmPersistence();
   runAlgorithmSwitchChain();

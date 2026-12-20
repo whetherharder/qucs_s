@@ -63,6 +63,7 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QWidget>
 
 #include <memory>
@@ -142,6 +143,12 @@ class AltawrMonitorDialog : public QDialog {
   void showFinalResults(const AltawrRunoptReport& report);
 
  private:
+  // Applies one snapshot to the labels, the plots and (through
+  // snapshotPublished) the open project pages. Must run on the GUI thread.
+  void applySnapshotNow(const AltawrMonitorSnapshot& snapshot);
+  // The wall-clock publish tick of the timer coalescing.
+  void applyPendingSnapshot();
+
   AltawrMonitorSetup setup_;
   QList<AltawrRunoptGoal> goals_;
   double gridStartHz_ = 0.0;
@@ -158,6 +165,17 @@ class AltawrMonitorDialog : public QDialog {
   QList<QLabel*> goalChipLabels; // the Objective panel's per-goal chips,
                                  // in goal order (cost appended at
                                  // completion)
+  // The timer-driven publish cadence (acceptance wave 2, stage 6: the
+  // requested 1 Hz decayed to 0.74 Hz with 0.28-2.57 s jitter because the
+  // publishes rode the feed arrivals — archipelago barrier commits come in
+  // bursts). publishSnapshot stores the latest snapshot and arms this
+  // timer; the wall clock, not the feed clock, applies it — the set
+  // interval holds within the timer resolution even during the barrier
+  // bursts, and the GUI processes at most one snapshot per interval (no
+  // repaint pile-up, Stop stays responsive).
+  QTimer publishTimer_;
+  AltawrMonitorSnapshot pendingSnapshot_;
+  bool hasPendingSnapshot_ = false;
  signals:
   // Emitted on the GUI thread from applySnapshot (the live project-graphs
   // slice, qucs_s nb/varopt-run-dialog): the main window's project-page

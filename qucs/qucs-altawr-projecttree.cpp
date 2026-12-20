@@ -23,15 +23,15 @@
 #include <QTreeWidget>
 
 AltawrProjectTreeDock::AltawrProjectTreeDock(QWidget* parent)
-  : QDockWidget(tr("AltAWR Project"), parent)
+  : QDockWidget(tr("Проект AltAWR"), parent)
 {
   setObjectName(QStringLiteral("altawrProjectTreeDock"));
 
   tree = new QTreeWidget(this);
   tree->setObjectName(QStringLiteral("altawrProjectTreeWidget"));
   tree->setColumnCount(3);
-  tree->setHeaderLabels(QStringList() << tr("Name") << tr("Type")
-                                      << tr("Dataset"));
+  tree->setHeaderLabels(QStringList() << tr("Имя") << tr("Тип")
+                                      << tr("Датасет"));
   tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   tree->setRootIsDecorated(true);
   tree->setUniformRowHeights(true);
@@ -73,8 +73,8 @@ void AltawrProjectTreeDock::setGlobalEquations(
 {
   delete globalEquationsItem;
   globalEquationsItem = new QTreeWidgetItem();
-  globalEquationsItem->setText(0, tr("Global Equations"));
-  globalEquationsItem->setText(1, tr("%1 var(s), %2 eqn(s)")
+  globalEquationsItem->setText(0, tr("Глобальные уравнения"));
+  globalEquationsItem->setText(1, tr("%1 перем., %2 уравн.")
                                    .arg(variables.size())
                                    .arg(equations.size()));
   globalEquationsItem->setData(0, Qt::UserRole,
@@ -103,12 +103,12 @@ void AltawrProjectTreeDock::setProject(const AltawrCanonicalProject& project)
   globalEquationsItem = nullptr; // cleared with the tree
 
   auto *schematics = new QTreeWidgetItem(tree);
-  schematics->setText(0, tr("Schematics"));
+  schematics->setText(0, tr("Схемы"));
   schematics->setExpanded(true);
   for (const AltawrProjectItem& item : project.schematics) {
     auto *row = new QTreeWidgetItem(schematics);
     row->setText(0, item.name);
-    row->setText(1, tr("schematic"));
+    row->setText(1, tr("схема"));
     row->setText(2, item.file);
     // The schematic-page marker: activation opens the SCHEMATIC page
     // (UserRole+1 distinguishes it from the graph rows' display base in
@@ -118,17 +118,17 @@ void AltawrProjectTreeDock::setProject(const AltawrCanonicalProject& project)
   }
 
   auto *datasets = new QTreeWidgetItem(tree);
-  datasets->setText(0, tr("Datasets"));
+  datasets->setText(0, tr("Датасеты"));
   datasets->setExpanded(true);
   for (const AltawrProjectItem& item : project.datasets) {
     auto *row = new QTreeWidgetItem(datasets);
     row->setText(0, item.name);
-    row->setText(1, tr("dataset"));
+    row->setText(1, tr("датасет"));
     row->setText(2, item.file);
   }
 
   auto *graphs = new QTreeWidgetItem(tree);
-  graphs->setText(0, tr("Graphs"));
+  graphs->setText(0, tr("Графики"));
   graphs->setExpanded(true);
   for (const AltawrNamedGraph& graph : project.graphs) {
     auto *row = new QTreeWidgetItem(graphs);

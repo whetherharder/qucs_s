@@ -375,7 +375,7 @@ class AltawrResultDialog : public QDialog {
     : QDialog(parent)
   {
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle(tr("AltAWR optimization results"));
+    setWindowTitle(tr("Результаты оптимизации AltAWR"));
     setProperty("altawrResultDialog", true);
     // Non-modal: the user keeps working on the schematic with the curves
     // visible. An already-open dialog of this window is closed by
@@ -410,9 +410,9 @@ class AltawrResultDialog : public QDialog {
 
     // Mode selector (dB magnitude is the default display).
     auto* modeRow = new QHBoxLayout;
-    auto* dbButton = new QRadioButton(tr("dB magnitude"), this);
+    auto* dbButton = new QRadioButton(tr("Величина, дБ"), this);
     dbButton->setObjectName(QStringLiteral("altawrResultsModeDb"));
-    auto* linearButton = new QRadioButton(tr("Linear magnitude"), this);
+    auto* linearButton = new QRadioButton(tr("Линейная величина"), this);
     linearButton->setObjectName(QStringLiteral("altawrResultsModeLinear"));
     dbButton->setChecked(true);
     connect(dbButton, &QRadioButton::toggled, plot,
@@ -558,7 +558,7 @@ void altawrShowResultDialog(QWidget* parent, const AltawrRunoptReport& report)
     if(!dialog->plotWidget()->setCurves(report.curvesBefore,
                                         report.curvesAfter, &error)) {
       delete dialog;
-      QMessageBox::warning(parent, QObject::tr("AltAWR optimization results"),
+      QMessageBox::warning(parent, QObject::tr("Результаты оптимизации AltAWR"),
                            error);
       return;
     }

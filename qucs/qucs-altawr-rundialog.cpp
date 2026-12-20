@@ -37,6 +37,8 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSettings>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
@@ -176,26 +178,41 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
     preflight(preflightData),
     schematicPath(schematicPath)
 {
-  setWindowTitle(tr("Run AltAWR optimization"));
+  setWindowTitle(tr("Запуск оптимизации AltAWR"));
   setModal(true);
 
   QVBoxLayout* mainLayout = new QVBoxLayout(this);
+
+  // The screen-fit guarantee (acceptance wave 2, stage 5 FAIL: the dialog
+  // measured 1178 px tall on a 1024 px screen — Run/Cancel were outside
+  // the viewport): every scrollable group lives inside ONE internal
+  // QScrollArea, the Run/Cancel button box stays pinned below it, and the
+  // dialog never exceeds the screen's available geometry. The 1280x1024
+  // and the 1024-height screens both keep every action reachable; the
+  // content scrolls inside instead.
+  QWidget* content = new QWidget(this);
+  QVBoxLayout* contentLayout = new QVBoxLayout(content);
 
   // Frequency grid (.SP), prefilled and editable; the run evaluates (and
   // sets every goal window over) exactly this grid. The multi-.SP selector
   // above the grid binds the run to one analysis (the AWR binding model):
   // picking one prefills the grid with that analysis's sweep.
-  QGroupBox* gridGroup = new QGroupBox(tr("Frequency grid (.SP)"), this);
+  QGroupBox* gridGroup = new QGroupBox(tr("Сетка частот (.SP)"), content);
   QFormLayout* gridForm = new QFormLayout(gridGroup);
   analysisCombo = new QComboBox(gridGroup);
   analysisCombo->setObjectName(QStringLiteral("altawrAnalysisCombo"));
   for (const AltawrRunoptAnalysis& analysis : preflight.analyses) {
     analysisCombo->addItem(analysis.name, analysis.name);
   }
+  // The full list stays reachable in the popup (the acceptance wave-2
+  // stage-5 read enumerated only the first ten items of the popup
+  // viewport — QComboBox defaults maxVisibleItems to 10): every combo of
+  // the dialog raises its popup item budget to its item count.
+  analysisCombo->setMaxVisibleItems(qMax(analysisCombo->count(), 16));
   analysisNoticeLabel = new QLabel(preflight.analysisNotice, gridGroup);
   analysisNoticeLabel->setObjectName(
       QStringLiteral("altawrAnalysisNotice"));
-  gridForm->addRow(tr(".SP analysis"), analysisCombo);
+  gridForm->addRow(tr("Анализ .SP"), analysisCombo);
   gridForm->addRow(analysisNoticeLabel);
   const auto analysisSelected = [this]() {
     const QString name = analysisCombo->currentData().toString();
@@ -227,21 +244,21 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   stopEdit->setText(altawrFormatCanonicalSiValue(preflight.gridStopHz,
                                                  QStringLiteral("Hz")));
   pointsEdit->setText(QString::number(preflight.gridPoints));
-  gridForm->addRow(tr("Start"), startEdit);
-  gridForm->addRow(tr("Stop"), stopEdit);
-  gridForm->addRow(tr("Points"), pointsEdit);
-  mainLayout->addWidget(gridGroup);
+  gridForm->addRow(tr("Начало"), startEdit);
+  gridForm->addRow(tr("Конец"), stopEdit);
+  gridForm->addRow(tr("Точки"), pointsEdit);
+  contentLayout->addWidget(gridGroup);
 
   // The Opt-marked parameters, read-only.
   QGroupBox* variableGroup =
-      new QGroupBox(tr("Optimized parameters (AltAWR Opt markings)"), this);
+      new QGroupBox(tr("Оптимизируемые параметры (пометки Opt AltAWR)"), this);
   QVBoxLayout* variableLayout = new QVBoxLayout(variableGroup);
   variableTable = new QTableWidget(variableGroup);
   variableTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
   variableTable->setColumnCount(5);
   variableTable->setHorizontalHeaderLabels(QStringList{
-      tr("Component"), tr("Parameter"), tr("Value"), tr("Minimum"),
-      tr("Maximum")});
+      tr("Компонент"), tr("Параметр"), tr("Значение"), tr("Минимум"),
+      tr("Максимум")});
   variableTable->horizontalHeader()->setStretchLastSection(true);
   variableTable->verticalHeader()->setVisible(false);
   variableTable->setRowCount(preflight.variables.size());
@@ -250,7 +267,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
     // The variable-driven document mode (the A1 fix): an optimize variable
     // of the AltAWR canonical document, not a schematic component property.
     const QString componentCell = variable.variableDriven
-        ? tr("VAR (document)")
+        ? tr("VAR (документ)")
         : variable.componentName;
     variableTable->setItem(row, 0, new QTableWidgetItem(componentCell));
     variableTable->setItem(row, 1, new QTableWidgetItem(variable.parameter));
@@ -260,7 +277,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   }
   variableTable->resizeColumnsToContents();
   variableLayout->addWidget(variableTable);
-  mainLayout->addWidget(variableGroup);
+  contentLayout->addWidget(variableGroup);
 
   // Goals: one editable row per objective goal (add/remove rows; per row the
   // certified measurement kind, the one-based S(i,j) ports where applicable,
@@ -268,23 +285,23 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // checkbox), the weight, the dB checkbox of the magnitude kinds, and the
   // W-G-2 per-goal members: the frequency window (empty bounds = the whole
   // run grid), the AWR exponent L and the normalized-difference checkbox).
-  QGroupBox* goalGroup = new QGroupBox(tr("Goals"), this);
+  QGroupBox* goalGroup = new QGroupBox(tr("Цели"), this);
   QVBoxLayout* goalLayout = new QVBoxLayout(goalGroup);
   goalsTable = new QTableWidget(goalGroup);
   goalsTable->setObjectName(QStringLiteral("altawrGoalsTable"));
   goalsTable->setColumnCount(13);
   goalsTable->setHorizontalHeaderLabels(QStringList{
-      tr("Measurement"), tr("Port i"), tr("Port j"), tr("Rule"),
-      tr("Target"), tr("Target stop"), tr("Sloped"), tr("Weight"), tr("dB"),
-      tr("F start"), tr("F stop"), tr("Norm"), tr("Norm. diff")});
+      tr("Измерение"), tr("Порт i"), tr("Порт j"), tr("Правило"),
+      tr("Цель"), tr("Конец цели"), tr("Наклонная"), tr("Вес"), tr("дБ"),
+      tr("F нач."), tr("F кон."), tr("Норма"), tr("Норм. разн.")});
   goalsTable->horizontalHeader()->setStretchLastSection(false);
   goalsTable->verticalHeader()->setVisible(false);
   goalsTable->setMinimumHeight(120);
   goalLayout->addWidget(goalsTable);
   QHBoxLayout* goalButtons = new QHBoxLayout;
-  addGoalButton = new QPushButton(tr("Add goal"), goalGroup);
+  addGoalButton = new QPushButton(tr("Добавить цель"), goalGroup);
   addGoalButton->setObjectName(QStringLiteral("altawrGoalAdd"));
-  removeGoalButton = new QPushButton(tr("Remove goal"), goalGroup);
+  removeGoalButton = new QPushButton(tr("Удалить цель"), goalGroup);
   removeGoalButton->setObjectName(QStringLiteral("altawrGoalRemove"));
   goalButtons->addWidget(addGoalButton);
   goalButtons->addWidget(removeGoalButton);
@@ -300,7 +317,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   });
   // The historical default: the certified |S(1,1)| goal, equal at target 0.
   addGoalRow();
-  mainLayout->addWidget(goalGroup);
+  contentLayout->addWidget(goalGroup);
 
   // Algorithm: the registry-driven combo (the W-J UI overhaul) — the
   // certified algorithms of THIS build, rendered from the altawr core's
@@ -308,7 +325,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // core-certified algorithm appears here automatically; nothing in the
   // fork hardcodes the list. The evaluation budget of the run follows.
   algorithmEntries = altawrRunoptAlgorithmEntries();
-  QGroupBox* algorithmGroup = new QGroupBox(tr("Algorithm"), this);
+  QGroupBox* algorithmGroup = new QGroupBox(tr("Алгоритм"), this);
   QFormLayout* algorithmForm = new QFormLayout(algorithmGroup);
   algorithmCombo = new QComboBox(algorithmGroup);
   algorithmCombo->setObjectName(QStringLiteral("altawrAlgorithmCombo"));
@@ -325,7 +342,13 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
     }
   }
   algorithmCombo->setCurrentIndex(defaultIndex);
-  algorithmForm->addRow(tr("Algorithm"), algorithmCombo);
+  // The full registry list stays reachable in the popup (the acceptance
+  // wave-2 stage 5 counted 10 of the 16 registered algorithms — the
+  // QComboBox popup defaults maxVisibleItems to 10, so the automation and
+  // the eye saw exactly the first ten entries and the pagmo kernels
+  // scrolled out of view): the popup budget follows the item count.
+  algorithmCombo->setMaxVisibleItems(qMax(algorithmCombo->count(), 16));
+  algorithmForm->addRow(tr("Алгоритм"), algorithmCombo);
   // The MNA solver backend of the run (sparse-default REV 2, results/
   // sparse-default-20261216/REVIEW.md): the "default" entry is the runtime
   // default chain klu > openblas > eigen > own over the compiled-in
@@ -340,7 +363,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       altawr::engine::solverBackendName(
           altawr::engine::SolverBackend::compiled_default);
   solverBackendCombo->addItem(
-      tr("Default (%1 — sparse)").arg(defaultBackendName),
+      tr("По умолчанию (%1 — разреженный)").arg(defaultBackendName),
       QStringLiteral("default"));
   for (const altawr::engine::SolverBackend backend :
        altawr::engine::detail::availableSolverBackends()) {
@@ -349,21 +372,27 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
         QLatin1String(altawr::engine::solverBackendName(backend)));
   }
   solverBackendCombo->setCurrentIndex(0);
+  // The full popup list (the QComboBox maxVisibleItems default of 10
+  // truncates the visible popup — the wave-2 dialog raises the budget on
+  // every combo).
+  solverBackendCombo->setMaxVisibleItems(
+      qMax(solverBackendCombo->count(), 16));
   solverBackendCombo->setToolTip(tr(
-      "The MNA solver backend bound to this run (one backend per run). "
-      "\u201cDefault\u201d resolves to the runtime default chain "
-      "(KLU > OpenBLAS > Eigen > own over the backends compiled into this "
-      "build) — sparse first per the approved AltAWR direction; \u201cown\u201d "
-      "is the certified golden carrier. The run report carries the bound "
-      "backend as solver=<token> in the provenance."));
-  algorithmForm->addRow(tr("MNA solver backend"), solverBackendCombo);
+      "MNA-решатель, привязанный к этому прогону (один решатель на прогон). "
+      "\u201cПо умолчанию\u201d разворачивается в цепочку времени "
+      "выполнения (KLU > OpenBLAS > Eigen > own среди собранных в этой "
+      "сборке решателей) — разреженные первыми по утверждённому "
+      "направлению AltAWR; \u201cown\u201d — сертифицированный эталонный "
+      "носитель. Отчёт прогона указывает привязанный решатель как "
+      "solver=<токен> в провенансе."));
+  algorithmForm->addRow(tr("MNA-решатель (backend)"), solverBackendCombo);
   maxEvalsEdit = new QLineEdit(algorithmGroup);
   maxEvalsEdit->setObjectName(QStringLiteral("altawrMaxEvalsEdit"));
   maxEvalsEdit->setText(QString::number(200)); // the certified e2e default
-  algorithmForm->addRow(tr("Budget (evaluations)"), maxEvalsEdit);
+  algorithmForm->addRow(tr("Бюджет (оценки)"), maxEvalsEdit);
   connect(algorithmCombo, &QComboBox::currentIndexChanged, this,
           [this]() { rebuildAlgorithmParams(); });
-  mainLayout->addWidget(algorithmGroup);
+  contentLayout->addWidget(algorithmGroup);
 
   // The registry-driven per-algorithm parameter panel (the W-J UI
   // overhaul): every tunable of the selected certified algorithm, rendered
@@ -374,11 +403,11 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // parallelization level (workers / frequency threads) stays in the
   // Parallel execution group below.
   QGroupBox* algorithmParamsGroup =
-      new QGroupBox(tr("Algorithm parameters"), this);
+      new QGroupBox(tr("Параметры алгоритма"), this);
   algorithmParamsGroup->setObjectName(
       QStringLiteral("altawrAlgorithmParamsGroup"));
   algorithmParamsForm = new QFormLayout(algorithmParamsGroup);
-  mainLayout->addWidget(algorithmParamsGroup);
+  contentLayout->addWidget(algorithmParamsGroup);
 
   // Parallel execution (run-monitor configuration slice): the
   // parallelization level of the run — the executor workers and the
@@ -386,18 +415,18 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // freq_threads <= workers on the registry's executor algorithms) — plus
   // the remote-worker dispatch. The algorithm-specific tunables moved to
   // the registry-driven parameter panel above.
-  QGroupBox* parallelGroup = new QGroupBox(tr("Parallel execution"), this);
+  QGroupBox* parallelGroup = new QGroupBox(tr("Параллельное выполнение"), this);
   QFormLayout* parallelForm = new QFormLayout(parallelGroup);
   workersSpin = new QSpinBox(parallelGroup);
   workersSpin->setObjectName(QStringLiteral("altawrWorkersSpin"));
   workersSpin->setRange(1, 999);
   workersSpin->setValue(1);
-  parallelForm->addRow(tr("Workers (Multistart / Archipelago)"), workersSpin);
+  parallelForm->addRow(tr("Рабочие процессы (Multistart / Archipelago)"), workersSpin);
   freqThreadsSpin = new QSpinBox(parallelGroup);
   freqThreadsSpin->setObjectName(QStringLiteral("altawrFreqThreadsSpin"));
   freqThreadsSpin->setRange(1, 999);
   freqThreadsSpin->setValue(1);
-  parallelForm->addRow(tr("Frequency threads per evaluation"), freqThreadsSpin);
+  parallelForm->addRow(tr("Потоки частот на оценку"), freqThreadsSpin);
   // The remote-worker section (parallel-remote GUI slice): the full
   // parallel-optimization configuration lives in the GUI (the user
   // requirement). Off by default — every algorithm keeps its byte-identical
@@ -406,38 +435,38 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // refbench CLI --remote path; grid/random/NLopt/pagmo-serial keep their
   // local engines). The probe reuses the RemoteBackend greeting path.
   remoteCheck = new QCheckBox(
-      tr("Use remote workers (multistart / archipelago)"), parallelGroup);
+      tr("Использовать удалённые рабочие процессы (multistart / archipelago)"), parallelGroup);
   remoteCheck->setObjectName(QStringLiteral("altawrRemoteCheck"));
   remoteCheck->setToolTip(tr(
-      "Dispatch the executor algorithms (Multistart, Archipelago) onto "
-      "remote worker daemons over host:port endpoints. Off = every run "
-      "stays local, exactly as before. Grid, Random, NLopt and the serial "
-      "pagmo kernels always stay local. The run connects to every worker "
-      "up front — an unreachable endpoint fails the run before any "
-      "evaluation."));
+      "Направляет алгоритмы-исполнители (Multistart, Archipelago) на "
+      "удалённые рабочие процессы по адресам host:port. Выключено = каждый "
+      "прогон остаётся локальным, как раньше. Grid, Random, NLopt и "
+      "последовательные ядра pagmo всегда локальны. Прогон заранее "
+      "подключается к каждому рабочему процессу — недостижимый адрес "
+      "проваливает прогон до любой оценки."));
   parallelForm->addRow(remoteCheck);
   remoteEndpointsTable = new QTableWidget(0, 2, parallelGroup);
   remoteEndpointsTable->setObjectName(
       QStringLiteral("altawrRemoteEndpointsTable"));
   remoteEndpointsTable->setHorizontalHeaderLabels(QStringList{
-      tr("Worker endpoint (host:port)"), tr("Status")});
+      tr("Адрес рабочего процесса (host:port)"), tr("Статус")});
   remoteEndpointsTable->horizontalHeader()->setStretchLastSection(true);
   remoteEndpointsTable->verticalHeader()->setVisible(false);
   remoteEndpointsTable->setMinimumHeight(64);
   remoteEndpointsTable->setMaximumHeight(120);
-  parallelForm->addRow(tr("Worker endpoints"), remoteEndpointsTable);
+  parallelForm->addRow(tr("Адреса рабочих процессов"), remoteEndpointsTable);
   QHBoxLayout* remoteButtons = new QHBoxLayout;
-  addEndpointButton = new QPushButton(tr("Add endpoint"), parallelGroup);
+  addEndpointButton = new QPushButton(tr("Добавить адрес"), parallelGroup);
   addEndpointButton->setObjectName(QStringLiteral("altawrRemoteEndpointAdd"));
-  removeEndpointButton = new QPushButton(tr("Remove endpoint"), parallelGroup);
+  removeEndpointButton = new QPushButton(tr("Удалить адрес"), parallelGroup);
   removeEndpointButton->setObjectName(
       QStringLiteral("altawrRemoteEndpointRemove"));
-  probeEndpointsButton = new QPushButton(tr("Check"), parallelGroup);
+  probeEndpointsButton = new QPushButton(tr("Проверить"), parallelGroup);
   probeEndpointsButton->setObjectName(QStringLiteral("altawrRemoteProbe"));
   probeEndpointsButton->setToolTip(tr(
-      "Connect to every endpoint and verify the protocol v1 greeting "
-      "(protocol + engine version) without starting a run. Reports "
-      "OK/FAIL per endpoint inline."));
+      "Подключается к каждому адресу и проверяет приветствие протокола v1 "
+      "(протокол + версия движка) без запуска прогона. Сообщает "
+      "OK/СБОЙ для каждого адреса прямо в таблице."));
   remoteButtons->addWidget(addEndpointButton);
   remoteButtons->addWidget(removeEndpointButton);
   remoteButtons->addWidget(probeEndpointsButton);
@@ -485,28 +514,30 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // variable-driven document mode (where such points are expected), OFF
   // for the certified element mode (bit-identical legacy default).
   penaltyCheck =
-      new QCheckBox(tr("Price infeasible points as penalty"), parallelGroup);
+      new QCheckBox(tr("Считать недопустимые точки штрафом"), parallelGroup);
   penaltyCheck->setObjectName(
       QStringLiteral("altawrInfeasiblePenaltyCheck"));
   penaltyCheck->setChecked(!preflight.canonicalDocumentPath.isEmpty());
   penaltyCheck->setToolTip(tr(
-      "Price domain-infeasible and engine-failed evaluations as a "
-      "total-reflection penalty record instead of terminating the run (the "
-      "phase-3 guard semantics; the provenance names infeasible-penalty). "
-      "A variable-driven document's VAR bounds can hold such points — an "
-      "RCCOAX length derived from in-bounds variables can go negative. "
-      "Unchecked keeps the certified terminal behavior."));
+      "Оценивает недопустимые по области определения и неудачные для "
+      "движка оценки как запись штрафа полного отражения вместо "
+      "завершения прогона (семантика защитной политики phase-3; в "
+      "провенансе — infeasible-penalty). Границы VAR документа с "
+      "переменными могут содержать такие точки — длина RCCOAX, "
+      "вычисленная из переменных в границах, может уйти в минус. "
+      "Без отметки сохраняется сертифицированное терминальное "
+      "поведение."));
   parallelForm->addRow(penaltyCheck);
-  mainLayout->addWidget(parallelGroup);
+  contentLayout->addWidget(parallelGroup);
 
   // Live monitoring (run-monitor extension): OFF by default — no core
   // monitor callback is set and no live window opens (zero overhead). When
   // enabled, a live plot window opens with the run and refreshes every K
   // committed evaluations (the resource-economical knob) plus once at
   // completion; it remains the results view after the run.
-  QGroupBox* monitorGroup = new QGroupBox(tr("Live monitoring"), this);
+  QGroupBox* monitorGroup = new QGroupBox(tr("Живой мониторинг"), this);
   QFormLayout* monitorForm = new QFormLayout(monitorGroup);
-  monitorCheck = new QCheckBox(tr("Watch the optimization live"), monitorGroup);
+  monitorCheck = new QCheckBox(tr("Наблюдать оптимизацию вживую"), monitorGroup);
   monitorCheck->setObjectName(QStringLiteral("altawrMonitorCheck"));
   monitorForm->addRow(monitorCheck);
   monitorEverySpin = new QSpinBox(monitorGroup);
@@ -514,9 +545,10 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   monitorEverySpin->setRange(1, 1000000);
   monitorEverySpin->setValue(10);
   monitorEverySpin->setToolTip(tr(
-      "Update the live plots every K committed evaluations (and once more "
-      "when the run ends). Larger K saves resources during long runs."));
-  monitorForm->addRow(tr("Update every K evaluations"), monitorEverySpin);
+      "Обновляет живые графики каждые K зафиксированных оценок (и ещё раз "
+      "по завершении прогона). Большие K экономят ресурсы на длинных "
+      "прогонах."));
+  monitorForm->addRow(tr("Обновлять каждые K оценок"), monitorEverySpin);
   // The time-based update interval (acceptance 5.4 "set the graph update
   // frequency, 1 Hz"): the field survives the dialog reopen through the
   // run-settings store. 1.0 s default = the owner's 1 Hz live graphs.
@@ -527,30 +559,31 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   monitorSecondsSpin->setSingleStep(0.5);
   monitorSecondsSpin->setValue(1.0);
   monitorSecondsSpin->setToolTip(tr(
-      "Publishes the live cost curve and refreshes the project graphs at "
-      "most once per this interval, in addition to the K-evaluation "
-      "cadence. 1.0 s = the AWR-style 1 Hz live update."));
-  monitorForm->addRow(tr("Update interval (seconds)"), monitorSecondsSpin);
-  monitorBestCheck = new QCheckBox(tr("Best-so-far cost curve"), monitorGroup);
+      "Публикует живую кривую стоимости и обновляет графики проекта не "
+      "чаще одного раза за этот интервал, в дополнение к ритму "
+      "K-оценок. 1,0 с = живое обновление 1 Гц в стиле AWR (ритм держится "
+      "по таймеру интерфейса даже при пакетных фиксациях archipelago)."));
+  monitorForm->addRow(tr("Интервал обновления (секунды)"), monitorSecondsSpin);
+  monitorBestCheck = new QCheckBox(tr("Кривая лучшей стоимости"), monitorGroup);
   monitorBestCheck->setObjectName(QStringLiteral("altawrMonitorBestCheck"));
   monitorBestCheck->setChecked(true);
   monitorForm->addRow(monitorBestCheck);
   monitorScatterCheck =
-      new QCheckBox(tr("Candidate cost scatter"), monitorGroup);
+      new QCheckBox(tr("Разброс стоимости кандидатов"), monitorGroup);
   monitorScatterCheck->setObjectName(QStringLiteral("altawrMonitorScatterCheck"));
   monitorScatterCheck->setChecked(true);
   monitorForm->addRow(monitorScatterCheck);
-  monitorSCheck = new QCheckBox(tr("S curves of the current best"), monitorGroup);
+  monitorSCheck = new QCheckBox(tr("S-кривые текущего лучшего"), monitorGroup);
   monitorSCheck->setObjectName(QStringLiteral("altawrMonitorSCheck"));
   monitorSCheck->setToolTip(tr(
-      "Plots the exact S curves of the best evaluation found so far. On "
-      "the serial algorithms the curves come from the monitoring feed "
-      "itself — no extra simulation is spent. For Multistart and "
-      "Archipelago (and for the variable-driven document mode with any "
-      "algorithm) the run re-evaluates the current best point out of band "
-      "on publish ticks (throttled to one evaluation per two seconds) "
-      "through the run's own engine — the core's documented consumer path "
-      "for feeds that carry no engine result."));
+      "Рисует точные S-кривые лучшей на данный момент оценки. На "
+      "последовательных алгоритмах кривые берутся из самого потока "
+      "мониторинга — без дополнительной симуляции. Для Multistart и "
+      "Archipelago (и для режима документа с переменными при любом "
+      "алгоритме) прогон переоценивает текущую лучшую точку вне полосы на "
+      "тактах публикации (не чаще одной оценки за интервал) через "
+      "собственный движок прогона — документированный путь потребления "
+      "ядра для потоков без результата движка."));
   monitorForm->addRow(monitorSCheck);
   if(!preflight.canonicalDocumentPath.isEmpty()) {
     // The variable-driven document mode re-evaluates the best out of band
@@ -559,16 +592,37 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
     // window shows the S response without extra clicks.
     monitorSCheck->setChecked(true);
   }
-  mainLayout->addWidget(monitorGroup);
+  contentLayout->addWidget(monitorGroup);
+
+  // The internal scroll host (the screen-fit guarantee above): the groups
+  // scroll, the buttons stay pinned and reachable.
+  QScrollArea* scroll = new QScrollArea(this);
+  scroll->setObjectName(QStringLiteral("altawrRunDialogContentScroll"));
+  scroll->setWidget(content);
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+  mainLayout->addWidget(scroll, 1);
 
   QDialogButtonBox* buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-  buttons->button(QDialogButtonBox::Ok)->setText(tr("Run"));
+  buttons->button(QDialogButtonBox::Ok)->setText(tr("Запустить"));
   connect(buttons, &QDialogButtonBox::accepted, this,
           &AltawrRunDialog::slotRun);
   connect(buttons, &QDialogButtonBox::rejected, this,
           &AltawrRunDialog::reject);
   mainLayout->addWidget(buttons);
+
+  // The screen-fit cap: never exceed the available screen geometry (the
+  // acceptance wave-2 stage-5 measured 1178 px of dialog height on a
+  // 1024 px screen — with the cap the layout clamps and the scroll area
+  // carries the overflow; both the 1280x1024 and the 1024-height screens
+  // keep Run/Cancel on screen).
+  if(const QScreen* screen_ = this->screen()) {
+    const QRect available = screen_->availableGeometry();
+    setMaximumSize(available.width() - 40, available.height() - 40);
+  }
 
   // Prefill precedence (explicit resolution order):
   //   1. the project setup file <schematic>.altawr.optsetup.json — what to
@@ -588,9 +642,9 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       prefilled = true;
     } else {
       setupLoadWarning_ = tr(
-          "The AltAWR optimization setup file next to %1 is invalid; the "
-          "dialog fell back to the last-used settings and the file is kept "
-          "unchanged until you run again.\n%2")
+          "Файл настроек оптимизации AltAWR рядом с %1 недействителен; "
+          "диалог вернулся к последним использованным настройкам, файл "
+          "останется без изменений до следующего запуска.\n%2")
           .arg(QDir::toNativeSeparators(
                    altawrOptSetupPath(schematicPath)),
                loadError);
@@ -598,7 +652,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       // loop runs (headless tests never exec and read setupLoadWarning()
       // directly instead).
       QTimer::singleShot(0, this, [this]() {
-        QMessageBox::warning(this, tr("Run AltAWR optimization"),
+        QMessageBox::warning(this, tr("Запуск оптимизации AltAWR"),
                              setupLoadWarning_);
       });
     }
@@ -803,10 +857,10 @@ void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
   goalsTable->setCellWidget(row, GoalColumnPortColumn, columnPortEdit);
 
   auto* ruleCombo = new QComboBox(goalsTable);
-  ruleCombo->addItem(tr("equal"), static_cast<int>(AltawrRunoptRule::Equal));
-  ruleCombo->addItem(tr("less than"),
+  ruleCombo->addItem(tr("равно"), static_cast<int>(AltawrRunoptRule::Equal));
+  ruleCombo->addItem(tr("меньше"),
                      static_cast<int>(AltawrRunoptRule::LessThan));
-  ruleCombo->addItem(tr("greater than"),
+  ruleCombo->addItem(tr("больше"),
                      static_cast<int>(AltawrRunoptRule::GreaterThan));
   const int ruleIndex =
       ruleCombo->findData(static_cast<int>(goal.rule));
@@ -829,9 +883,9 @@ void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
   auto* slopedCheck = new QCheckBox(goalsTable);
   slopedCheck->setChecked(goal.slopedTarget);
   slopedCheck->setToolTip(tr(
-      "Sloped goal: the target interpolates linearly from Target (at the "
-      "F start bound) to Target stop (at the F stop bound), the AWR "
-      "2-point ramp. Off = the flat target."));
+      "Наклонная цель: цель интерполируется линейно от «Цели» (на границе "
+      "F нач.) до «Конца цели» (на границе F кон.) — двухточечная рампа "
+      "AWR. Выключено = плоская цель."));
   goalsTable->setCellWidget(row, GoalSlopedColumn, slopedCheck);
 
   auto* weightEdit = new QLineEdit(goalsTable);
@@ -849,11 +903,11 @@ void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
     fStartEdit->setText(altawrFormatCanonicalSiValue(goal.rangeStartHz,
                                                      QStringLiteral("Hz")));
   } else {
-    fStartEdit->setPlaceholderText(tr("grid"));
+    fStartEdit->setPlaceholderText(tr("сетка"));
   }
   fStartEdit->setToolTip(tr(
-      "The goal's own frequency window start; empty = the run grid's Start. "
-      "The window must select at least one run-grid point."));
+      "Начало частотного окна самой цели; пусто = «Начало» сетки "
+      "прогона. Окно должно выбирать хотя бы одну точку сетки прогона."));
   goalsTable->setCellWidget(row, GoalFStartColumn, fStartEdit);
 
   auto* fStopEdit = new QLineEdit(goalsTable);
@@ -861,11 +915,11 @@ void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
     fStopEdit->setText(altawrFormatCanonicalSiValue(goal.rangeStopHz,
                                                     QStringLiteral("Hz")));
   } else {
-    fStopEdit->setPlaceholderText(tr("grid"));
+    fStopEdit->setPlaceholderText(tr("сетка"));
   }
   fStopEdit->setToolTip(tr(
-      "The goal's own frequency window stop; empty = the run grid's Stop. "
-      "The window must select at least one run-grid point."));
+      "Конец частотного окна самой цели; пусто = «Конец» сетки прогона. "
+      "Окно должно выбирать хотя бы одну точку сетки прогона."));
   goalsTable->setCellWidget(row, GoalFStopColumn, fStopEdit);
 
   // The AWR goal exponent L (W-G-2): 2 squares the errors, 1 keeps them,
@@ -874,8 +928,9 @@ void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
   auto* normEdit = new QLineEdit(goalsTable);
   normEdit->setText(QString::number(goal.norm));
   normEdit->setToolTip(tr(
-      "The AWR goal exponent L: 2 squares the errors (the default), 1 keeps "
-      "them linear, 0 or a negative value selects the minimax maximum."));
+      "Показатель степени L цели AWR: 2 возводит ошибки в квадрат (по "
+      "умолчанию), 1 оставляет их линейными, 0 или отрицательное значение "
+      "выбирает максимин (минимакс)."));
   goalsTable->setCellWidget(row, GoalNormColumn, normEdit);
 
   // The normalized-difference checkbox (W-G-2, AWR "normalized data"): the
@@ -883,8 +938,9 @@ void AltawrRunDialog::addGoalRow(const AltawrRunoptGoal& goal)
   auto* normDiffCheck = new QCheckBox(goalsTable);
   normDiffCheck->setChecked(goal.normalizedDifference);
   normDiffCheck->setToolTip(tr(
-      "Normalized data (AWR): the goal error becomes the normalized "
-      "difference 50*|(M-T)/T| instead of the plain M-T error."));
+      "Нормализованные данные (AWR): ошибка цели становится "
+      "нормализованной разностью 50*|(M-T)/T| вместо простой ошибки "
+      "M-T."));
   goalsTable->setCellWidget(row, GoalNormDiffColumn, normDiffCheck);
 
   // Enablement follows the kind: the dB checkbox exists only for the
@@ -920,16 +976,16 @@ bool AltawrRunDialog::parseGrid(double* startHz, double* stopHz,
   bool pointsOk = false;
   const qlonglong parsedPoints = pointsEdit->text().trimmed().toLongLong(&pointsOk);
   if (!startOk || !stopOk || !pointsOk) {
-    *error = tr("Start, Stop and Points must be numbers.");
+    *error = tr("Начало, Конец и Точки должны быть числами.");
     return false;
   }
   if (*startHz < 0.0 || *stopHz <= *startHz || !qIsFinite(*startHz) ||
       !qIsFinite(*stopHz)) {
-    *error = tr("The frequencies must satisfy 0 <= Start < Stop.");
+    *error = tr("Частоты должны удовлетворять 0 <= Начало < Конец.");
     return false;
   }
   if (parsedPoints < 2) {
-    *error = tr("At least two frequency points are required.");
+    *error = tr("Требуется не менее двух частотных точек.");
     return false;
   }
   *points = static_cast<quint64>(parsedPoints);
@@ -941,7 +997,7 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
 {
   *goals = QList<AltawrRunoptGoal>();
   for (int row = 0; row < goalsTable->rowCount(); ++row) {
-    const QString what = tr("Goal %1 (row %2): ").arg(row + 1).arg(row + 1);
+    const QString what = tr("Цель %1 (строка %2): ").arg(row + 1).arg(row + 1);
     const auto* kindCombo =
         qobject_cast<const QComboBox*>(goalsTable->cellWidget(row, GoalKindColumn));
     const auto* rowPortEdit =
@@ -974,7 +1030,7 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
         !targetEdit || !targetStopEdit || !slopedCheck || !weightEdit ||
         !dbCheck || !fStartEdit || !fStopEdit || !normEdit ||
         !normDiffCheck) {
-      *error = tr("%1 the row is incomplete.").arg(what);
+      *error = tr("%1 строка заполнена не полностью.").arg(what);
       return false;
     }
 
@@ -987,7 +1043,7 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
     bool targetOk = false;
     goal.target = targetEdit->text().toDouble(&targetOk);
     if (!targetOk || !qIsFinite(goal.target)) {
-      *error = tr("%1 the target \"%2\" must be a finite number.")
+      *error = tr("%1 цель \"%2\" должна быть конечным числом.")
                    .arg(what, targetEdit->text());
       return false;
     }
@@ -996,7 +1052,7 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
     bool targetStopOk = false;
     goal.targetStop = targetStopEdit->text().toDouble(&targetStopOk);
     if (!targetStopOk || !qIsFinite(goal.targetStop)) {
-      *error = tr("%1 the target stop \"%2\" must be a finite number.")
+      *error = tr("%1 конец цели \"%2\" должен быть конечным числом.")
                    .arg(what, targetStopEdit->text());
       return false;
     }
@@ -1004,7 +1060,7 @@ bool AltawrRunDialog::parseGoals(QList<AltawrRunoptGoal>* goals,
     bool weightOk = false;
     goal.weight = weightEdit->text().toDouble(&weightOk);
     if (!weightOk || goal.weight <= 0.0 || !qIsFinite(goal.weight)) {
-      *error = tr("%1 the weight \"%2\" must be a positive finite number.")
+      *error = tr("%1 вес \"%2\" должен быть положительным конечным числом.")
                    .arg(what, weightEdit->text());
       return false;
     }
@@ -1174,8 +1230,8 @@ void AltawrRunDialog::rebuildAlgorithmParams(bool captureSessionEdits)
   }
   if (entry == nullptr || entry->params.isEmpty()) {
     QLabel* empty = new QLabel(
-        tr("This algorithm has no tunables of its own (the budget and the "
-           "parallelization level below apply)."),
+        tr("У этого алгоритма нет собственных настроек (применяются "
+           "бюджет и уровень параллелизма ниже)."),
         algorithmParamsForm->parentWidget());
     empty->setObjectName(QStringLiteral("altawrParamsEmptyLabel"));
     algorithmParamsForm->addRow(empty);
@@ -1198,7 +1254,7 @@ void AltawrRunDialog::rebuildAlgorithmParams(bool captureSessionEdits)
       edit->setObjectName(paramObjectName(param.key));
       edit->setToolTip(param.meaning);
       // empty = the documented default list
-      edit->setPlaceholderText(tr("empty = the documented default"));
+      edit->setPlaceholderText(tr("пусто = документированное значение по умолчанию"));
       editor = edit;
       break;
     }
@@ -1330,8 +1386,9 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
             bool sizeOk = false;
             const qulonglong size = tokens.at(index).toULongLong(&sizeOk);
             if (!sizeOk || size < 1) {
-              *error = tr("%1 must be a comma-separated list of positive "
-                          "integers (got \"%2\" at position %3).")
+              *error = tr("%1 должен быть списком положительных целых "
+                          "чисел через запятую (получено \"%2\" в позиции "
+                          "%3).")
                            .arg(param.label, tokens.at(index))
                            .arg(index + 1);
               return false;
@@ -1348,13 +1405,14 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
       bool ok = false;
       const qulonglong value = effective.toULongLong(&ok);
       if (!ok) {
-        *error = tr("%1 must be a non-negative integer (got \"%2\").")
+        *error = tr("%1 должен быть неотрицательным целым (получено "
+                    "\"%2\").")
                      .arg(param.label, effective);
         return false;
       }
       if (param.key == QLatin1String("multistart_k")) {
         if (value < 1) {
-          *error = tr("%1 must be at least one.").arg(param.label);
+          *error = tr("%1 должен быть не меньше единицы.").arg(param.label);
           return false;
         }
         request->multistartK = value;
@@ -1362,13 +1420,13 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
         request->multistartSeed = value;
       } else if (param.key == QLatin1String("arch_islands")) {
         if (value < 2) {
-          *error = tr("%1 must be at least two.").arg(param.label);
+          *error = tr("%1 должен быть не меньше двух.").arg(param.label);
           return false;
         }
         request->archIslands = value;
       } else if (param.key == QLatin1String("arch_gens_per_barrier")) {
         if (value < 1) {
-          *error = tr("%1 must be at least one.").arg(param.label);
+          *error = tr("%1 должен быть не меньше единицы.").arg(param.label);
           return false;
         }
         request->archGensPerBarrier = value;
@@ -1376,8 +1434,8 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
         request->archSeed = value;
       } else if (param.key == QLatin1String("pagmo_seed")) {
         if (value > quint64(0xffffffffULL)) {
-          *error = tr("%1 must fit the 32-bit pagmo seed range (max "
-                      "4294967295); got %2.")
+          *error = tr("%1 должен укладываться в 32-битный диапазон seed "
+                      "pagmo (максимум 4294967295); получено %2.")
                        .arg(param.label)
                        .arg(value);
           return false;
@@ -1385,19 +1443,19 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
         request->pagmoSeed = value;
       } else if (param.key == QLatin1String("pagmo_population")) {
         if (value < 1) {
-          *error = tr("%1 must be at least one.").arg(param.label);
+          *error = tr("%1 должен быть не меньше единицы.").arg(param.label);
           return false;
         }
         request->pagmoPopulation = value;
       } else if (param.key == QLatin1String("mbh_inner_generations")) {
         if (value < 1) {
-          *error = tr("%1 must be at least one.").arg(param.label);
+          *error = tr("%1 должен быть не меньше единицы.").arg(param.label);
           return false;
         }
         request->mbhInnerGenerations = value;
       } else if (param.key == QLatin1String("mbh_stop")) {
         if (value < 1) {
-          *error = tr("%1 must be at least one.").arg(param.label);
+          *error = tr("%1 должен быть не меньше единицы.").arg(param.label);
           return false;
         }
         request->mbhStop = value;
@@ -1410,14 +1468,14 @@ bool AltawrRunDialog::parseAlgorithmParams(AltawrRunoptRequest* request,
       bool ok = false;
       const double value = effective.toDouble(&ok);
       if (!ok || !qIsFinite(value)) {
-        *error = tr("%1 must be a finite number (got \"%2\").")
+        *error = tr("%1 должен быть конечным числом (получено \"%2\").")
                      .arg(param.label, effective);
         return false;
       }
       if (param.key == QLatin1String("mbh_perturb")) {
         // The core's adapter gate: the perturbation window is (0, 1].
         if (value <= 0.0 || value > 1.0) {
-          *error = tr("%1 must be in (0, 1].").arg(param.label);
+          *error = tr("%1 должен лежать в (0, 1].").arg(param.label);
           return false;
         }
         request->mbhPerturb = value;
@@ -1436,24 +1494,24 @@ void AltawrRunDialog::slotRun()
   quint64 points = 0;
   QString error;
   if (!parseGrid(&startHz, &stopHz, &points, &error)) {
-    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    QMessageBox::warning(this, tr("Запуск оптимизации AltAWR"), error);
     return;
   }
   QList<AltawrRunoptGoal> goals;
   if (!parseGoals(&goals, &error)) {
-    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    QMessageBox::warning(this, tr("Запуск оптимизации AltAWR"), error);
     return;
   }
   // The parallel-execution and live-monitoring fields (named fail-fasts
   // mirroring the core's rules; the run gate re-validates).
   AltawrRunoptRequest validation;
   if (!parseParallel(&validation, &error)) {
-    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    QMessageBox::warning(this, tr("Запуск оптимизации AltAWR"), error);
     return;
   }
   AltawrMonitorSetup monitorSetup;
   if (!parseMonitor(&monitorSetup, &error)) {
-    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    QMessageBox::warning(this, tr("Запуск оптимизации AltAWR"), error);
     return;
   }
   bool budgetOk = false;
@@ -1461,8 +1519,8 @@ void AltawrRunDialog::slotRun()
       maxEvalsEdit->text().trimmed().toULongLong(&budgetOk);
   if (!budgetOk || budget < 1) {
     QMessageBox::warning(
-        this, tr("Run AltAWR optimization"),
-        tr("The budget must be a positive integer (evaluations)."));
+        this, tr("Запуск оптимизации AltAWR"),
+        tr("Бюджет должен быть положительным целым числом (оценки)."));
     return;
   }
   const AltawrRunSettings accepted = collectSettings();
@@ -1475,9 +1533,9 @@ void AltawrRunDialog::slotRun()
     QString storeError;
     if(!altawrStoreOptSetup(schematicPath, accepted, &storeError)) {
       QMessageBox::warning(
-          this, tr("Run AltAWR optimization"),
-          tr("Could not save the AltAWR optimization setup file next to "
-             "%1; the run proceeds without it.\n%2")
+          this, tr("Запуск оптимизации AltAWR"),
+          tr("Не удалось сохранить файл настроек оптимизации AltAWR рядом "
+             "с %1; прогон продолжится без него.\n%2")
               .arg(QDir::toNativeSeparators(
                        altawrOptSetupPath(schematicPath)),
                    storeError));
@@ -1543,24 +1601,24 @@ void AltawrRunDialog::slotProbeRemoteWorkers()
   QString error;
   const QStringList endpoints = collectRemoteEndpoints(true, &error);
   if(!error.isEmpty()) {
-    QMessageBox::warning(this, tr("Run AltAWR optimization"), error);
+    QMessageBox::warning(this, tr("Запуск оптимизации AltAWR"), error);
     return;
   }
   if(endpoints.isEmpty()) {
     QMessageBox::warning(
-        this, tr("Run AltAWR optimization"),
-        tr("Add at least one host:port endpoint before checking."));
+        this, tr("Запуск оптимизации AltAWR"),
+        tr("Перед проверкой добавьте хотя бы один адрес host:port."));
     return;
   }
   remoteProbeRunning = true;
   probeEndpointsButton->setEnabled(false);
-  probeEndpointsButton->setText(tr("Checking..."));
+  probeEndpointsButton->setText(tr("Проверка..."));
   const int rows = remoteEndpointsTable->rowCount();
   for(int row = 0; row < rows; ++row) {
     QTableWidgetItem* const status =
         remoteEndpointsTable->item(row, RemoteStatusColumn);
     if(status != nullptr) {
-      status->setText(tr("checking..."));
+      status->setText(tr("проверка..."));
     }
   }
   // The flight runs on a worker thread (an unreachable endpoint may take
@@ -1613,11 +1671,11 @@ void AltawrRunDialog::slotProbeRemoteWorkers()
                 if(status != nullptr) {
                   status->setText(
                       outcome.ok
-                          ? tr("OK — protocol v%1, engine %2, worker '%3'")
+                          ? tr("OK — протокол v%1, движок %2, рабочий процесс '%3'")
                                 .arg(altawr::remote::kProtocolVersion)
                                 .arg(outcome.engineVersion,
                                      outcome.workerLabel)
-                          : tr("FAIL — %1").arg(outcome.failure));
+                          : tr("СБОЙ — %1").arg(outcome.failure));
                 }
                 break;
               }
@@ -1632,7 +1690,7 @@ void AltawrRunDialog::slotProbeRemoteWorkers()
     // (same-target posted events keep order); the reset also recovers the
     // button when the flight aborted mid-way with an exception.
     remoteProbeRunning = false;
-    probeEndpointsButton->setText(tr("Check"));
+    probeEndpointsButton->setText(tr("Проверить"));
     probeEndpointsButton->setEnabled(remoteCheck->isChecked());
   });
   thread->start();

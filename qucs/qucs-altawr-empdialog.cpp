@@ -33,7 +33,7 @@ AltawrEmpDialog::AltawrEmpDialog(const QString& defaultOutputName,
                                  QWidget* parent)
   : QDialog(parent)
 {
-  setWindowTitle(tr("Save as AWR project (.emp)"));
+  setWindowTitle(tr("Сохранить как проект AWR (.emp)"));
   setModal(true);
 
   QVBoxLayout* layout = new QVBoxLayout(this);
@@ -43,13 +43,13 @@ AltawrEmpDialog::AltawrEmpDialog(const QString& defaultOutputName,
           "altawrEmpWorkerEndpoint")), this);
   endpointEdit->setPlaceholderText(QStringLiteral("127.0.0.1:17001"));
   endpointEdit->setMinimumWidth(220);
-  form->addRow(tr("AWRDE worker (host:port)"), endpointEdit);
+  form->addRow(tr("Рабочий процесс AWRDE (host:port)"), endpointEdit);
   nameEdit = new QLineEdit(defaultOutputName, this);
-  form->addRow(tr("Project file name"), nameEdit);
+  form->addRow(tr("Имя файла проекта"), nameEdit);
   layout->addLayout(form);
 
   QLabel* hint = new QLabel(
-      tr("The genuine .emp is produced on the worker host (AWRDE + "
+      tr("Подлинный .emp создаётся на машине рабочего процесса (AWRDE + "
          "emp_export). Without a reachable worker the export fails with a "
          "named message and nothing is written."), this);
   hint->setWordWrap(true);
@@ -57,7 +57,7 @@ AltawrEmpDialog::AltawrEmpDialog(const QString& defaultOutputName,
 
   QDialogButtonBox* buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-  buttons->button(QDialogButtonBox::Ok)->setText(tr("Export"));
+  buttons->button(QDialogButtonBox::Ok)->setText(tr("Экспорт"));
   connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   layout->addWidget(buttons);
