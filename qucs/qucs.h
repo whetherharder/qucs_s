@@ -222,9 +222,25 @@ public:
 
   QString ProjName; // name of the project, that is open
   // AltAWR bridge; the in-flight "Run AltAWR optimization" progress dialog
-  // (non-null only while a run is in flight; Close/Escape route into the
-  // cooperative Stop request). Null in no-ALTAWR builds.
+  // (non-null only while the run's progress window is open; the Stop button
+  // closes it at the click and the run drains in the background). Null in
+  // no-ALTAWR builds.
   QWidget *altawrProgressDialog = nullptr;
+  // AltAWR bridge; true while an optimization run executes OR drains (the
+  // Stop decoupling keeps the worker alive past the closed progress
+  // window). Run/Continue refuse to start a second run while set — the
+  // settle flow clears it exactly when the worker thread has finished.
+  bool altawrRunInFlight = false;
+  // AltAWR bridge; the schematic paths whose kill-recovery checkpoint
+  // offer was already shown this session (13-D1: offer once per path, no
+  // nagging on every tab switch).
+  QStringList altawrCheckpointOfferedPaths;
+  // AltAWR bridge; offers to continue an interrupted optimization when the
+  // (re)opened schematic carries a valid checkpoint next to it (the
+  // kill-recovery offer, acceptance 13.1). One question per path per
+  // session; Yes opens the Continue flow (the dialog-based resume with the
+  // algorithm switch), No journals the decline.
+  void altawrOfferCheckpointResume(const QString& schPath);
   // QHash<QString,QString> schNameHash; // QHash for the schematic files lookup
   // QHash<QString,QString> spiceNameHash; // QHash for the spice files lookup
 

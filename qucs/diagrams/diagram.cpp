@@ -483,7 +483,14 @@ Marker *Diagram::setMarker(int x, int y) {
 /*!
    Cohen-Sutherland clipping algorithm
 */
-void Diagram::rectClip(Graph::iterator &p) const {
+void Diagram::rectClip(Graph const* g, Graph::iterator &p) const {
+    // The 4-D5 hardening: a clip segment needs its two points plus the
+    // stroke context below them; with fewer than three buffer elements in
+    // play the legacy relative reads ((p-3) etc.) walked before the buffer
+    // start — the undefined behavior behind the intermittent Simulate
+    // APPCRASH (ScrPt::isStrokeEnd reading uncommitted heap). Nothing to
+    // clip then.
+    if (g != nullptr && (p - g->begin()) < 3) return;
     int code, z = 0;
     float x = 0, y = 0, dx, dy;
     float x_1 = (p - 2)->getScrX(), y_1 = (p - 2)->getScrY();
@@ -556,7 +563,11 @@ void Diagram::rectClip(Graph::iterator &p) const {
 /*!
    Clipping for round diagrams (smith, polar, ...)
 */
-void Diagram::clip(Graph::iterator &p) const {
+void Diagram::clip(Graph const* g, Graph::iterator &p) const {
+    // The 4-D5 hardening (see rectClip): fewer than three elements above
+    // the buffer start — nothing to clip, and the legacy (p-3) read would
+    // walk before the buffer start.
+    if (g != nullptr && (p - g->begin()) < 3) return;
     float R = float(x2) / 2.0;
     float x_1 = (p - 2)->getScrX() - R, y_1 = (p - 2)->getScrY() - R;
     float x_2 = (p - 1)->getScrX() - R, y_2 = (p - 1)->getScrY() - R;
@@ -625,6 +636,22 @@ void Diagram::calcData(Graph *g) {
     if (!pz) return;
     if (g->numAxes() < 1) return;
 
+    // The 4-D5 hardening + instrumentation: a degenerate dataset shape
+    // (no points on the first axis, no branches, or a missing axis point
+    // array) drove the legacy buffer arithmetic past its ends — the
+    // intermittent APPCRASH right after Simulate (0xc0000005 inside
+    // Graph::ScrPt::isStrokeEnd, Diagram::calcData on the stack — the
+    // Windows acceptance dump). Such a graph is not drawable: name it once
+    // in the debug log and keep the previous screen points instead of
+    // walking off the buffer.
+    if (g->count(0) < 1 || g->countY < 1 || g->axis(0) == nullptr ||
+        g->axis(0)->Points == nullptr) {
+        qWarning() << "AltAWR diagram data: skipping degenerate graph"
+                   << g->Var << "(points" << g->count(0) << ", branches"
+                   << g->countY << ", axes" << g->numAxes() << ")";
+        return;
+    }
+
     int i, z, Counter = 2;
     int Size = ((2 * (g->count(0)) + 1) * g->countY) + 10;
 
@@ -656,6 +683,7 @@ void Diagram::calcData(Graph *g) {
 
             for (i = g->countY; i > 0; i--) {  // every branch of curves
                 px = g->axis(0)->Points;
+                const auto branchStart = p; // the 4-D5 clamp floor
                 calcCoordinateP(px, pz, py, p, pa);
                 ++px;
                 pz += 2;
@@ -667,11 +695,17 @@ void Diagram::calcData(Graph *g) {
                     pz += 2;
                     ++p;
                     if (Counter >= 2)   // clipping only if an axis is manual
-                        clip(p);
+                        clip(g, p);
                 }
-                if ((p - 3)->isStrokeEnd() && !(p - 3)->isBranchEnd())
+                // The 4-D5 branch-tail clamps: the relative reads below
+                // need three (two) written elements of THIS branch; a
+                // single-point branch (a one-point sweep) read before the
+                // buffer start in the legacy code.
+                if (p - branchStart >= 3 &&
+                    (p - 3)->isStrokeEnd() && !(p - 3)->isBranchEnd())
                     p -= 3;  // no single point after "no stroke"
-                else if ((p - 2)->isBranchEnd() && !(p - 1)->isGraphEnd()) {
+                else if (p - branchStart >= 2 && (p - 2)->isBranchEnd() &&
+                         !(p - 1)->isGraphEnd()) {
                     if ((!(p - 1)->isPt()))
                         --p; // erase last hidden point
                 }

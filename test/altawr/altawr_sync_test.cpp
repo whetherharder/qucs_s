@@ -531,6 +531,102 @@ int main(int argc, char* argv[])
           "the revert restores the dependent Z bitwise");
   }
 
+  // --- 6. the explicit-grid page sync (acceptance wave 3, 8-D1/8-D2) ------
+  // The REAL imported fixture page (the core's filtre6resT2 full page: the
+  // fork's page renderer spells the explicit-grid canonical WITHOUT an .SP
+  // component — the Qucs-S .SP record has no explicit-list form). The
+  // certified-only re-read rejected EVERY save of such a page with
+  // "certified profile requires a .SP S-parameter analysis": Ctrl+S never
+  // updated the sidecar (8-D1) and Save-as -> AltAWR project never reached
+  // its file dialog (8-D2). The page-profile reader (core PR #129,
+  // parseQucsSSchematicPage) lifts exactly that gate.
+  if(argc >= 3) {
+    const QString realPagePath = QString::fromLocal8Bit(argv[2]);
+    QString realPage;
+    {
+      QFile f(realPagePath);
+      check(f.open(QIODevice::ReadOnly),
+            "the real imported fixture page opens");
+      realPage = f.isOpen() ? QString::fromUtf8(f.readAll()) : QString();
+    }
+    if(!realPage.isEmpty()) {
+      // 6a. the fixture IS the no-.SP page shape (drift guard): the
+      //     certified reader rejects it, the page reader accepts it.
+      bool certifiedRejected = false;
+      std::string certifiedReason;
+      try {
+        (void)altawr::core::parseQucsSSchematic(realPage.toStdString());
+      } catch(const std::exception& e) {
+        certifiedRejected = true;
+        certifiedReason = e.what();
+      }
+      check(certifiedRejected &&
+                certifiedReason.find(".SP") != std::string::npos,
+            "the real fixture page carries no .SP (the certified reader "
+            "rejects it with the .SP gate — the 8-D1 shape): " +
+                certifiedReason);
+      try {
+        const altawr::core::Schematic page =
+            altawr::core::parseQucsSSchematicPage(realPage.toStdString());
+        check(!page.circuit.elements.empty(),
+              "the page-profile reader parses the real fixture page");
+      } catch(const std::exception& e) {
+        check(false,
+              std::string("the page-profile reader parses the real "
+                          "fixture page: ") + e.what());
+      }
+
+      // 6b. the save sync succeeds on the real page (the 8-D1 fix): the
+      //     sidecar canonical updates and the analysis section (the
+      //     .SP analyses + the explicit frequency grid) stays untouched.
+      QString savedCanonical, saveError;
+      check(altawrSyncCanonicalFromSchematicText(
+                realPage, fixtureText, &savedCanonical, &saveError),
+            "Ctrl+S sync of the real no-.SP page succeeds: " +
+                saveError.toStdString());
+      if(!savedCanonical.isEmpty()) {
+        check(memberBytes(savedCanonical.toStdString(), "analyses") ==
+                  memberBytes(fixtureText.toStdString(), "analyses"),
+              "the save sync keeps the analyses member byte-identical");
+        try {
+          (void)altawr::core::parseCanonicalSchematic(
+              savedCanonical.toStdString());
+          check(true, "the saved canonical strict-parses");
+        } catch(const std::exception& e) {
+          check(false, std::string("the saved canonical strict-parses: ") +
+                           e.what());
+        }
+
+        // 6c. Save-as -> AltAWR project is the same sync (the 8-D2 fix):
+        //     the canonical text of the page exists and writes.
+        check(savedCanonical.size() > 2,
+              "Save-as canonical text of the no-.SP page is non-empty");
+      }
+
+      // 6d. an edited page value merges: CX11's Z "80 Ohm" -> "85 Ohm"
+      //     lands in the canonical circuit element.
+      QString editedPage = realPage;
+      const int cx11 = editedPage.indexOf(QStringLiteral("<COAXI2 CX11 "));
+      check(cx11 >= 0, "the fixture page carries CX11");
+      if(cx11 >= 0) {
+        editedPage.replace(QStringLiteral("\"80 Ohm\" 1 \"60 mm\" 1 \"1\" 0 "
+                                          "\"0.01\" 0 \"100 MHz\" 0>"),
+                           QStringLiteral("\"85 Ohm\" 1 \"60 mm\" 1 \"1\" 0 "
+                                          "\"0.01\" 0 \"100 MHz\" 0>"));
+        check(editedPage != realPage, "the CX11 edit changed the page");
+        QString editSynced, editError;
+        check(altawrSyncCanonicalFromSchematicText(
+                  editedPage, fixtureText, &editSynced, &editError),
+              "the edited no-.SP page syncs: " + editError.toStdString());
+        if(!editSynced.isEmpty()) {
+          const double z = paramValue(editSynced.toStdString(), "CX11", "Z");
+          check(z == 85.0,
+                "the edited CX11 Z (85 Ohm) merged into the canonical");
+        }
+      }
+    }
+  }
+
   std::printf(failures == 0 ? "ALL %s\n" : "%d FAILURE(S)\n",
               failures == 0 ? "CHECKS PASSED" : "");
   if(failures != 0) std::printf("%d failure(s)\n", failures);

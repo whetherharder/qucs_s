@@ -139,6 +139,11 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
   // (the keys are optional on load).
   map.insert(QStringLiteral("maxEvals"),
              static_cast<qulonglong>(settings.maxEvals));
+  // The additive Continue budget carry (0 = absent keeps the legacy
+  // meaning; the key is optional on load, so pre-wave-3 stored states load
+  // unchanged).
+  map.insert(QStringLiteral("budgetTotalEvaluations"),
+             static_cast<qulonglong>(settings.budgetTotalEvaluations));
   map.insert(QStringLiteral("workers"),
              static_cast<qulonglong>(settings.workers));
   map.insert(QStringLiteral("freqThreads"),
@@ -347,6 +352,10 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
   if(!optionalPositive(map, "maxEvals", &settings.maxEvals, 200, error)) {
     return false;
   }
+  // The additive Continue budget carry: 0 (the absent-key default) keeps
+  // the legacy meaning.
+  settings.budgetTotalEvaluations =
+      map.value(QStringLiteral("budgetTotalEvaluations")).toULongLong();
   if(!optionalPositive(map, "workers", &settings.workers, 1, error)) {
     return false;
   }

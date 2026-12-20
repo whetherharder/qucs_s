@@ -298,9 +298,9 @@ bool RectDiagram::insideDiagram(float x, float y) const
 }
 
 // ------------------------------------------------------------
-void RectDiagram::clip(Graph::iterator &p) const
+void RectDiagram::clip(Graph const* g, Graph::iterator &p) const
 {
-  rectClip(p);
+  rectClip(g, p);
 }
 
 // ------------------------------------------------------------

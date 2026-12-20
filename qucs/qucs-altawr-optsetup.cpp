@@ -924,7 +924,16 @@ bool altawrSerializeOptSetup(const AltawrRunSettings& state,
     // monitoring configuration. The members are OPTIONAL on parse (an
     // absent member keeps the certified default), so pre-slice setup files
     // and pre-slice builds both keep working; the format_version stays 1.
-    out << "  \"budget\": {\"max_evals\": " << state.maxEvals << "},\n";
+    out << "  \"budget\": {\"max_evals\": " << state.maxEvals;
+    // The additive Continue budget carry (acceptance 7-D2): the TOTAL of
+    // the run chain when set; 0/absent keeps the legacy meaning (the fresh
+    // run's max_evals IS the total). Optional on parse, so pre-wave-3
+    // setup files and builds keep working; the format_version stays 1.
+    if(state.budgetTotalEvaluations > 0) {
+      out << ", \"budget_total_evaluations\": "
+          << state.budgetTotalEvaluations;
+    }
+    out << "},\n";
     out << "  \"parallel\": {\"workers\": " << state.workers
         << ", \"freq_threads\": " << state.freqThreads << "},\n";
     out << "  \"multistart\": {\"k\": " << state.multistartK
@@ -1093,6 +1102,10 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
       if(settings.maxEvals < 1) {
         throw setupError("budget 'max_evals' must be a positive integer");
       }
+      // The additive Continue budget carry: absent keeps 0 (the legacy
+      // meaning).
+      settings.budgetTotalEvaluations =
+          optionalUnsigned(*budget, "budget_total_evaluations", 0, "budget");
     }
     if(const SetupJson* const parallel =
            requireMemberIfPresent(root, "parallel")) {

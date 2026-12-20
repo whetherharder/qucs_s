@@ -241,9 +241,9 @@ bool CurveDiagram::insideDiagram(float x, float y) const
 }
 
 // ------------------------------------------------------------
-void CurveDiagram::clip(Graph::iterator &p) const
+void CurveDiagram::clip(Graph const* g, Graph::iterator &p) const
 {
-  rectClip(p);
+  rectClip(g, p);
 }
 
 // ------------------------------------------------------------

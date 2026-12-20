@@ -3199,6 +3199,21 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   check(stopped.bestCost <= stopped.initialCost,
         "the stopped run's best cost does not exceed the initial cost");
 
+  // The kill-safe core-side checkpoint (acceptance wave 3, 13-D1): the GUI
+  // run wires E2eConfig::optstate_out, so the CORE already wrote the
+  // checkpoint at the orderly cancelled termination — before any GUI
+  // finish flow runs. A kill -9 at this moment still leaves the file.
+  {
+    altawr::tools::OptCheckpoint coreCheckpoint;
+    QString coreError;
+    check(altawrLoadRunCheckpoint(workPath, &coreCheckpoint, &coreError) &&
+              QFile::exists(altawrCheckpointPath(workPath)),
+          "the core wrote the kill-safe checkpoint at the cancelled "
+          "termination (optstate_out wiring): " + coreError.toStdString());
+    check(coreCheckpoint.evaluations_consumed == stopAfter,
+          "the core-written checkpoint counts the consumed evaluations");
+  }
+
   // The GUI's altawrFinishRun equivalent: a cancelled run writes the
   // checkpoint next to the schematic before the report dialog opens.
   QString checkpointWriteError;
@@ -3236,6 +3251,10 @@ void runStopMidwayCheckpointResume(const QString& schPath)
   continuedRequest.schematicText = schText;
   check(altawrRequestFromCheckpoint(checkpoint, 200, &continuedRequest, &error),
         "the continue request is reconstructed: " + error.toStdString());
+  // The budget carry (acceptance wave 3, 7-D2): the continued request
+  // forwards the consumed evaluations so the core-side checkpoint
+  // accumulates the chain.
+  continuedRequest.priorEvaluations = checkpoint.evaluations_consumed;
   check(continuedRequest.schematicPath == workPath &&
             continuedRequest.schematicText == schText,
         "the reconstruction keeps the caller-supplied schematic identity");
@@ -3310,11 +3329,18 @@ void runStopMidwayCheckpointResume(const QString& schPath)
     altawr::tools::OptCheckpoint switched;
     check(altawrLoadRunCheckpoint(workPath, &switched, &error),
           "the switched refreshed checkpoint parses");
-    check(switched.algo_chain.size() == 3 &&
+    // The wave-3 append contract (the runE2e semantics the GUI writer now
+    // mirrors): the resumed chain rides verbatim and THIS run's algorithm
+    // appends last, so the GUI rewrite at finish never drops the continued
+    // run's own step. The synthetic report names "grid" (the chain input's
+    // run), hence the fourth entry.
+    check(switched.algo_chain.size() == 4 &&
               switched.algo_chain.at(0) == "grid" &&
               switched.algo_chain.at(1) == "pagmo_mbh" &&
-              switched.algo_chain.at(2) == "nlopt_ln_sbplx",
-          "the switched continuation's checkpoint carries the whole chain");
+              switched.algo_chain.at(2) == "nlopt_ln_sbplx" &&
+              switched.algo_chain.at(3) == "grid",
+          "the switched continuation's checkpoint carries the whole chain "
+          "plus the appended run algorithm");
   }
   QFile::remove(checkpointPath); // the completion branch of a finished run
   check(!altawrHasValidCheckpoint(workPath),
@@ -6205,6 +6231,241 @@ void runVariableDrivenDocumentRun(const QString& canonicalPath,
 }
 #endif // ALTAWR_WITH_PAGMO
 
+// The checkpoint variable identity across the binding modes (acceptance
+// wave 3, 7-D2): the core-written canonical checkpoint carries the
+// netlist VARIABLE name (element/parameter empty) and must resume through
+// the canonical pre-flight, while the element-mode identity never matches
+// a document pre-flight (a stale cross-mode rejection, not a crash).
+void runCanonicalCheckpointIdentity()
+{
+  altawr::tools::OptCheckpoint checkpoint;
+  checkpoint.algorithm = "grid";
+  checkpoint.fstart_hz = 520.0e6;
+  checkpoint.fstop_hz = 568.0e6;
+  checkpoint.points = 151;
+  altawr::tools::OptCheckpointGoal goal;
+  goal.measurement = "|S(1,1)|";
+  goal.rule = "equal";
+  goal.target = 0.0;
+  goal.weight = 1.0;
+  goal.row_port = 1;
+  goal.column_port = 1;
+  goal.range_start_hz = 520.0e6;
+  goal.range_stop_hz = 568.0e6;
+  checkpoint.goals.push_back(goal);
+  altawr::tools::OptCheckpointVariable variable;
+  // The variable-driven spelling of the core writer: the netlist variable
+  // name, element/parameter EMPTY.
+  variable.netlist_variable = "w0";
+  variable.minimum = 0.0;
+  variable.maximum = 105.0;
+  checkpoint.variables.push_back(variable);
+  checkpoint.best_values.push_back(52.5);
+  checkpoint.best_cost = 0.5;
+  checkpoint.evaluations_consumed = 12;
+  checkpoint.engine = "AwrClosedFormEngine";
+  checkpoint.provenance_engine = "AwrClosedFormEngine";
+  checkpoint.provenance_version = altawr::tools::kAltawrOptCheckpointVersion;
+  checkpoint.run_id = "qucs-s-runopt";
+
+  AltawrRunoptPreflight canonicalPreflight;
+  AltawrRunoptVariable axis;
+  axis.variableDriven = true;
+  axis.model = QStringLiteral("VAR");
+  axis.parameter = QStringLiteral("w0");
+  axis.minimumSi = 0.0;
+  axis.maximumSi = 105.0;
+  canonicalPreflight.variables.append(axis);
+  canonicalPreflight.schematicName = QStringLiteral("document.altawr.json");
+  QString error;
+  check(altawrCheckpointMatchesPreflight(checkpoint, canonicalPreflight,
+                                         &error),
+        "the core-written canonical checkpoint matches the document "
+        "pre-flight: " + error.toStdString());
+
+  AltawrRunoptPreflight elementPreflight;
+  AltawrRunoptVariable elementAxis;
+  elementAxis.componentName = QStringLiteral("L1");
+  elementAxis.parameter = QStringLiteral("L");
+  elementAxis.minimumSi = 0.0;
+  elementAxis.maximumSi = 105.0;
+  elementPreflight.variables.append(elementAxis);
+  elementPreflight.schematicName = QStringLiteral("lpf_runopt.sch");
+  QString elementError;
+  check(!altawrCheckpointMatchesPreflight(checkpoint, elementPreflight,
+                                          &elementError),
+        "the canonical checkpoint never matches an element pre-flight "
+        "(named mismatch, not a crash)");
+}
+
+// The Run dialog on a CANONICAL page keeps the DOCUMENT scope (5-D3): a
+// stored state — the project setup file AND the QSettings last-used state,
+// both carrying the element-mode LPF grid (100..1000 MHz / 91) — must not
+// clobber the canonical document grid (520..568 MHz / 151), the .SP
+// binding notice stays the variable-driven statement, and the ENGINE scope
+// (budget, algorithm) still restores from the stored state.
+void runDialogCanonicalPrefill(const QString& canonicalPath)
+{
+  AltawrRunoptPreflight preflight;
+  QString error;
+  check(altawrPreflightCanonicalRunopt(canonicalPath, &preflight, &error),
+        "prefill: the document pre-flight succeeds (" +
+            error.toStdString() + ")");
+  const double docStart = preflight.gridStartHz;
+  const double docStop = preflight.gridStopHz;
+  const quint64 docPoints = preflight.gridPoints;
+  check(docPoints >= 2, "prefill: the document grid is real");
+
+  QTemporaryDir directory;
+  check(directory.isValid(), "prefill: the temp directory is valid");
+  const QString workPath = directory.filePath(QStringLiteral("page.sch"));
+  { QFile f(workPath); f.open(QIODevice::WriteOnly); f.write(" "); }
+
+  // The foreign stored state (the 5-D3 regression carrier): the element
+  // grid + a distinctive budget, both as the project setup file and as
+  // the QSettings last-used state.
+  AltawrRunSettings foreign;
+  foreign.gridStartHz = 100.0e6;
+  foreign.gridStopHz = 1000.0e6;
+  foreign.gridPoints = 91;
+  foreign.goals = {defaultGoal()};
+  foreign.algorithm = QStringLiteral("grid");
+  foreign.maxEvals = 555;
+  QString storeError;
+  check(altawrStoreOptSetup(workPath, foreign, &storeError),
+        "prefill: the foreign project setup stores: " +
+            storeError.toStdString());
+  QSettings settings(directory.filePath(QStringLiteral("laststate.ini")),
+                     QSettings::IniFormat);
+  altawrStoreRunSettings(settings, foreign);
+
+  AltawrRunDialog dialog(preflight, workPath, &settings);
+  AltawrRunoptRequest request;
+  dialog.fillRequest(&request);
+  check(request.gridStartHz == docStart && request.gridStopHz == docStop &&
+            request.gridPoints == docPoints,
+        "the canonical document grid survives BOTH stored states (the "
+        "5-D3 fix)");
+  check(request.canonicalDocumentPath == canonicalPath,
+        "the canonical mode is intact in the prefilled request");
+  check(request.maxEvals == 555,
+        "the engine scope (budget) still restores from the stored state");
+  check(request.algorithm == QStringLiteral("grid"),
+        "the engine scope (algorithm) still restores");
+  check(request.spAnalysis.isEmpty(),
+        "the canonical page binds no .SP analysis (the document owns the "
+        "grid)");
+  auto *notice = dialog.findChild<QLabel *>(
+      QStringLiteral("altawrAnalysisNotice"));
+  check(notice != nullptr &&
+            notice->text().contains(
+                QStringLiteral("variable-driven document")),
+        "the analysis notice keeps the variable-driven statement (got: " +
+            (notice != nullptr ? notice->text() : QString())
+                .toStdString() +
+            ")");
+}
+
+// The kill-safe canonical checkpoint (acceptance wave 3, 13-D1/7-D2): a
+// CANCELLED canonical run leaves a valid checkpoint next to the page (the
+// core's optstate_out writer — before any GUI finish flow), the identity
+// matches the document pre-flight, and a continued run with the carry
+// ACCUMULATES the chain budget in the refreshed checkpoint.
+void runCanonicalKillSafeCheckpointResume(const QString& canonicalPath)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "kill-safe: the temp directory is valid");
+  const QString anchor = directory.filePath(QStringLiteral("page.sch"));
+  { QFile f(anchor); f.open(QIODevice::WriteOnly); f.write(" "); }
+
+  AltawrRunoptRequest request;
+  request.schematicPath = anchor;
+  request.canonicalDocumentPath = canonicalPath;
+  request.gridStartHz = 520.0e6;
+  request.gridStopHz = 524.0e6;
+  request.gridPoints = 21;
+  AltawrRunoptGoal goal;
+  goal.kind = AltawrRunoptGoalKind::Vswr;
+  goal.db = false;
+  goal.rowPort = 1;
+  goal.columnPort = 1;
+  goal.rule = AltawrRunoptRule::LessThan;
+  goal.target = 1.0;
+  goal.weight = 1.0;
+  request.goals.append(goal);
+  request.algorithm = QStringLiteral("grid");
+  request.maxEvals = 20;
+  request.infeasiblePenalty = true;
+
+  const std::size_t stopAfter = 2;
+  AltawrRunoptReport stopped;
+  QString error;
+  check(altawrRunOptimization(request, &stopped, &error,
+                              cancelAfterEvaluations(stopAfter)),
+        "kill-safe: the cancelled canonical run returns cleanly (" +
+            error.toStdString() + ")");
+  check(stopped.termination == QLatin1String("cancelled"),
+        "kill-safe: the canonical run stopped (got " +
+            stopped.termination.toStdString() + ")");
+  check(stopped.evaluations == stopAfter,
+        "kill-safe: the canonical run stopped at the requested evaluation");
+
+  // The CORE wrote the checkpoint at the orderly cancelled termination —
+  // no GUI finish flow involved (a kill at this moment leaves the file).
+  check(QFile::exists(altawrCheckpointPath(anchor)),
+        "kill-safe: the core wrote the canonical checkpoint at the "
+        "cancelled termination (optstate_out wiring)");
+  altawr::tools::OptCheckpoint checkpoint;
+  check(altawrLoadRunCheckpoint(anchor, &checkpoint, &error),
+        "kill-safe: the canonical checkpoint parses: " +
+            error.toStdString());
+  check(checkpoint.evaluations_consumed == stopAfter,
+        "kill-safe: the canonical checkpoint counts the consumed "
+        "evaluations");
+  check(!checkpoint.variables.empty() &&
+            checkpoint.variables.front().element.empty(),
+        "kill-safe: the canonical checkpoint spells the variable-driven "
+        "identity (empty element)");
+
+  // The identity matches the document pre-flight (the Continue gate).
+  AltawrRunoptPreflight preflight;
+  check(altawrPreflightCanonicalRunopt(canonicalPath, &preflight, &error),
+        "kill-safe: the document pre-flight succeeds");
+  check(altawrCheckpointMatchesPreflight(checkpoint, preflight, &error),
+        "kill-safe: the core-written canonical checkpoint matches the "
+        "document pre-flight: " + error.toStdString());
+
+  // Continue with the carry: the refreshed checkpoint accumulates the
+  // chain budget (evaluations_before_run wiring).
+  AltawrRunoptRequest continuedRequest;
+  continuedRequest.schematicPath = anchor;
+  continuedRequest.canonicalDocumentPath = canonicalPath;
+  check(altawrRequestFromCheckpoint(checkpoint, 40, &continuedRequest,
+                                    &error),
+        "kill-safe: the continue request reconstructs: " +
+            error.toStdString());
+  continuedRequest.priorEvaluations = checkpoint.evaluations_consumed;
+  AltawrRunoptReport continued;
+  continued.priorEvaluations = continuedRequest.priorEvaluations;
+  check(altawrRunOptimization(continuedRequest, &continued, &error),
+        "kill-safe: the continued canonical run completes (" +
+            error.toStdString() + ")");
+  check(continued.evaluations > 0,
+        "kill-safe: the continued canonical run evaluated");
+  altawr::tools::OptCheckpoint afterContinue;
+  check(altawrLoadRunCheckpoint(anchor, &afterContinue, &error),
+        "kill-safe: the continued run's checkpoint parses: " +
+            error.toStdString());
+  check(afterContinue.evaluations_consumed ==
+            continued.priorEvaluations + continued.evaluations,
+        "kill-safe: the refreshed checkpoint accumulates the chain budget "
+        "(consumed " +
+            std::to_string(afterContinue.evaluations_consumed) + ", want " +
+            std::to_string(continued.priorEvaluations +
+                           continued.evaluations) +
+            ")");
+}
+
 // The live-page dataset generator (the project-graphs slice): the page
 // trace spellings (dB21, VSWR1) computed from synthetic curves, byte
 // conventions equal to the other live dataset writers.
@@ -6360,15 +6621,25 @@ int main(int argc, char* argv[])
   runGoalVisMapping();
   runAcceptanceDryRun(runoptPath);
   runLivePageDatasetText();
+  runCanonicalCheckpointIdentity();
   runVariableDrivenDocumentFailFasts(
       QFileInfo(runoptPath).absolutePath());
   if(!varoptPath.isEmpty()) {
   runVariableDrivenDocumentPreflight(varoptPath);
+  runDialogCanonicalPrefill(varoptPath);
+  runCanonicalKillSafeCheckpointResume(varoptPath);
 #if defined(ALTAWR_WITH_PAGMO)
   runVariableDrivenDocumentRun(varoptPath, runoptPath);
 #endif
   }
 
+  // Test hygiene (the wave-3 kill-safe wiring): every direct run now
+  // writes the optstate checkpoint next to its schematic path; the tests
+  // that run against the real fixtures would leave those files behind.
+  for(const QString& fixture : {runoptPath, optPath, badPath, unmarkedPath,
+                                dualPath}) {
+    if(!fixture.isEmpty()) QFile::remove(altawrCheckpointPath(fixture));
+  }
   if(failures != 0) {
     std::printf("altawr_runopt_test: %d/%d checks FAILED\n", failures,
                 checks);
