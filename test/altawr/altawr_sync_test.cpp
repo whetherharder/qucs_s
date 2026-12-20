@@ -29,6 +29,7 @@
 //      save), a broken expression is a named error with the canonical
 //      untouched, the revert restores the snapshot exactly.
 
+#include "qucs-altawr-canonical.hpp"
 #include "qucs-altawr-layout.hpp"
 #include "qucs-altawr-sync.hpp"
 
@@ -550,12 +551,29 @@ int main(int argc, char* argv[])
       realPage = f.isOpen() ? QString::fromUtf8(f.readAll()) : QString();
     }
     if(!realPage.isEmpty()) {
+      // The fork page carries the trailing Opt marking pairs on its L/C/R/
+      // MLIN models: the RAW bytes fail the upstream property counts BY
+      // CONTRACT (the certified profiles never counted the marking pairs).
+      // The production sync strips them through altawrExtractOptMarks
+      // before the reader runs (qucs-altawr-sync.cpp); the drift guards
+      // below check the exact shape the sync feeds the reader — the
+      // stripped bytes (the core twin test stripForkOptMarks, PR #129).
+      QString strippedPage;
+      QList<AltawrOptMark> marks;
+      QString stripError;
+      check(altawrExtractOptMarks(realPage, &strippedPage, &marks,
+                                  &stripError),
+            "the Opt marks extract from the real page: " +
+                stripError.toStdString());
+      check(!marks.isEmpty(),
+            "the real page carries Opt marking pairs (the strip is "
+            "non-trivial)");
       // 6a. the fixture IS the no-.SP page shape (drift guard): the
       //     certified reader rejects it, the page reader accepts it.
       bool certifiedRejected = false;
       std::string certifiedReason;
       try {
-        (void)altawr::core::parseQucsSSchematic(realPage.toStdString());
+        (void)altawr::core::parseQucsSSchematic(strippedPage.toStdString());
       } catch(const std::exception& e) {
         certifiedRejected = true;
         certifiedReason = e.what();
@@ -567,7 +585,7 @@ int main(int argc, char* argv[])
                 certifiedReason);
       try {
         const altawr::core::Schematic page =
-            altawr::core::parseQucsSSchematicPage(realPage.toStdString());
+            altawr::core::parseQucsSSchematicPage(strippedPage.toStdString());
         check(!page.circuit.elements.empty(),
               "the page-profile reader parses the real fixture page");
       } catch(const std::exception& e) {

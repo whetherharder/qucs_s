@@ -108,6 +108,18 @@ struct AltawrRunSettings {
   bool remoteEnabled = false;
   QStringList remoteEndpoints;
   AltawrMonitorSetup monitor;
+  // The page scope stamp (the run-dialog grid-scope fix): the .sch page
+  // this state was last accepted FOR — the absolute page path plus the
+  // page content hash (the QCryptographicHash::Sha1 hex of the file
+  // bytes). The dialog applies a stored state as the prefill ONLY for the
+  // same page bytes; a different page — canonical mode included — keeps
+  // its own defaults instead of inheriting the foreign grid/goals (the
+  // LPF acceptance defect: a foreign application-scope grid arrived on a
+  // page without a project setup file). OPTIONAL stored keys: absent
+  // (a pre-scope legacy state) keeps the empty members, and an unstamped
+  // state never matches — the next accepted Run re-stamps it.
+  QString scopePagePath;
+  QString scopePageHash;
 };
 
 // Pure state <-> QVariantMap serialization (no I/O). The map layout is part
@@ -134,5 +146,18 @@ void altawrStoreRunSettings(QSettings& settings,
                             const AltawrRunSettings& state);
 bool altawrLoadRunSettings(QSettings& settings, AltawrRunSettings* out,
                            QString* error);
+
+// The page-scope helpers of the stored state (pure QtCore, headless
+// testable). altawrStampRunSettingsScope reads the page file and stamps
+// its identity (the absolute path + the content hash) into the settings —
+// the accepted Run calls it before altawrStoreRunSettings.
+// altawrRunSettingsMatchesPage checks a stored stamp against the CURRENT
+// page: the same absolute path AND the same bytes. An empty page path, an
+// unstamped (pre-scope legacy) state, or an unreadable page never
+// matches, so the caller keeps its own defaults.
+void altawrStampRunSettingsScope(AltawrRunSettings& settings,
+                                 const QString& schematicPath);
+bool altawrRunSettingsMatchesPage(const AltawrRunSettings& settings,
+                                  const QString& schematicPath);
 
 #endif // QUCS_ALTAWR_RUNSETTINGS_HPP

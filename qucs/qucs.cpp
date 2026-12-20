@@ -4041,8 +4041,11 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
   // The stored .SP binding preference (multi-.SP extension), resolved with
   // the exact prefill precedence the Run dialog applies: the project setup
   // file first, then the application's last accepted state (QSettings),
-  // then the default first analysis. A stored name that no longer matches
-  // the schematic falls back to the first — marked in the preflight notice.
+  // then the default first analysis. The application-scope fallback is
+  // page-scoped like the dialog prefill (the grid-scope fix): a stored
+  // state applies only for the same page bytes. A stored name that no
+  // longer matches the schematic falls back to the first — marked in the
+  // preflight notice.
   QString preferredSp;
   {
     AltawrRunSettings projectSetup;
@@ -4053,7 +4056,8 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
     } else {
       QSettings defaultSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
       AltawrRunSettings stored;
-      if(altawrLoadRunSettings(defaultSettings, &stored, nullptr)) {
+      if(altawrLoadRunSettings(defaultSettings, &stored, nullptr) &&
+         altawrRunSettingsMatchesPage(stored, *schPath)) {
         preferredSp = stored.spAnalysis;
       }
     }

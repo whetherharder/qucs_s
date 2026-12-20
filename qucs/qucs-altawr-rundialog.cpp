@@ -627,7 +627,8 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // Prefill precedence (explicit resolution order):
   //   1. the project setup file <schematic>.altawr.optsetup.json — what to
   //      optimize for THIS project, shareable with the .sch;
-  //   2. the application's last accepted state (QSettings, altawr/runopt);
+  //   2. the application's last accepted state (QSettings, altawr/runopt),
+  //      SCOPED to this page (the grid-scope fix);
   //   3. the .SP/Opt defaults above.
   // The DOCUMENT scope (the .SP binding, the grid fields, the goal rows) of
   // a canonical variable-driven page is NEVER prefilled from a stored state:
@@ -640,6 +641,14 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   // mode. The stored grid of a canonical page is the document grid: the
   // first accepted Run writes it, so precedence 1 stays consistent from
   // then on.
+  // The APPLICATION-scope fallback (precedence 2) is page-scoped (the LPF
+  // acceptance fix): the accepted Run stamps the state with the page
+  // identity (the absolute path + the content hash), and the fallback
+  // applies ONLY for the same page bytes. A different page — a canonical
+  // page included — keeps its own defaults instead of inheriting the
+  // foreign grid/goals; a pre-scope legacy state (no stamp) never applies.
+  // Precedence 1 stays page-scoped by construction (the setup file lives
+  // next to THIS .sch).
   // The stop checkpoint (<schematic>.altawr.optstate.json) never prefills
   // here: it is run-state resume for the Continue action only. A corrupt
   // project setup file warns with its named parse error, is NOT touched
@@ -672,14 +681,16 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   }
   if(!prefilled) {
     // The application's last accepted state (the fork's QSettings("qucs",
-    // "qucs_s") idiom); injectable for headless tests. When no valid stored
-    // state exists the .SP/Opt defaults stay in place.
+    // "qucs_s") idiom); injectable for headless tests. The state is
+    // applied only for the same page bytes (altawrRunSettingsMatchesPage):
+    // a foreign page keeps the .SP/Opt defaults in place.
     QSettings defaultSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
     QSettings* settings = applicationSettings != nullptr
                               ? applicationSettings
                               : &defaultSettings;
     AltawrRunSettings stored;
-    if(altawrLoadRunSettings(*settings, &stored, nullptr)) {
+    if(altawrLoadRunSettings(*settings, &stored, nullptr) &&
+       altawrRunSettingsMatchesPage(stored, schematicPath)) {
       applySettings(stored, !canonicalMode);
     }
   }
@@ -1566,6 +1577,12 @@ void AltawrRunDialog::slotRun()
   // Accepted inputs also persist as the next open's application-scope
   // prefill (stored before the run itself; a failed run does not undo the
   // prefill — the fields were valid for this schematic family either way).
+  // The state is stamped with THIS page's identity (the grid-scope fix):
+  // the next open applies it only for the same page bytes, never as a
+  // foreign grid on another page.
+  if(!schematicPath.isEmpty()) {
+    altawrStampRunSettingsScope(accepted, schematicPath);
+  }
   QSettings applicationSettings(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
   altawrStoreRunSettings(applicationSettings, accepted);
   accept();
