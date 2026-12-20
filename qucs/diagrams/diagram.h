@@ -172,8 +172,15 @@ protected:
   virtual void createAxisLabels();
 
   int  regionCode(float, float) const;
-  virtual void clip(Graph::iterator &) const;
-  void rectClip(Graph::iterator &) const;
+  // The clipping helpers take the graph whose screen-point buffer `p`
+  // walks (the 4-D5 hardening): the legacy relative reads ((p-3) etc.)
+  // indexed BEFORE the buffer start whenever a branch carried fewer than
+  // three points — undefined behavior that surfaced as the intermittent
+  // APPCRASH in Graph::ScrPt::isStrokeEnd right after a Simulate. Both
+  // helpers now bail out early when fewer than three points exist above
+  // the buffer start (nothing to clip a segment against).
+  virtual void clip(Graph const* g, Graph::iterator &) const;
+  void rectClip(Graph const* g, Graph::iterator &) const;
 
   virtual void calcData(Graph*);
 

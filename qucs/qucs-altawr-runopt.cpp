@@ -1596,6 +1596,27 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   for(const QString& step : request.resumeAlgoChain) {
     config.algo_chain.push_back(step.toStdString());
   }
+  // The budget carry-over of a continued run: forwarded onto the core so
+  // the checkpoint the core writes accumulates the interrupted run(s)'s
+  // evaluations exactly like the GUI's own checkpoint writer (the
+  // altawrWriteRunCheckpoint priorEvaluations contract).
+  config.evaluations_before_run = request.priorEvaluations;
+  // The kill-safe checkpoint surface (acceptance 13-D1/7-D2, core PR #129):
+  // EVERY GUI run — element mode AND the canonical variable-driven document
+  // mode — writes the optstate checkpoint next to the schematic through the
+  // core's own writer: once at every orderly termination (stop, budget,
+  // completion, failure) and REFRESHED during the run at most once per 5 s
+  // (the atomic write+rename — a hard kill leaves a valid, current
+  // checkpoint whose age is bounded by the interval). Before this wiring
+  // the checkpoint existed only after an orderly element-mode stop (the
+  // GUI writer in altawrFinishRun), so a kill left nothing and a canonical
+  // run never produced one at all. The GUI finish flow keeps its
+  // element-mode writer (the display-spelling enrichment + the exact
+  // legacy bytes) and clears the file on completed runs. A mid-run refresh
+  // failure is the core's named stderr note and never fails the run.
+  config.optstate_out = std::filesystem::path(
+      altawrCheckpointPath(request.schematicPath).toStdString());
+  config.optstate_interval = std::chrono::seconds(5);
   // Remote worker dispatch (parallel-remote GUI slice): enabled with a
   // non-empty endpoint list binds the run onto the RemoteBackend factory,
   // mirroring the refbench CLI --remote path exactly (the factory, the run
@@ -2000,10 +2021,21 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
   // else the single recorded algorithm); forwarding it keeps the
   // GUI-written checkpoint chain-accurate, so Stop -> Continue -> Stop ->
   // Continue accumulates the whole execution order exactly like the core's
-  // own optstate_out writer. A fresh run's empty chain serializes nothing
-  // (the member is omitted, keeping legacy checkpoint bytes).
+  // own optstate_out writer. THIS run's algorithm appends last — the same
+  // runE2e contract (the core writer appends the current algorithm onto
+  // config.algo_chain), so the GUI rewrite at finish never drops the
+  // continued run's own step. A fresh run's empty chain serializes only
+  // its single algorithm (the member stays omitted for the one-entry
+  // chain, keeping legacy checkpoint bytes byte-identical).
   for (const QString& step : request.resumeAlgoChain) {
     checkpoint.algo_chain.push_back(step.toStdString());
+  }
+  {
+    const std::string currentAlgorithm = checkpoint.algorithm;
+    if (checkpoint.algo_chain.empty() ||
+        checkpoint.algo_chain.back() != currentAlgorithm) {
+      checkpoint.algo_chain.push_back(currentAlgorithm);
+    }
   }
   try {
     altawr::tools::storeOptCheckpoint(
@@ -2058,7 +2090,25 @@ bool altawrCheckpointMatchesPreflight(
     const AltawrRunoptVariable& live = preflight.variables.at(static_cast<int>(index));
     const QString storedElement = QString::fromStdString(stored.element);
     const QString storedParameter = QString::fromStdString(stored.parameter);
-    if (storedElement != live.componentName || storedParameter != live.parameter) {
+    const QString storedNetlist =
+        QString::fromStdString(stored.netlist_variable);
+    // Identity across both binding modes (the same rule the core's
+    // validateCheckpointVariables applies): the canonical variable-driven
+    // axes compare the netlist VARIABLE name — the core writes element and
+    // parameter EMPTY plus the netlist_variable member for them — while the
+    // element-mode axes compare the element/parameter pair. A core-written
+    // canonical checkpoint therefore resumes through the canonical Continue
+    // path and a GUI-written element checkpoint through the element path,
+    // never a false stale-checkpoint rejection across modes.
+    const bool mismatch = live.variableDriven
+        ? (!storedElement.isEmpty() ||
+           (storedNetlist.isEmpty()
+                ? storedParameter != live.parameter
+                : storedNetlist != live.parameter))
+        : (!storedNetlist.isEmpty() ||
+           storedElement != live.componentName ||
+           storedParameter != live.parameter);
+    if (mismatch) {
       *error = QStringLiteral(
           "the checkpoint variable %1 (%2) does not match the schematic's "
           "Opt-marked variable %3 (%4) at position %5. The schematic changed "

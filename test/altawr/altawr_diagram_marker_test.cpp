@@ -47,6 +47,7 @@
 #include "rectdiagram.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QPainter>
@@ -555,6 +556,105 @@ void runLegendSample(const QString& datasetDir)
   delete diagram;
 }
 
+// The calcData buffer hardening (acceptance wave 3, 4-D5): the
+// intermittent Simulate APPCRASH was the legacy relative indexing walking
+// outside the screen-point buffer on degenerate shapes.
+//   single-point sweep  a branch with exactly one point made the branch
+//                       tail read (p-3) BEFORE the buffer start (real
+//                       datasets never hit it — a one-point sweep does);
+//   degenerate shapes   count(0)==0 / countY<=0 / a missing axis point
+//                       array made the Size arithmetic write past the
+//                       buffer. Both now return well-formed results (the
+//                       degenerate graph is skipped with a named warning).
+class HardenedDiagram : public RectDiagram {
+public:
+  HardenedDiagram() : RectDiagram(0, 0) {}
+  void runCalcData(Graph *g) { calcData(g); }
+};
+
+void runCalcDataHardening(const QString &dirPath)
+{
+  // 1. the one-point sweep through the real loader (manual axes, the clip
+  //    path active): the branch tail must not read before the buffer.
+  {
+    const QString datasetPath = QDir(dirPath).filePath(
+        QStringLiteral("single_point.dat"));
+    QString text = QStringLiteral("<Qucs Dataset 0.0.18>\n");
+    text += QStringLiteral("<indep frequency 1>\n");
+    text += QStringLiteral("  +1.00000000000000000e+00\n");
+    text += QStringLiteral("<dep S21 frequency>\n");
+    text += QStringLiteral("  +4.00000000000000000e-01\n");
+    text += QStringLiteral("</dep>\n");
+    QFile file(datasetPath);
+    check(file.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "hardening: the single-point dataset writes");
+    file.write(text.toUtf8());
+    file.close();
+
+    std::unique_ptr<RectDiagram> diagram(new RectDiagram(0, 0));
+    diagram->x2 = 586;
+    diagram->y2 = 355;
+    diagram->showLegend = false;
+    auto *graph = new Graph(diagram.get(), QStringLiteral("S21"));
+    graph->Style = GRAPHSTYLE_SOLID;
+    diagram->Graphs.append(graph);
+    diagram->xAxis.autoScale = false;
+    diagram->xAxis.limit_min = 0.0;
+    diagram->xAxis.limit_max = 2.0;
+    diagram->xAxis.step = 1.0;
+    diagram->yAxis.autoScale = false;
+    diagram->yAxis.limit_min = 0.0;
+    diagram->yAxis.limit_max = 1.0;
+    diagram->yAxis.step = 0.25;
+    diagram->loadGraphData(datasetPath);
+
+    check(graph->count(0) == 1 && graph->countY == 1,
+          "hardening: the dataset loads as a single-point branch");
+    // The token layout of the hardened branch tail: strokeEnd, the single
+    // data point, branchEnd, graphEnd — and NOTHING outside the vector.
+    const auto begin = graph->begin();
+    const auto end = graph->end();
+    check(begin != end && begin->isStrokeEnd(),
+          "hardening: the buffer starts with the stroke end");
+    auto it = begin;
+    ++it; // the single point
+    check(it != end && it->isPt(), "hardening: the single point follows");
+    ++it;
+    check(it != end && it->isBranchEnd() && !it->isPt(),
+          "hardening: the branch end follows the single point");
+    ++it;
+    check(it != end && it->isGraphEnd(),
+          "hardening: the graph end terminates the buffer");
+    ++it;
+    check(it == end,
+          "hardening: nothing follows the graph end (no tail overrun)");
+  }
+
+  // 2. the degenerate shapes straight through calcData (no dataset): the
+  //    guard skips them with the named warning and never walks the buffer.
+  {
+    HardenedDiagram diagram;
+    diagram.x2 = 300;
+    diagram.y2 = 200;
+    Graph degenerate(&diagram, QStringLiteral("S21"));
+    degenerate.Style = GRAPHSTYLE_SOLID;
+    degenerate.countY = 3; // branches, but the axis carries no points
+    auto *axis = new DataX(QStringLiteral("frequency"));
+    axis->count = 0;
+    axis->Points = nullptr;
+    degenerate.mutable_axes().push_back(axis);
+    double *fake = new double[2];
+    fake[0] = 1.0;
+    fake[1] = 0.0;
+    degenerate.cPointsY = fake; // non-null: passes the !pz gate
+    diagram.runCalcData(&degenerate);
+    check(degenerate.begin() == degenerate.end(),
+          "hardening: the degenerate graph leaves the buffer empty (the "
+          "guard skipped it)");
+    delete[] fake;
+  }
+}
+
 }  // namespace
 
 int main(int argc, char* argv[])
@@ -573,6 +673,7 @@ int main(int argc, char* argv[])
     runOldFileCompat();
     runRenderAndThinning(dir.path());
     runLegendSample(dir.path());
+    runCalcDataHardening(dir.path());
   }
 
   if(failures != 0) {

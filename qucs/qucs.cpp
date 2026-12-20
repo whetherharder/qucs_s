@@ -83,6 +83,7 @@
 #include <QThread>
 #include <QVBoxLayout>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <map>
 #include <set>
@@ -1805,6 +1806,11 @@ bool QucsApp::gotoPage(const QString& Name, bool reloadPage)
       if (sch->checkDplAndDatNames()) sch->setChanged(true,true);
   }
 
+  // The kill-recovery offer (acceptance 13.1): a freshly loaded schematic
+  // with a valid checkpoint next to it offers the Continue flow once per
+  // path per session.
+  altawrOfferCheckpointResume(Name);
+
   // if only an untitled document was open -> close it
   if(getDoc(0)->getDocName().isEmpty())
     if(!getDoc(0)->getDocChanged())
@@ -2645,6 +2651,16 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
   // is closed (acceptance wave 2): remember the absolute path.
   if(!altawrCanonicalPagePaths.contains(schPath))
     altawrCanonicalPagePaths.append(schPath);
+  // The kill-recovery offer: the imported page is the one an interrupted
+  // canonical run writes its checkpoint next to — after a kill + restart
+  // the re-import must offer the continuation (acceptance 13.1). Queued to
+  // the event loop: the import finishes its restore first, the offer (and
+  // its Continue flow) never re-enters the import mid-way.
+  QPointer<Schematic> offerPage = d;
+  QTimer::singleShot(0, this, [this, offerPage, schPath]() {
+    if(offerPage == nullptr) return;
+    altawrOfferCheckpointResume(schPath);
+  });
   d->setAutoFitView(altawrImportAutoFitDefault());
   QPointer<Schematic> fitPage = d;
   QTimer::singleShot(0, this, [fitPage]() {
@@ -2865,7 +2881,15 @@ void QucsApp::slotAltawrSaveCanonicalAs()
 {
   QucsDoc *Doc = getDoc();
   Schematic *Sch = dynamic_cast<Schematic*>(Doc);
-  if(!Sch) return;
+  if(!Sch) {
+    // Named, never silent (the acceptance Save-as evidence must be able to
+    // answer "what happened" from the journal for every early exit).
+    altawrJournalMessage(tr("AltAWR save as: the current document is not a "
+                            "schematic; nothing to save"));
+    statusBar()->showMessage(tr("AltAWR: the project was not saved (see the "
+                                "journal)"), 10000);
+    return;
+  }
   slotHideEdit();
 
   QString canonicalText, sidecarPath, error;
@@ -2878,11 +2902,19 @@ void QucsApp::slotAltawrSaveCanonicalAs()
   const QFileInfo pageInfo(Sch->getDocName());
   const QString suggested =
       pageInfo.completeBaseName() + QStringLiteral(".altawr.json");
+  // The non-native dialog: the Qt widget dialog is deterministic for
+  // automation and identical across platforms (the native Windows save
+  // dialog was the flaky detect surface of the acceptance Save-as stage).
   const QString chosen = QFileDialog::getSaveFileName(
       this, tr("Сохранить как проект AltAWR"),
       pageInfo.absolutePath() + QDir::separator() + suggested,
-      tr("AltAWR canonical project (*.json)"));
-  if(chosen.isEmpty()) return;
+      tr("AltAWR canonical project (*.json)"), nullptr,
+      QFileDialog::DontUseNativeDialog);
+  if(chosen.isEmpty()) {
+    altawrJournalMessage(tr("AltAWR save as: cancelled by the user; nothing "
+                            "written"));
+    return;
+  }
 
   QFile out(chosen);
   if(!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -3271,18 +3303,36 @@ QDialog* altawrMakeProgressDialog(QucsApp* app, QLabel** labelOut,
   return dialog;
 }
 
+// The outcome of altawrRunAsync.
+enum class AltawrRunExit {
+  Completed,   // the worker finished while the progress dialog was open;
+               // onSettled has run before the call returns
+  StopDraining // the Stop click closed the dialog; the worker is finishing
+               // its current barrier in the background and onSettled runs
+               // queued when it has (the caller returns to the event loop)
+};
+
 // Runs altawrRunOptimization in a worker thread. The modal progress dialog
 // keeps the GUI responsive and offers the cooperative Stop button: clicking
-// it (or trying to close the dialog) asks the core to cancel between
-// evaluations; the run then ends cleanly with the best point found so far.
+// it asks the core to cancel between evaluations and CLOSES the dialog at
+// once (the Stop <= 2 s contract of the canonical mode too — the core's
+// only uncancellable granularity is the archipelago barrier, so the drain
+// continues in the background while the GUI thread returns; the settle
+// callback below delivers the report flow when the thread has finished).
 // With live monitoring enabled (run-monitor extension) the non-modal live
 // plot window opens before the run and receives the throttled snapshots of
 // the monitoring feed through Qt queued connections; *liveOut carries it
 // (null when monitoring is off — the zero-overhead default — and the
 // caller then opens the plain results dialog at completion).
-bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
-                    AltawrRunoptReport* report, QString* error,
-                    AltawrMonitorDialog** liveOut = nullptr)
+// onSettled(ok, error) runs exactly once on the GUI thread after the worker
+// has finished and been joined (synchronously on the Completed path, queued
+// on the StopDraining path); the altawrRunInFlight guard is cleared before
+// it runs, so a settle handler may start another run.
+AltawrRunExit altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
+                             AltawrRunoptReport* report,
+                             const std::function<void(bool, const QString&)>& onSettled,
+                             QString* error,
+                             AltawrMonitorDialog** liveOut = nullptr)
 {
   const auto cancelled = std::make_shared<std::atomic_bool>(false);
   const auto ok = std::make_shared<bool>(false);
@@ -3336,26 +3386,62 @@ bool altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
             sink);
       });
   QObject::connect(stopButton, &QPushButton::clicked, progress,
-                   [cancelled, label]() {
+                   [cancelled, label, progress]() {
                      cancelled->store(true, std::memory_order_relaxed);
                      label->setText(
-                         QucsApp::tr("Остановка после текущей "
-                                     "оценки..."));
+                         QucsApp::tr("Остановка: прогон завершается после "
+                                     "текущего барьера (окно закрыто; отчёт "
+                                     "появится автоматически)..."));
+                     // The Stop latency contract (acceptance 6-D3, <= 2 s
+                     // in the canonical mode too): the window CLOSES at the
+                     // click; the worker drains the current archipelago
+                     // barrier (its one uncancellable granularity) in the
+                     // background, the checkpoint stays written by the
+                     // core's kill-safe refresh, and onSettled — the report
+                     // flow — runs queued when the thread has finished. The
+                     // altawrRunInFlight guard keeps a second run from
+                     // starting while the drain completes.
+                     app->altawrProgressDialog = nullptr;
+                     progress->accept();
                    });
+  // The settle path: run once, on the GUI thread, after the worker thread
+  // has FINISHED and been joined — either right after exec() (the run
+  // completed while the dialog was open) or queued from the drain path.
+  const auto settle = [app, thread, progress, ok, errorText, onSettled]() {
+    thread->wait();
+    app->altawrProgressDialog = nullptr;
+    delete thread;
+    delete progress;
+    const bool runOk = *ok;
+    const QString runError = *errorText;
+    app->altawrRunInFlight = false;
+    app->altawrUpdateContinueAction();
+    if(onSettled) onSettled(runOk, runError);
+  };
   QObject::connect(thread, &QThread::finished, progress,
                    [progress]() { progress->done(QDialog::Accepted); },
                    Qt::QueuedConnection);
+  app->altawrRunInFlight = true;
   thread->start();
-  progress->exec(); // returns only through the worker's queued done() above
-  thread->wait();
-  app->altawrProgressDialog = nullptr;
-  delete thread;
-  delete progress;
-  if(!*ok) {
-    *error = *errorText;
-    return false;
+  progress->exec(); // returns: the worker's queued done() OR the Stop accept
+  if(thread->isRunning()) {
+    // The Stop path: the worker is still draining its current barrier.
+    // Hand the settle over to the (queued) thread-finished signal and let
+    // the GUI thread return to the event loop NOW.
+    QObject::connect(thread, &QThread::finished, app, settle,
+                     Qt::QueuedConnection);
+    // An app quit during the drain: request the cooperative cancel and
+    // wait for the barrier (a destroyed-but-running QThread would abort
+    // the process at exit).
+    QObject::connect(app, &QCoreApplication::aboutToQuit, app,
+                     [cancelled, thread]() {
+                       cancelled->store(true, std::memory_order_relaxed);
+                       if(thread->isRunning()) thread->wait();
+                     });
+    return AltawrRunExit::StopDraining;
   }
-  return true;
+  settle();
+  return AltawrRunExit::Completed;
 }
 
 // Applies the import-back plan to the live components (no second
@@ -3433,11 +3519,18 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   const bool failed = libraryError || worseThanStart;
   QString checkpointNote;
   if(canonicalMode) {
+    // The kill-safe checkpoint surface (acceptance 13-D1/7-D2, core PR
+    // #129): the core wrote the optstate checkpoint next to the schematic
+    // for EVERY orderly termination of this run (stop, budget, completion,
+    // failure — E2eConfig::optstate_out is wired for every GUI run now), so
+    // a stopped/budget canonical run HAS a checkpoint and a completed or
+    // failed one clears it, exactly the element-mode lifecycle.
     if(stopped || budget) {
       checkpointNote = QucsApp::tr(
-          "Режим документа с переменными не пишет контрольную точку "
-          "продолжения в этом срезе (контрольные точки — поверхность "
-          "элементного режима).\n");
+          "Контрольная точка сохранена рядом со схемой.\n"
+          "Продолжение: Файл -> Продолжить оптимизацию AltAWR...\n");
+    } else {
+      QFile::remove(altawrCheckpointPath(schPath)); // completed/failed: clear
     }
   } else if(stopped || budget) {
     QString checkpointError;
@@ -3614,16 +3707,99 @@ bool altawrFinishRun(QucsApp* app, Schematic* Sch, const QString& title,
   return true;
 }
 
-// The certified e2e default budget; a continued run starts a NEW full budget
-// (documented semantics: the checkpoint keeps the consumed evaluations and
-// the report shows the accumulation).
+// The certified e2e default budget; a continued run WITHOUT a stored chain
+// total (a pre-wave-3 setup file, no optsetup at all) falls back to it —
+// the documented legacy Continue semantics (the checkpoint keeps the
+// consumed evaluations and the report shows the accumulation).
 constexpr quint64 AltawrRunBudgetEvals = 200;
 
 } // namespace
 
+// The shared run/continue launcher: builds the settle callback (the finish
+// flow of the completed or drained run — the journal, the truth gate, the
+// checkpoint lifecycle, the report), then hands the request to
+// altawrRunAsync. The drain path (StopDraining) journals the background
+// finish and returns to the event loop; the completed path has already run
+// the settle before returning.
+static void altawrLaunchRun(QucsApp* app, const QString& title,
+                            const QString& schPath,
+                            const AltawrRunoptPreflight& preflight,
+                            const AltawrRunoptRequest& request)
+{
+  // The report the settle lambda reads: shared_ptr (the drain path reads it
+  // after altawrRunAsync returned).
+  auto report = std::make_shared<AltawrRunoptReport>();
+  auto liveSlot = std::make_shared<AltawrMonitorDialog*>(nullptr);
+  auto settle = [app, title, schPath, preflight, request, report, liveSlot](
+                    bool ok, const QString& runError) {
+    if(!ok) {
+      // The named journal line (acceptance wave 2, stage 6: every failed or
+      // interrupted run names itself in the AltAWR journal — an unlabeled
+      // status alone is a defect).
+      app->altawrJournalMessage(QucsApp::tr(
+          "AltAWR run failed before any evaluation report: %1").arg(runError));
+      if(*liveSlot != nullptr) (*liveSlot)->close();
+      QMessageBox::warning(app, title, runError);
+      return;
+    }
+    // The page the run applies to: resolved AT SETTLE time (the user may
+    // have switched tabs or closed the page while a Stop-drain ran). A
+    // missing page skips the import-back apply (the report still shows;
+    // the journal names it).
+    Schematic *Sch = dynamic_cast<Schematic*>(app->getDoc());
+    if(Sch == nullptr || Sch->getDocName() != schPath) {
+      int tabIndex = -1;
+      if(app->findDoc(schPath, &tabIndex) != nullptr && tabIndex >= 0) {
+        // The page is open but not current: bring it forward so the
+        // apply/report land on the run's own document.
+        app->DocumentTab->setCurrentIndex(tabIndex);
+        Sch = dynamic_cast<Schematic*>(app->getDoc());
+      } else {
+        Sch = nullptr;
+      }
+    }
+    if(Sch == nullptr) {
+      app->altawrJournalMessage(QucsApp::tr(
+          "AltAWR run finished but its page %1 is closed; nothing applied "
+          "(the report follows)").arg(QDir::toNativeSeparators(schPath)));
+    }
+    altawrFinishRun(app, Sch, title, schPath, preflight, request, *report,
+                    *liveSlot);
+  };
+  QString runError;
+  // The accumulation display of a continued run (the report's "оценок
+  // накоплено" line): the request's carry, readable already during the
+  // run and preserved through it (the execute leaves this member alone).
+  report->priorEvaluations = request.priorEvaluations;
+  app->statusBar()->showMessage(QucsApp::tr("Running AltAWR optimization..."));
+  const AltawrRunExit exitKind =
+      altawrRunAsync(app, request, report.get(),
+                     [settle](bool ok, const QString& error) {
+                       settle(ok, error);
+                     },
+                     &runError, liveSlot.get());
+  app->statusBar()->showMessage(QucsApp::tr("Ready."));
+  if(exitKind == AltawrRunExit::StopDraining) {
+    // The window is closed, the GUI is live; the worker drains its current
+    // barrier and the report appears queued.
+    app->altawrJournalMessage(QucsApp::tr(
+        "AltAWR stop accepted; the run is finishing in the background (the "
+        "checkpoint stays written by the kill-safe refresh; the report "
+        "appears when the drain completes)"));
+    app->statusBar()->showMessage(
+        QucsApp::tr("AltAWR: остановка принята, прогон завершается"), 10000);
+  }
+}
+
 void QucsApp::slotAltawrRunOptimization()
 {
 #if ALTAWR_BRIDGE
+  if(altawrRunInFlight) {
+    altawrJournalMessage(tr("AltAWR run: a run is already executing or "
+                            "finishing (Stop drain); wait for its report"));
+    statusBar()->showMessage(tr("AltAWR: прогон ещё выполняется"), 10000);
+    return;
+  }
   const QString title = tr("Запуск оптимизации AltAWR");
   QString schPath;
   QString schText;
@@ -3645,41 +3821,30 @@ void QucsApp::slotAltawrRunOptimization()
   request.schematicPath = schPath;
   request.schematicText = schText;
   dialog.fillRequest(&request);
-
-  statusBar()->showMessage(tr("Running AltAWR optimization..."));
-  AltawrRunoptReport report;
-  QString runError;
-  AltawrMonitorDialog* live = nullptr;
-  const bool ok = altawrRunAsync(this, request, &report, &runError, &live);
-  statusBar()->showMessage(tr("Ready."));
-  if(!ok) {
-    // The named journal line (acceptance wave 2, stage 6: every failed or
-    // interrupted run names itself in the AltAWR journal — an unlabeled
-    // status alone is a defect).
-    altawrJournalMessage(tr("AltAWR run failed before any evaluation "
-                            "report: %1")
-                             .arg(runError));
-    if(live != nullptr) live->close();
-    QMessageBox::warning(this, title, runError);
-    return;
-  }
-
-  Schematic *Sch = dynamic_cast<Schematic*>(getDoc());
-  if(!Sch)
-    return;
-  altawrFinishRun(this, Sch, title, schPath, preflight, request, report, live);
+  altawrLaunchRun(this, title, schPath, preflight, request);
 #endif
 }
 
 // File -> Continue AltAWR optimization...: loads the checkpoint next to the
-// current schematic, verifies it against the schematic's Opt markings and
+// current schematic, verifies it against the run's variable identity and
 // bounds (a stale checkpoint fails fast with a named error and no run),
-// reconstructs the run config from it and continues warm-started from the
-// checkpoint best point. The apply/report flow is identical to the normal
-// run; completing it removes the checkpoint, stopping it refreshes it.
+// and opens the Run DIALOG prefilled from the checkpoint — the grid, the
+// goals, the recorded algorithm, the best point as the start values and the
+// REMAINING budget (the chain total of the stored setup minus the consumed
+// evaluations, acceptance 7-D2). The user can switch the algorithm before
+// continuing (the certified composability surface: the warm start and the
+// provenance chain stay, only the kernel changes); Run accepts and the
+// flow is identical to the normal run. Completing the continue removes the
+// checkpoint, stopping it refreshes it.
 void QucsApp::slotAltawrContinueOptimization()
 {
 #if ALTAWR_BRIDGE
+  if(altawrRunInFlight) {
+    altawrJournalMessage(tr("AltAWR continue: a run is already executing or "
+                            "finishing (Stop drain); wait for its report"));
+    statusBar()->showMessage(tr("AltAWR: прогон ещё выполняется"), 10000);
+    return;
+  }
   const QString title = tr("Продолжение оптимизации AltAWR");
   QString schPath;
   QString schText;
@@ -3700,6 +3865,13 @@ void QucsApp::slotAltawrContinueOptimization()
     QMessageBox::warning(this, title, error);
     return;
   }
+
+  // The remaining budget (acceptance 7-D2, the 80-evaluation slice fix):
+  // the chain total comes from the stored setup file's
+  // budget_total_evaluations (falling back to its max_evals — a pre-wave-3
+  // or fresh-file spelling), the remaining = total - consumed, floored at
+  // 1. No setup file: the certified legacy default budget.
+  quint64 budgetTotal = AltawrRunBudgetEvals;
   AltawrRunoptRequest request;
   request.schematicPath = schPath;
   request.schematicText = schText;
@@ -3708,27 +3880,119 @@ void QucsApp::slotAltawrContinueOptimization()
     QMessageBox::warning(this, title, error);
     return;
   }
+  {
+    AltawrRunSettings storedSetup;
+    if(altawrHasOptSetup(schPath) &&
+       altawrLoadOptSetup(schPath, &storedSetup, nullptr)) {
+      budgetTotal = storedSetup.budgetTotalEvaluations > 0
+                        ? storedSetup.budgetTotalEvaluations
+                        : qMax<quint64>(storedSetup.maxEvals,
+                                        checkpoint.evaluations_consumed);
+    }
+  }
+  const quint64 consumed = checkpoint.evaluations_consumed;
+  const quint64 remaining =
+      budgetTotal > consumed ? budgetTotal - consumed : 1;
 
-  statusBar()->showMessage(tr("Continuing AltAWR optimization..."));
-  AltawrRunoptReport report;
-  report.priorEvaluations = checkpoint.evaluations_consumed;
-  QString runError;
-  const bool ok = altawrRunAsync(this, request, &report, &runError);
-  statusBar()->showMessage(tr("Ready."));
-  if(!ok) {
-    // The named journal line (acceptance wave 2, stage 6): the failed
-    // continue names itself in the AltAWR journal too.
-    altawrJournalMessage(tr("AltAWR continue failed before any evaluation "
-                            "report: %1")
-                             .arg(runError));
-    QMessageBox::warning(this, title, runError);
+  // The continue dialog: the checkpoint state prefills EVERY run-scoped
+  // field (grid, goals, algorithm, budget = remaining, start values = the
+  // best point), the engine-scope extras (parallel/monitoring/solver) come
+  // from the stored setup. Accepting applies the user's changes — most
+  // importantly the ALGORITHM SWITCH (7.3: стоп -> смена -> продолжение с
+  // той же точки); the warm start, the chain and the .SP binding stay
+  // checkpoint-authoritative below.
+  for(int index = 0; index < preflight.variables.size(); ++index) {
+    const qsizetype checkpointIndex = static_cast<qsizetype>(index);
+    if(checkpointIndex >= static_cast<qsizetype>(checkpoint.best_values.size()))
+      break;
+    AltawrRunoptVariable variable = preflight.variables.at(index);
+    const double best =
+        checkpoint.best_values.at(static_cast<std::size_t>(checkpointIndex));
+    variable.valueSiValid = true;
+    variable.valueSi = best;
+    variable.valueText = QString::number(best, 'g', 10);
+    preflight.variables.replace(index, variable);
+  }
+  AltawrRunDialog dialog(preflight, schPath, nullptr, this);
+  AltawrRunSettings continueSettings;
+  continueSettings.gridStartHz = request.gridStartHz;
+  continueSettings.gridStopHz = request.gridStopHz;
+  continueSettings.gridPoints = request.gridPoints;
+  continueSettings.goals = request.goals;
+  continueSettings.algorithm = request.algorithm;
+  continueSettings.spAnalysis = request.spAnalysis;
+  continueSettings.maxEvals = remaining;
+  continueSettings.budgetTotalEvaluations = budgetTotal;
+  // The engine-scope extras of the interrupted run's stored setup (the
+  // parallel/monitoring/solver preferences travel with the project).
+  {
+    AltawrRunSettings storedSetup;
+    if(altawrHasOptSetup(schPath) &&
+       altawrLoadOptSetup(schPath, &storedSetup, nullptr)) {
+      continueSettings.workers = storedSetup.workers;
+      continueSettings.freqThreads = storedSetup.freqThreads;
+      continueSettings.remoteEnabled = storedSetup.remoteEnabled;
+      continueSettings.remoteEndpoints = storedSetup.remoteEndpoints;
+      continueSettings.multistartK = storedSetup.multistartK;
+      continueSettings.multistartLocalAlgorithm =
+          storedSetup.multistartLocalAlgorithm;
+      continueSettings.multistartSeed = storedSetup.multistartSeed;
+      continueSettings.archIslands = storedSetup.archIslands;
+      continueSettings.archGensPerBarrier = storedSetup.archGensPerBarrier;
+      continueSettings.archLocalAlgorithm = storedSetup.archLocalAlgorithm;
+      continueSettings.archPopSizes = storedSetup.archPopSizes;
+      continueSettings.archSeed = storedSetup.archSeed;
+      continueSettings.pagmoSeed = storedSetup.pagmoSeed;
+      continueSettings.pagmoPopulation = storedSetup.pagmoPopulation;
+      continueSettings.mbhInnerAlgorithm = storedSetup.mbhInnerAlgorithm;
+      continueSettings.mbhInnerGenerations =
+          storedSetup.mbhInnerGenerations;
+      continueSettings.mbhStop = storedSetup.mbhStop;
+      continueSettings.mbhPerturb = storedSetup.mbhPerturb;
+      continueSettings.solverBackend = storedSetup.solverBackend;
+      continueSettings.monitor = storedSetup.monitor;
+    }
+  }
+  dialog.applySettings(continueSettings);
+  dialog.setBudgetTotalCarry(budgetTotal);
+  if(dialog.exec() != QDialog::Accepted) {
+    statusBar()->showMessage(tr("Ready."));
     return;
   }
 
-  Schematic *Sch = dynamic_cast<Schematic*>(getDoc());
-  if(!Sch)
-    return;
-  altawrFinishRun(this, Sch, title, schPath, preflight, request, report);
+  // The user's edits (the algorithm switch, the budget, the parallel/
+  // monitoring setup) ride on top of the checkpoint-authoritative base:
+  // the grid, the goals, the warm start, the provenance chain and the .SP
+  // binding stay exactly as the checkpoint recorded them.
+  AltawrRunoptRequest edited;
+  edited.schematicPath = schPath;
+  edited.schematicText = schText;
+  dialog.fillRequest(&edited);
+  request.algorithm = edited.algorithm;
+  request.maxEvals = edited.maxEvals;
+  request.workers = edited.workers;
+  request.freqThreads = edited.freqThreads;
+  request.remoteEnabled = edited.remoteEnabled;
+  request.remoteEndpoints = edited.remoteEndpoints;
+  request.multistartK = edited.multistartK;
+  request.multistartLocalAlgorithm = edited.multistartLocalAlgorithm;
+  request.multistartSeed = edited.multistartSeed;
+  request.archIslands = edited.archIslands;
+  request.archGensPerBarrier = edited.archGensPerBarrier;
+  request.archLocalAlgorithm = edited.archLocalAlgorithm;
+  request.archPopSizes = edited.archPopSizes;
+  request.archSeed = edited.archSeed;
+  request.pagmoSeed = edited.pagmoSeed;
+  request.pagmoPopulation = edited.pagmoPopulation;
+  request.mbhInnerAlgorithm = edited.mbhInnerAlgorithm;
+  request.mbhInnerGenerations = edited.mbhInnerGenerations;
+  request.mbhStop = edited.mbhStop;
+  request.mbhPerturb = edited.mbhPerturb;
+  request.solverBackend = edited.solverBackend;
+  request.monitor = edited.monitor;
+  request.infeasiblePenalty = edited.infeasiblePenalty;
+  request.priorEvaluations = consumed;
+  altawrLaunchRun(this, title, schPath, preflight, request);
 #endif
 }
 
@@ -3930,6 +4194,59 @@ void QucsApp::altawrUpdateContinueAction()
   }
 #else
   // no AltAWR support compiled in; the action itself is absent
+#endif
+}
+
+// --------------------------------------------------------------
+// The kill-recovery checkpoint offer (acceptance 13.1): a freshly loaded
+// schematic with a valid checkpoint next to it (the kill-safe mid-run
+// refresh of a killed run, or an orderly Stop) asks ONCE per path per
+// session whether to continue from it. Yes opens the Continue flow (the
+// dialog-based resume, warm start + algorithm switch); No journals the
+// decline. Named journal lines both ways — the offer is always visible in
+// the evidence, never a silent modal.
+void QucsApp::altawrOfferCheckpointResume(const QString& schPath)
+{
+#if ALTAWR_BRIDGE
+  if(schPath.isEmpty() ||
+     !schPath.endsWith(QStringLiteral(".sch"), Qt::CaseInsensitive))
+    return;
+  if(altawrCheckpointOfferedPaths.contains(schPath))
+    return;
+  if(!altawrHasValidCheckpoint(schPath))
+    return;
+  altawr::tools::OptCheckpoint checkpoint;
+  QString error;
+  if(!altawrLoadRunCheckpoint(schPath, &checkpoint, &error))
+    return;
+  altawrCheckpointOfferedPaths.append(schPath);
+  altawrJournalMessage(tr("AltAWR: a checkpoint was found next to %1 "
+                          "(algorithm %2, %3 accumulated evaluation(s), "
+                          "best cost %4)")
+                           .arg(QFileInfo(schPath).fileName(),
+                                QString::fromStdString(checkpoint.algorithm))
+                           .arg(static_cast<qulonglong>(
+                                    checkpoint.evaluations_consumed))
+                           .arg(QString::number(checkpoint.best_cost,
+                                                'g', 10)));
+  const QMessageBox::StandardButton answer = QMessageBox::question(
+      this, tr("Продолжение оптимизации AltAWR"),
+      tr("Рядом с %1 найдена контрольная точка оптимизации AltAWR:\n"
+         "алгоритм %2, накоплено %3 оценок, лучшая стоимость %4.\n\n"
+         "Продолжить оптимизацию с этой точки?")
+          .arg(QDir::toNativeSeparators(schPath),
+               QString::fromStdString(checkpoint.algorithm))
+          .arg(static_cast<qulonglong>(checkpoint.evaluations_consumed))
+          .arg(QString::number(checkpoint.best_cost, 'g', 10)),
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+  if(answer == QMessageBox::Yes) {
+    slotAltawrContinueOptimization();
+  } else {
+    altawrJournalMessage(tr("AltAWR: the checkpoint offer for %1 was "
+                            "declined; continue via Файл -> Продолжить "
+                            "оптимизацию AltAWR...")
+                             .arg(QFileInfo(schPath).fileName()));
+  }
 #endif
 }
 
@@ -5145,6 +5462,10 @@ void QucsApp::slotChangePage(const QString& DocName, const QString& DataDisplay)
     }
 
     d->becomeCurrent(true);
+    // The kill-recovery offer (acceptance 13.1): a freshly loaded schematic
+    // with a valid checkpoint next to it offers the Continue flow once per
+    // path per session.
+    altawrOfferCheckpointResume(Name);
   }
 
 

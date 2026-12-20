@@ -388,6 +388,13 @@ struct AltawrRunoptRequest {
   // provenance: runE2e appends the resumed run's algorithm, so the resumed
   // summary and the next checkpoint record the whole execution order.
   QStringList resumeAlgoChain;
+  // The budget carry-over of a continued run (the Continue flow): the
+  // evaluations_consumed of the resumed checkpoint, forwarded onto
+  // E2eConfig::evaluations_before_run so the kill-safe optstate checkpoint
+  // the core writes accumulates the whole chain exactly like the GUI's own
+  // report (priorEvaluations) always did. Zero for fresh runs
+  // (byte-identical legacy).
+  quint64 priorEvaluations = 0;
   // The live monitoring configuration (run-monitor extension); disabled by
   // default (zero overhead: no core monitor callback is set).
   AltawrMonitorSetup monitor;

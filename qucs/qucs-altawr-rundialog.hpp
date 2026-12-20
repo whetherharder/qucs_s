@@ -78,7 +78,25 @@ class AltawrRunDialog : public QDialog {
 
   // Applies a persisted state to the fields (the pure inverse of
   // collectSettings; the grid edits and the goal rows are rebuilt).
-  void applySettings(const AltawrRunSettings& settings);
+  // documentScope=false restores only the run-ENGINE scope (algorithm,
+  // budget, solver, parallel, monitoring) and leaves the DOCUMENT scope
+  // (the .SP binding, the grid fields, the goal rows) untouched — the
+  // canonical variable-driven document owns that scope (the acceptance
+  // 5-D3 fix: a stored state of another document never clobbers the
+  // document grid of a canonical page).
+  void applySettings(const AltawrRunSettings& settings,
+                     bool documentScope = true);
+
+  // The Continue budget carry (acceptance 7-D2): the TOTAL evaluation
+  // budget of the run chain this dialog continues. Set by the Continue
+  // flow before exec(); the accepted setup file then records the SAME
+  // total (the budget field itself shows the REMAINING evaluations), so
+  // Stop -> Continue -> Stop chains subtract each run's own evaluations
+  // only. 0 (the default) = a fresh Run: the accepted maxEvals IS the
+  // total.
+  void setBudgetTotalCarry(quint64 totalEvaluations) {
+    budgetTotalCarry_ = totalEvaluations;
+  }
 
   // The named warning collected while opening (a corrupt project setup
   // file), empty on a clean open. The dialog shows it once its event loop
@@ -193,6 +211,10 @@ class AltawrRunDialog : public QDialog {
   // (applySettings already rebuilt it; the tail covers the no-prefill
   // default selection).
   bool panelBuilt_ = false;
+  // The Continue budget carry (setBudgetTotalCarry): written into the
+  // accepted setup file's budget_total_evaluations; 0 = a fresh Run (the
+  // accepted maxEvals becomes the total).
+  quint64 budgetTotalCarry_ = 0;
   // The in-session per-algorithm edit memory: switching algorithms away
   // and back restores the values the user typed (key -> row spelling).
   // Cleared when a stored state is applied (the stored values win).

@@ -53,6 +53,15 @@ struct AltawrRunSettings {
   // like the solver backend).
   QString algorithm = QStringLiteral("grid");
   quint64 maxEvals = 200;
+  // The TOTAL evaluation budget of the run chain (acceptance 7-D2, the
+  // Continue budget carry): a continued run's budget field shows the
+  // REMAINING evaluations (total - the checkpoint's evaluations_consumed)
+  // and this member keeps the total, so Stop -> Continue -> Stop chains
+  // subtract each run's own evaluation count only. 0 = absent (a fresh
+  // Run defines the total as its accepted maxEvals; a pre-wave-3 stored
+  // state keeps the legacy behavior — the continue budget falls back to
+  // maxEvals). OPTIONAL stored/setup key; absent keeps 0.
+  quint64 budgetTotalEvaluations = 0;
   quint64 workers = 1;
   quint64 freqThreads = 1;
   quint64 multistartK = 4;

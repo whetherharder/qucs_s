@@ -629,16 +629,29 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
   //      optimize for THIS project, shareable with the .sch;
   //   2. the application's last accepted state (QSettings, altawr/runopt);
   //   3. the .SP/Opt defaults above.
+  // The DOCUMENT scope (the .SP binding, the grid fields, the goal rows) of
+  // a canonical variable-driven page is NEVER prefilled from a stored state:
+  // the canonical document owns its analysis grid (the acceptance 5-D3
+  // regression — a stored element-mode state (the LPF 100..1000 MHz / 91
+  // defaults) arrived through precedence 1/2 and both SHOWED and RAN the
+  // wrong grid on the imported Filt6resT2 page, whose document grid is
+  // 520..568 MHz / 151). Engine-scope settings (algorithm, budget, solver,
+  // parallel, monitoring) still restore from the stored state in every
+  // mode. The stored grid of a canonical page is the document grid: the
+  // first accepted Run writes it, so precedence 1 stays consistent from
+  // then on.
   // The stop checkpoint (<schematic>.altawr.optstate.json) never prefills
   // here: it is run-state resume for the Continue action only. A corrupt
   // project setup file warns with its named parse error, is NOT touched
   // (a rewrite requires the explicit Run/Accept) and falls through.
+  const bool canonicalMode =
+      !preflight.canonicalDocumentPath.isEmpty();
   bool prefilled = false;
   if(!schematicPath.isEmpty() && altawrHasOptSetup(schematicPath)) {
     AltawrRunSettings projectSetup;
     QString loadError;
     if(altawrLoadOptSetup(schematicPath, &projectSetup, &loadError)) {
-      applySettings(projectSetup);
+      applySettings(projectSetup, !canonicalMode);
       prefilled = true;
     } else {
       setupLoadWarning_ = tr(
@@ -667,7 +680,7 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
                               : &defaultSettings;
     AltawrRunSettings stored;
     if(altawrLoadRunSettings(*settings, &stored, nullptr)) {
-      applySettings(stored);
+      applySettings(stored, !canonicalMode);
     }
   }
   // The parameter panel builds EXACTLY ONCE per dialog lifetime: the
@@ -735,25 +748,28 @@ AltawrRunSettings AltawrRunDialog::collectSettings() const
   return settings;
 }
 
-void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
+void AltawrRunDialog::applySettings(const AltawrRunSettings& settings,
+                                    bool documentScope)
 {
-  // The .SP binding selector first (signals blocked: the stored grid below
-  // is authoritative for the fields — it was accepted with this binding).
-  {
-    QSignalBlocker blocker(analysisCombo);
-    const int analysisIndex = analysisCombo->findData(settings.spAnalysis);
-    analysisCombo->setCurrentIndex(analysisIndex >= 0 ? analysisIndex : 0);
-    analysisNoticeLabel->setText(
-        QStringLiteral("analysis '%1' selected of %2")
-            .arg(analysisCombo->currentData().toString())
-            .arg(analysisCombo->count()));
+  if(documentScope) {
+    // The .SP binding selector first (signals blocked: the stored grid below
+    // is authoritative for the fields — it was accepted with this binding).
+    {
+      QSignalBlocker blocker(analysisCombo);
+      const int analysisIndex = analysisCombo->findData(settings.spAnalysis);
+      analysisCombo->setCurrentIndex(analysisIndex >= 0 ? analysisIndex : 0);
+      analysisNoticeLabel->setText(
+          QStringLiteral("analysis '%1' selected of %2")
+              .arg(analysisCombo->currentData().toString())
+              .arg(analysisCombo->count()));
+    }
+    startEdit->setText(altawrFormatCanonicalSiValue(settings.gridStartHz,
+                                                    QStringLiteral("Hz")));
+    stopEdit->setText(altawrFormatCanonicalSiValue(settings.gridStopHz,
+                                                   QStringLiteral("Hz")));
+    pointsEdit->setText(QString::number(settings.gridPoints));
+    rebuildGoalRows(settings.goals);
   }
-  startEdit->setText(altawrFormatCanonicalSiValue(settings.gridStartHz,
-                                                  QStringLiteral("Hz")));
-  stopEdit->setText(altawrFormatCanonicalSiValue(settings.gridStopHz,
-                                                 QStringLiteral("Hz")));
-  pointsEdit->setText(QString::number(settings.gridPoints));
-  rebuildGoalRows(settings.goals);
   // The algorithm selection (registry-driven): find the stored certified
   // name in the combo. A stored name this build does not compile keeps the
   // default entry — the request validation names the unavailability if the
@@ -1523,12 +1539,18 @@ void AltawrRunDialog::slotRun()
         tr("Бюджет должен быть положительным целым числом (оценки)."));
     return;
   }
-  const AltawrRunSettings accepted = collectSettings();
+  AltawrRunSettings accepted = collectSettings();
+  // The Continue budget carry (acceptance 7-D2): a continued run records
+  // the SAME chain total the interrupted run recorded (the shown budget is
+  // the REMAINING evaluations); a fresh Run defines the total as its own
+  // accepted budget.
+  accepted.budgetTotalEvaluations =
+      budgetTotalCarry_ > 0 ? budgetTotalCarry_ : accepted.maxEvals;
   // The project setup file: what to optimize for THIS schematic, written
-  // atomically next to it on every accepted run so the goals/grid/algorithm
-  // survive close/reopen and travel with the project. A storing failure is
-  // named and non-fatal (the run still proceeds; the prefill falls back to
-  // the QSettings last-state next time).
+  // atomically next to it on every accepted run so the goals/grid/
+  // algorithm survive close/reopen and travel with the project. A storing
+  // failure is named and non-fatal (the run still proceeds; the prefill
+  // falls back to the QSettings last-state next time).
   if(!schematicPath.isEmpty()) {
     QString storeError;
     if(!altawrStoreOptSetup(schematicPath, accepted, &storeError)) {

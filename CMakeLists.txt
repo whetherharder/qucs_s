@@ -726,7 +726,8 @@ inline constexpr std::string_view kAwrExprGrammar =
   target_link_libraries(altawr_sync_test PRIVATE qucs_altawr_bridge)
   add_test(NAME altawr_sync_test
       COMMAND altawr_sync_test
-              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_awrlayout.altawr.json")
+              "${CMAKE_CURRENT_SOURCE_DIR}/test/altawr/filt6resT2_awrlayout.altawr.json"
+              "${ALTAWR_CORE_DIR}/tests/data/qucs_s/filt6resT2.full.page.sch")
 
   # Headless end-to-end proof of the optimization loop: the bridge export of
   # Opt-marked schematics is consumed by the real altawr core canonical JSON

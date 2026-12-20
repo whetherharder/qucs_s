@@ -447,10 +447,23 @@ bool altawrSyncCanonicalFromSchematicText(const QString& schText,
       *error = extractError;
       return false;
     }
-    page = altawr::core::parseQucsSSchematic(strippedText.toStdString());
+    // The PAGE profile of the certified reader (core PR #129,
+    // parseQucsSSchematicPage): the certified reader with ONE lifted gate —
+    // a page may carry no .SP record at all. The fork's page renderer spells
+    // the explicit-grid canonical (the AWR project sweep, e.g. the
+    // 151-point Filt6resT2 list) without an .SP component — the Qucs-S .SP
+    // record has no explicit-list form — so the certified-only re-read
+    // failed EVERY save of an imported page with "certified profile
+    // requires a .SP S-parameter analysis" and the sidecar canonical never
+    // updated (the acceptance 8-D1/8-D2 defects, both runs). The page
+    // without .SP binds no grid; the sync merge below keeps the sidecar
+    // canonical's analysis section (the .SP analyses + the explicit
+    // frequency grid) untouched — the page edits merge into the circuit,
+    // presentation and annotations exactly as before.
+    page = altawr::core::parseQucsSSchematicPage(strippedText.toStdString());
   } catch (const std::exception& e) {
     *error = QObject::tr("the edited page cannot be re-imported by the "
-                         "certified reader: %1")
+                         "certified page reader: %1")
                  .arg(QString::fromUtf8(e.what()));
     return false;
   }
