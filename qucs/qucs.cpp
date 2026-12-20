@@ -3386,7 +3386,7 @@ AltawrRunExit altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
             sink);
       });
   QObject::connect(stopButton, &QPushButton::clicked, progress,
-                   [cancelled, label, progress]() {
+                   [cancelled, label, progress, app]() {
                      cancelled->store(true, std::memory_order_relaxed);
                      label->setText(
                          QucsApp::tr("Остановка: прогон завершается после "
@@ -3433,7 +3433,7 @@ AltawrRunExit altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
     // An app quit during the drain: request the cooperative cancel and
     // wait for the barrier (a destroyed-but-running QThread would abort
     // the process at exit).
-    QObject::connect(app, &QCoreApplication::aboutToQuit, app,
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, app,
                      [cancelled, thread]() {
                        cancelled->store(true, std::memory_order_relaxed);
                        if(thread->isRunning()) thread->wait();
