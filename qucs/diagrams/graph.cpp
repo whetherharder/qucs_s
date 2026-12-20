@@ -248,9 +248,11 @@ bool Graph::load(const QString& _s)
   // line: the naive section(' ',N,N) consumed the name's spaces and the
   // color field parse failed, i.e. every page whose traces referenced a
   // space-named dataset failed to load with "Wrong 'diagram' line
-  // format!". Rewrite `s` to the post-name tail so the sections below
-  // index the tail exactly like the native writer's unquoted layout.
-  s = QLatin1Char(' ') + s.section('"', 2);
+  // format!". Rewrite `s` to the post-name tail: it keeps the writer's
+  // single leading space before Color, so the field indexes below stay
+  // exactly the historical ones (no extra prepend — a doubled leading
+  // space would shift every section by one empty field).
+  s = s.section('"', 2);
 
   QString n;
   n  = s.section(' ',1,1);    // Color
