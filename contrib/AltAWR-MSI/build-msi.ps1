@@ -84,6 +84,48 @@ $CcacheExe = Get-Tool "ccache.exe"
 # persistent cache dir (setup-toolchain.ps1 persists it as machine env; the
 # fallback here keeps a standalone build-msi.ps1 run working too)
 if (-not $env:CCACHE_DIR) { $env:CCACHE_DIR = "C:\Work\AltAwr\.ccache" }
+# ---- ccache recipe: mirror of the Linux gate (tools/verify_local.sh) ---------------
+# The Windows kit pins ccache 4.x (setup-toolchain.ps1 $CCACHE_VER) - the toolchain law:
+# the same build-tool versions on Linux and Windows (newest common version). This recipe
+# REQUIRES ccache 4.x: 3.7.12 does not know the hash_dir sloppiness key and falls back to
+# the REAL compiler for backslash source paths as soon as CCACHE_BASEDIR is set
+# ("Unsupported source extension: ." - nothing is cached; measured on the winlan PC).
+# The cache keys are pinned to the checkout root exactly like the Linux recipe:
+#   - CCACHE_BASEDIR = the source root: paths under it hash RELATIVE, so the keys do not
+#     depend on the checkout location (sibling worktrees / a clone at another path share
+#     entries instead of missing on "another absolute path");
+#   - the compiler's working directory is not hashed. The Linux recipe writes
+#     sloppiness = hash_dir; ccache 4.14 does not recognise that key (it parses to an
+#     empty list), so the same intent is expressed with the recognised option
+#     hash_dir = false (written to ccache.conf; the env form is CCACHE_NOHASHDIR=true -
+#     ccache 4 rejects CCACHE_HASHDIR=false). Only configurations with debug info
+#     are affected; Release (-O3, no -g) is unchanged.
+# Both are exported for the build process tree and persisted in <CCACHE_DIR>\ccache.conf
+# (added when absent, like the Linux recipe). NOTE (first use): enabling CCACHE_BASEDIR
+# changes the keys of entries primed without it (absolute paths), i.e. the first build
+# after the switch re-primes the TUs it compiles - a one-time cost per cache directory.
+# No PCH in the project's CMake (nothing to handle).
+$CcacheVersion = (& $CcacheExe --version | Select-Object -First 1)
+$CcacheMajor = 0
+try { $CcacheMajor = [int]((($CcacheVersion -replace '^[^0-9]*', '') -split '[.\s]')[0]) } catch { $CcacheMajor = 0 }
+if ($CcacheMajor -lt 4) { Die "ccache 4.x is required by this recipe, found '$CcacheVersion' - run setup-toolchain.ps1 (the Windows kit pins ccache 4.x)" }
+$env:CCACHE_BASEDIR = $Src
+$env:CCACHE_NOHASHDIR = 'true'   # ccache 4 boolean env form (CCACHE_HASHDIR=false is rejected); the conf line below persists it
+$CcacheConf = Join-Path $env:CCACHE_DIR 'ccache.conf'
+if (-not (Test-Path $CcacheConf)) {
+    New-Item -ItemType Directory -Path $env:CCACHE_DIR -Force | Out-Null
+    Set-Content -Path $CcacheConf -Value 'max_size = 5G' -Encoding ASCII
+}
+if (-not (Select-String -Path $CcacheConf -Pattern '^\s*hash_dir\s*=' -Quiet)) {
+    Add-Content -Path $CcacheConf -Value 'hash_dir = false' -Encoding ASCII
+}
+Say "ccache: $CcacheExe ($CcacheVersion); CCACHE_DIR=$env:CCACHE_DIR; keys: CCACHE_BASEDIR=$env:CCACHE_BASEDIR, hash_dir=false (Linux-gate mirror)"
+# per-build evidence: zero the counters now, so the statistics printed after the build
+# (step 6b) are THIS build's hit/miss, not the cache directory's lifetime totals
+$eapCcache = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& $CcacheExe --zero-stats 2>$null | Out-Null
+$ErrorActionPreference = $eapCcache
 $LauncherArgs = @("-DCMAKE_C_COMPILER_LAUNCHER=$CcacheExe",
                   "-DCMAKE_CXX_COMPILER_LAUNCHER=$CcacheExe")
 # the vendored SuiteSparse KLU prefix (setup-toolchain.ps1 step 6); prepended
