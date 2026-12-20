@@ -34,6 +34,9 @@
 //                window == the implicit default; degenerate slope == flat),
 //                the checkpoint members + Continue restore, the QSettings
 //                and optsetup round trips with legacy defaults;
+//   grid scope   the page scope stamp of the QSettings last-state (the
+//                grid-scope fix): same-page bytes prefill, a foreign page
+//                (canonical pages included) keeps its own defaults;
 //   budget       a one-evaluation budget terminates cleanly with
 //                budget_exhausted;
 //   fail-fasts   no Opt markings, no .SP analysis, non-linear sweep, too few
@@ -1599,12 +1602,14 @@ int editorSetCount(QDialog& dialog, const QString& key)
 // mechanism class by construction: one guarded constructor build,
 // synchronous teardown (plain delete), and parsing/apply bound to the
 // live member editor map instead of findChild.
-void runReopenSemantics(const AltawrRunoptPreflight& preflight)
+void runReopenSemantics(const AltawrRunoptPreflight& preflight,
+                        const QString& pagePath)
 {
   QString errorText;
-  // A known clean stored state (Grid), so dialog A opens without
-  // parameter rows and the user's configuration below is the only source
-  // of the archipelago values.
+  // A known clean stored state (Grid), STAMPED for the page (the
+  // grid-scope fix: an unstamped state would never prefill), so dialog A
+  // opens without parameter rows and the user's configuration below is
+  // the only source of the archipelago values.
   {
     AltawrRunSettings clean;
     clean.gridStartHz = 100.0e6;
@@ -1612,6 +1617,7 @@ void runReopenSemantics(const AltawrRunoptPreflight& preflight)
     clean.gridPoints = 91;
     clean.algorithm = QStringLiteral("grid");
     clean.goals.append(defaultGoal());
+    altawrStampRunSettingsScope(clean, pagePath);
     QSettings store(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
     altawrStoreRunSettings(store, clean);
   }
@@ -1619,11 +1625,11 @@ void runReopenSemantics(const AltawrRunoptPreflight& preflight)
 #if defined(ALTAWR_WITH_PAGMO)
   // Dialog A: the user opens the dialog, picks Archipelago, types
   // islands=6 into the VISIBLE field and accepts (the run stores the
-  // accepted settings — collectSettings + altawrStoreRunSettings, the
-  // exact slotRun tail).
+  // accepted settings — collectSettings + the scope stamp +
+  // altawrStoreRunSettings, the exact slotRun tail).
   AltawrRunSettings accepted;
   {
-    AltawrRunDialog dialogA(preflight, QString(), nullptr);
+    AltawrRunDialog dialogA(preflight, pagePath, nullptr);
     auto* combo = dialogA.findChild<QComboBox*>(
         QStringLiteral("altawrAlgorithmCombo"));
     check(combo != nullptr, "reopen A: the algorithm combo exists");
@@ -1642,15 +1648,16 @@ void runReopenSemantics(const AltawrRunoptPreflight& preflight)
     check(accepted.algorithm == QStringLiteral("archipelago") &&
               accepted.archIslands == 6,
           "reopen A: the typed islands reach the collected settings");
+    altawrStampRunSettingsScope(accepted, pagePath);
     QSettings store(QStringLiteral("qucs"), QStringLiteral("qucs_s"));
     altawrStoreRunSettings(store, accepted);
   }
 
   // Dialog B: the REOPEN — a fresh instance in the same process; the
-  // constructor prefill finds the stored state and builds the panel
-  // through applySettings. This is the exact path that double-built
-  // pre-fix.
-  AltawrRunDialog dialogB(preflight, QString(), nullptr);
+  // constructor prefill finds the stored (same-page stamped) state and
+  // builds the panel through applySettings. This is the exact path that
+  // double-built pre-fix.
+  AltawrRunDialog dialogB(preflight, pagePath, nullptr);
   // The structural invariant: exactly one editor per parameter key (the
   // duplicate dead set is gone).
   for (const char* key :
@@ -1710,6 +1717,7 @@ void runReopenSemantics(const AltawrRunoptPreflight& preflight)
         "reopen B: the last applied stored state wins over the memory");
 #else
   Q_UNUSED(preflight);
+  Q_UNUSED(pagePath);
 #endif
 
   // The no-tunables notice (the zombie label of the pre-fix mechanism):
@@ -3598,6 +3606,92 @@ void runSettingsPersistenceRoundTrip()
                 "the weight error names the row problem");
 }
 
+// The page scope stamp of the stored state (the run-dialog grid-scope
+// fix): the accepted Run stamps the page identity (absolute path + the
+// page content hash) and the fallback applies only for the same page
+// bytes. Headless matrix of altawrStampRunSettingsScope /
+// altawrRunSettingsMatchesPage over real files, plus the map round trip
+// (additive keys; a pre-scope legacy state loads with empty members and
+// never matches).
+void runSettingsScopePersistence()
+{
+  const QTemporaryDir directory;
+  check(directory.isValid(), "scope: the temporary directory is valid");
+  const QString page = directory.filePath(QStringLiteral("page.sch"));
+  const QString other = directory.filePath(QStringLiteral("other.sch"));
+  {
+    QFile file(page);
+    check(file.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "scope: the page file opens");
+    file.write("<Qucs Schematic 26.1.1>\n");
+    file.close();
+    QFile second(other);
+    check(second.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "scope: the other page file opens");
+    second.write("<Qucs Schematic 26.1.1>\n");
+    second.close();
+  }
+
+  AltawrRunSettings stamped;
+  stamped.gridStartHz = 100.0e6;
+  stamped.gridStopHz = 1000.0e6;
+  stamped.gridPoints = 91;
+  stamped.goals = {defaultGoal()};
+  altawrStampRunSettingsScope(stamped, page);
+  check(!stamped.scopePagePath.isEmpty() && !stamped.scopePageHash.isEmpty(),
+        "scope: the stamp fills the path and the hash");
+  check(stamped.scopePagePath == QFileInfo(page).absoluteFilePath(),
+        "scope: the stamp carries the absolute page path");
+  check(altawrRunSettingsMatchesPage(stamped, page),
+        "scope: the same page matches");
+
+  // The additive map round trip: the stamp survives store/load.
+  AltawrRunSettings fromMap;
+  QString error;
+  check(altawrRunSettingsFromMap(altawrRunSettingsToMap(stamped), &fromMap,
+                                 &error),
+        "scope: the stamped state map round trips: " + error.toStdString());
+  check(fromMap.scopePagePath == stamped.scopePagePath &&
+            fromMap.scopePageHash == stamped.scopePageHash,
+        "scope: the map round trip restores the stamp");
+  check(altawrRunSettingsMatchesPage(fromMap, page),
+        "scope: the reloaded state matches the same page");
+  check(!altawrRunSettingsMatchesPage(fromMap, other),
+        "scope: a DIFFERENT page never matches (even with equal bytes)");
+
+  // An edited page is a different scope: the hash is part of the stamp.
+  {
+    QFile file(page);
+    check(file.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "scope: the page reopens for the edit");
+    file.write("<Qucs Schematic 26.1.1>\n<wires/>\n");
+    file.close();
+  }
+  check(!altawrRunSettingsMatchesPage(fromMap, page),
+        "scope: an edited page (other bytes) never matches");
+  altawrStampRunSettingsScope(fromMap, page);
+  check(altawrRunSettingsMatchesPage(fromMap, page),
+        "scope: a re-stamp adopts the new page bytes");
+
+  // The empty-path / unreadable-page edges: no identity, no match.
+  AltawrRunSettings blank;
+  check(blank.scopePagePath.isEmpty() && blank.scopePageHash.isEmpty(),
+        "scope: a fresh state is unstamped");
+  check(!altawrRunSettingsMatchesPage(blank, page),
+        "scope: an unstamped (pre-scope legacy) state never matches");
+  altawrStampRunSettingsScope(blank, page);
+  check(!blank.scopePageHash.isEmpty(), "scope: the stamp hashes real bytes");
+  QFile::remove(page);
+  check(!altawrRunSettingsMatchesPage(blank, page),
+        "scope: an unreadable page never matches");
+  AltawrRunSettings nowhere;
+  altawrStampRunSettingsScope(nowhere, QString());
+  check(nowhere.scopePagePath.isEmpty() && nowhere.scopePageHash.isEmpty(),
+        "scope: an empty page path stamps nothing");
+  check(!altawrRunSettingsMatchesPage(stamped, QString()),
+        "scope: an empty current page path never matches");
+}
+
 // ---- project setup file (altawr-goals) ----------------------------------
 //
 // The per-schematic optimization setup (<schematic>.altawr.optsetup.json):
@@ -4114,7 +4208,9 @@ void runOptSetupPrecedence(const QString& schPath)
   check(QFile::copy(schPath, workPath), "precedence: the fixture copies");
   const QString setupPath = altawrOptSetupPath(workPath);
 
-  // The last-used application state (distinctive grid, single goal).
+  // The last-used application state (distinctive grid, single goal),
+  // STAMPED for this page (the grid-scope fix: the accepted Run stamps the
+  // state with the page identity; the fallback applies same-page only).
   QSettings settings(directory.filePath(QStringLiteral("laststate.ini")),
                      QSettings::IniFormat);
   AltawrRunSettings lastState;
@@ -4123,6 +4219,7 @@ void runOptSetupPrecedence(const QString& schPath)
   lastState.gridPoints = 91;
   lastState.goals = {defaultGoal()};
   lastState.algorithm = QStringLiteral("grid");
+  altawrStampRunSettingsScope(lastState, workPath);
   altawrStoreRunSettings(settings, lastState);
 
   // 3) no project file, valid QSettings -> the last state prefills.
@@ -4141,6 +4238,43 @@ void runOptSetupPrecedence(const QString& schPath)
     check(request.algorithm == QStringLiteral("grid"),
           "the QSettings last state's algorithm prefills");
   }
+
+  // 2-scoped) the grid-scope fix (the LPF acceptance defect, its exact
+  // shape: an element-mode page WITHOUT a project setup must not inherit
+  // the previous session's grid): a valid stored state stamped for
+  // ANOTHER page never prefills — the .SP/Opt defaults stay in place,
+  // byte-identical to a clean-settings open.
+  {
+    AltawrRunSettings foreign = lastState;
+    foreign.gridStartHz = 7.0e6;
+    foreign.gridStopHz = 8.0e6;
+    foreign.gridPoints = 17;
+    altawrStampRunSettingsScope(foreign, schPath); // a DIFFERENT page
+    altawrStoreRunSettings(settings, foreign);
+
+    QSettings clean(directory.filePath(QStringLiteral("clean.ini")),
+                    QSettings::IniFormat);
+    AltawrRunDialog baseline(preflight, workPath, &clean);
+    AltawrRunoptRequest defaults;
+    baseline.fillRequest(&defaults);
+
+    AltawrRunDialog dialog(preflight, workPath, &settings);
+    AltawrRunoptRequest request;
+    dialog.fillRequest(&request);
+    check(request.gridStartHz == defaults.gridStartHz &&
+              request.gridStopHz == defaults.gridStopHz &&
+              request.gridPoints == defaults.gridPoints,
+          "a foreign-page stored state never prefills its grid (the "
+          "grid-scope fix: the .SP/Opt defaults stay)");
+    check(request.goals.size() == defaults.goals.size(),
+          "a foreign-page stored state brings no foreign goal rows");
+    check(request.algorithm == defaults.algorithm &&
+              request.maxEvals == defaults.maxEvals,
+          "a foreign-page stored state applies no engine scope either");
+  }
+  // The same-page stamp is back: the later cases (setup wins, corrupt
+  // fallback) rely on the stored last state prefilling.
+  altawrStoreRunSettings(settings, lastState);
 
   // The project setup (distinctive grid, two goals, distinctive algorithm).
   AltawrRunSettings projectSetup;
@@ -6364,6 +6498,47 @@ void runDialogCanonicalPrefill(const QString& canonicalPath)
             (notice != nullptr ? notice->text() : QString())
                 .toStdString() +
             ")");
+
+  // The grid-scope fix on the canonical page: with the setup file removed,
+  // the page-scoped QSettings fallback drives. A SAME-PAGE stamped state
+  // restores the ENGINE scope (the budget) while the document grid stays
+  // document-owned; a FOREIGN-page stamped state applies NOTHING (neither
+  // the grid nor the budget — the certified defaults stay).
+  QFile::remove(altawrOptSetupPath(workPath));
+  {
+    AltawrRunSettings samePage = foreign;
+    altawrStampRunSettingsScope(samePage, workPath);
+    altawrStoreRunSettings(settings, samePage);
+    AltawrRunDialog sameDialog(preflight, workPath, &settings);
+    AltawrRunoptRequest request;
+    sameDialog.fillRequest(&request);
+    check(request.gridStartHz == docStart && request.gridStopHz == docStop &&
+              request.gridPoints == docPoints,
+          "a same-page stored state never clobbers the document grid");
+    check(request.maxEvals == 555,
+          "a same-page stored state restores the engine scope (budget)");
+    check(request.algorithm == QStringLiteral("grid"),
+          "a same-page stored state restores the algorithm");
+  }
+  {
+    AltawrRunSettings otherPage = foreign;
+    otherPage.gridStartHz = 7.0e6;
+    otherPage.gridStopHz = 8.0e6;
+    otherPage.gridPoints = 17;
+    const QString anchor = directory.filePath(QStringLiteral("other.sch"));
+    { QFile f(anchor); f.open(QIODevice::WriteOnly); f.write(" "); }
+    altawrStampRunSettingsScope(otherPage, anchor);
+    altawrStoreRunSettings(settings, otherPage);
+    AltawrRunDialog foreignDialog(preflight, workPath, &settings);
+    AltawrRunoptRequest request;
+    foreignDialog.fillRequest(&request);
+    check(request.gridStartHz == docStart && request.gridStopHz == docStop &&
+              request.gridPoints == docPoints,
+          "a foreign-page state never touches the canonical grid");
+    check(request.maxEvals == 200,
+          "a foreign-page state applies no engine scope on a canonical "
+          "page (the certified budget default stays)");
+  }
 }
 
 // The kill-safe canonical checkpoint (acceptance wave 3, 13-D1/7-D2): a
@@ -6575,7 +6750,7 @@ int main(int argc, char* argv[])
                                 &reopenPreflight, &reopenError),
           "reopen: pre-flight succeeds");
     if(failures == 0) {
-      runReopenSemantics(reopenPreflight);
+      runReopenSemantics(reopenPreflight, runoptPath);
     }
   }
 #if defined(ALTAWR_WITH_NLOPT)
@@ -6596,6 +6771,7 @@ int main(int argc, char* argv[])
   runStopMidwayCheckpointResume(runoptPath);
   runStaleCheckpointFailFasts(runoptPath);
   runSettingsPersistenceRoundTrip();
+  runSettingsScopePersistence();
   runRemoteSettingsPersistence();
   runRemoteOptSetupRoundTrip();
   runRemoteDialogRoundTrip(runoptPath);

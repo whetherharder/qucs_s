@@ -16,6 +16,9 @@
 
 #include "qucs-altawr-runsettings.hpp"
 
+#include <QCryptographicHash>
+#include <QFile>
+#include <QFileInfo>
 #include <QSettings>
 #include <QVariant>
 #include <QtGlobal>
@@ -213,6 +216,11 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
              settings.monitor.plotScatter);
   map.insert(QStringLiteral("monitorPlotSCurves"),
              settings.monitor.plotSCurves);
+  // The page scope stamp (the run-dialog grid-scope fix): stored on every
+  // save; loads of pre-scope states keep the empty members (the dialog
+  // treats an unstamped state as foreign and keeps its own defaults).
+  map.insert(QStringLiteral("scopePagePath"), settings.scopePagePath);
+  map.insert(QStringLiteral("scopePageHash"), settings.scopePageHash);
   return map;
 }
 
@@ -552,6 +560,17 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
   if(!altawrValidateMonitorSetup(settings.monitor, error)) {
     return false;
   }
+  // The page scope stamp (optional on load, like every additive key): a
+  // pre-scope legacy state keeps the empty members — an unstamped state
+  // never matches a page, so the dialog keeps its own defaults.
+  const QVariant scopePath = map.value(QStringLiteral("scopePagePath"));
+  if(scopePath.isValid() && !scopePath.isNull()) {
+    settings.scopePagePath = scopePath.toString();
+  }
+  const QVariant scopeHash = map.value(QStringLiteral("scopePageHash"));
+  if(scopeHash.isValid() && !scopeHash.isNull()) {
+    settings.scopePageHash = scopeHash.toString();
+  }
   *out = settings;
   return true;
 }
@@ -590,4 +609,56 @@ bool altawrLoadRunSettings(QSettings& settings, AltawrRunSettings* out,
   }
   *out = loaded;
   return true;
+}
+
+namespace {
+
+// The page content hash of the scope stamp (the QCryptographicHash::Sha1
+// hex of the file bytes). An unreadable page yields an empty string — the
+// caller treats it as no identity at all.
+QString pageContentHash(const QString& path)
+{
+  QFile page(path);
+  if(!page.open(QIODevice::ReadOnly)) {
+    return QString();
+  }
+  QCryptographicHash hash(QCryptographicHash::Sha1);
+  char buffer[64 * 1024];
+  for(;;) {
+    const qint64 read = page.read(buffer, sizeof(buffer));
+    if(read < 0) {
+      return QString();
+    }
+    if(read == 0) {
+      break;
+    }
+    hash.addData(buffer, read);
+  }
+  return QString::fromLatin1(hash.result().toHex());
+}
+
+} // namespace
+
+void altawrStampRunSettingsScope(AltawrRunSettings& settings,
+                                 const QString& schematicPath)
+{
+  if(schematicPath.isEmpty()) {
+    return;
+  }
+  const QFileInfo info(schematicPath);
+  settings.scopePagePath = info.absoluteFilePath();
+  settings.scopePageHash = pageContentHash(settings.scopePagePath);
+}
+
+bool altawrRunSettingsMatchesPage(const AltawrRunSettings& settings,
+                                  const QString& schematicPath)
+{
+  if(settings.scopePagePath.isEmpty() || settings.scopePageHash.isEmpty() ||
+     schematicPath.isEmpty()) {
+    return false;
+  }
+  const QFileInfo info(schematicPath);
+  const QString path = info.absoluteFilePath();
+  return path == settings.scopePagePath &&
+         pageContentHash(path) == settings.scopePageHash;
 }
