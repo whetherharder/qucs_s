@@ -200,6 +200,8 @@ QVariantMap altawrRunSettingsToMap(const AltawrRunSettings& settings)
   map.insert(QStringLiteral("monitorEnabled"), settings.monitor.enabled);
   map.insert(QStringLiteral("monitorEveryEvaluations"),
              settings.monitor.everyEvaluations);
+  map.insert(QStringLiteral("monitorUpdateSeconds"),
+             settings.monitor.updateSeconds);
   map.insert(QStringLiteral("monitorPlotBestCost"),
              settings.monitor.plotBestCost);
   map.insert(QStringLiteral("monitorPlotScatter"),
@@ -506,6 +508,12 @@ bool altawrRunSettingsFromMap(const QVariantMap& map, AltawrRunSettings* out,
   const QVariant enabled = map.value(QStringLiteral("monitorEnabled"));
   if(enabled.isValid() && !enabled.isNull()) {
     settings.monitor.enabled = enabled.toBool();
+  }
+  const QVariant updateSeconds =
+      map.value(QStringLiteral("monitorUpdateSeconds"));
+  if(updateSeconds.isValid()) {
+    const double seconds = updateSeconds.toDouble();
+    settings.monitor.updateSeconds = seconds > 0.0 ? seconds : 1.0;
   }
   const QVariant every = map.value(QStringLiteral("monitorEveryEvaluations"));
   if(every.isValid() && !every.isNull()) {

@@ -67,6 +67,13 @@
 struct AltawrMonitorSetup {
   bool enabled = false;
   int everyEvaluations = 10; // publish every K committed evaluations (>= 1)
+  // The time-based publish interval in seconds (the acceptance 5.4/6.2/6.3
+  // "graph update frequency" field: the owner sets 1 Hz and the live cost
+  // curve and the project graphs refresh at that period ±20%). A publish
+  // fires at every K-th evaluation OR when this interval has elapsed since
+  // the previous publish, whichever comes first; <= 0 disables the
+  // time-based path (the evals-only legacy behavior).
+  double updateSeconds = 1.0;
   bool plotBestCost = true;  // best-so-far cost vs evaluation index (free)
   bool plotScatter = true;   // candidate cost scatter (free)
   bool plotSCurves = false;  // S curves of the current best (from the feed)
@@ -169,6 +176,9 @@ class AltawrMonitorAccumulator {
   // The performance readout state (steady wall clock of the run; the feed
   // history of the trailing window).
   QElapsedTimer runClock_;
+  // The time-based publish clock of updateSeconds (started on the first
+  // feed that consults it).
+  QElapsedTimer publishClock_;
   struct RateSample {
     qint64 elapsedMs = 0;
     quint64 evaluations = 0;

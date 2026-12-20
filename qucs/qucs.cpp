@@ -601,6 +601,8 @@ void QucsApp::initView()
           this, &QucsApp::altawrOpenProjectDisplay);
   connect(altawrProjectDock, &AltawrProjectTreeDock::variablesRequested,
           this, &QucsApp::slotAltawrEditVariables);
+  connect(altawrProjectDock, &AltawrProjectTreeDock::schematicRequested,
+          this, &QucsApp::altawrOpenProjectSchematic);
 #endif
 
   // ............................................
@@ -2086,6 +2088,43 @@ void QucsApp::altawrLiveProjectPageUpdate(const QString& schematicPath,
 // --------------------------------------------------------------
 // Opens the display page an activated graph row lives on (the '#' name
 // prefix; slotChangePage creates the page when it does not exist yet).
+// A schematic row activation (acceptance 2.4/3.6 "open the main schematic
+// from the tree"): open "<name>.sch" next to the current document when it
+// exists; otherwise fall back to the single sidecar-backed schematic page
+// of the session (the import builds ONE page for the canonical circuit and
+// names it after the input file, so the AWR schematic names rarely match a
+// file; the imported page IS that schematic's content). Named status
+// message when neither resolves — never silent.
+void QucsApp::altawrOpenProjectSchematic(const QString& schematicName)
+{
+  const QucsDoc *Doc = getDoc();
+  const QString dir = Doc && !Doc->getDocName().isEmpty()
+                          ? QFileInfo(Doc->getDocName()).absolutePath()
+                          : QStringLiteral(".");
+  const QString pagePath = dir + QLatin1Char('/') + schematicName +
+                           QStringLiteral(".sch");
+  if(QFileInfo::exists(pagePath)) {
+    slotChangePage(pagePath, QFileInfo(pagePath).fileName());
+    return;
+  }
+  for(int i = 0; i < DocumentTab->count(); ++i) {
+    auto *Sch = dynamic_cast<Schematic*>(DocumentTab->widget(i));
+    if(Sch != nullptr && !Sch->getAltawrCanonical().isEmpty()) {
+      slotChangePage(Sch->getDocName(), Sch->getDocName());
+      statusBar()->showMessage(
+          tr("Project schematic %1: showing the imported canonical page %2")
+              .arg(schematicName,
+                   QFileInfo(Sch->getDocName()).fileName()),
+          5000);
+      return;
+    }
+  }
+  statusBar()->showMessage(
+      tr("No page for project schematic %1 (import the project first)")
+          .arg(schematicName),
+      5000);
+}
+
 void QucsApp::altawrOpenProjectDisplay(const QString& displayBase)
 {
   QucsDoc *Doc = getDoc();
@@ -2647,13 +2686,18 @@ void QucsApp::slotAltawrImportCanonicalSchematic()
     slotChangePage(schPath, page + QStringLiteral(".dpl"));
   }
 
-  QMessageBox box(QMessageBox::Information, title,
-                  tr("Built %1\n\nRoute: %2")
-                      .arg(QDir::toNativeSeparators(schPath), route),
-                  QMessageBox::Ok, this);
-  box.setDetailedText(details.trimmed());
-  box.exec();
-
+  // The import report is a JOURNAL PANEL, not a modal (the acceptance
+  // 2.2 criterion: "report — a tab/panel, not a modal"): the summary goes
+  // to the status line and every detail line lands in the AltAWR journal
+  // tab (the never-modal surface, §17.3). The restored graph pages are
+  // already on screen above the report — a modal box under them only
+  // buried the result.
+  altawrJournalMessage(tr("Import finished: %1 (route: %2)")
+                           .arg(QDir::toNativeSeparators(schPath), route));
+  const QStringList detailLines =
+      details.trimmed().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+  for (const QString& line : detailLines)
+    altawrJournalMessage(line);
   statusBar()->showMessage(tr("Imported %1 element(s) from the canonical "
                               "document (%2)")
                                .arg(report.componentsPlaced)
@@ -3674,12 +3718,43 @@ bool QucsApp::altawrPrepareRunSchematic(const QString& title, QString* schPath,
                             preflight, &error, preferredSp)) {
     // The variable-driven document mode (the A1 fix, qucs_s
     // nb/varopt-run-dialog): the schematic's element-marking pre-flight
-    // failed, so offer the AltAWR canonical JSON document route — the
-    // variable-driven optimization surface of the core (PR #112). This is
-    // the real-project path: an AWR transcription page carries no element
-    // Opt marks (its variables live in the canonical document), and an AWR
-    // list-sweep .SP fails the certified linear profile on top. The offer
-    // is explicit, never silent: the failure text is shown either way.
+    // failed, so the AltAWR canonical JSON document route drives the run —
+    // the variable-driven optimization surface of the core (PR #112).
+    // This is the real-project path: an AWR transcription page carries no
+    // element Opt marks (its variables live in the canonical document),
+    // and an AWR list-sweep .SP fails the certified linear profile on top.
+    // THE SIDECAR IS THE PROJECT: an imported page carries its canonical
+    // document reference (<AltawrCanonical=...>), so the document route
+    // starts from it WITHOUT the manual file pick and without the
+    // pre-flight question (acceptance 5.1 "variables are prefilled from
+    // the project; no manual input is required"). The question + pick stay
+    // only for pages with no sidecar (a native page), where the document
+    // to run genuinely requires the user's choice.
+    const auto *SchDoc = dynamic_cast<const Schematic*>(Doc);
+    const QString sidecarName =
+        SchDoc ? SchDoc->getAltawrCanonical() : QString();
+    if(!sidecarName.isEmpty()) {
+      const QString documentPath =
+          QFileInfo(*schPath).absolutePath() + QLatin1Char('/') +
+          sidecarName;
+      QString documentError;
+      if(!QFileInfo::exists(documentPath)) {
+        QMessageBox::warning(
+            this, title,
+            tr("The AltAWR sidecar file does not exist: %1")
+                .arg(QDir::toNativeSeparators(documentPath)));
+        statusBar()->showMessage(tr("Ready."));
+        return false;
+      }
+      if(!altawrPreflightCanonicalRunopt(documentPath, preflight,
+                                         &documentError)) {
+        QMessageBox::warning(this, title, documentError);
+        statusBar()->showMessage(tr("Ready."));
+        return false;
+      }
+      statusBar()->showMessage(tr("Ready."));
+      return true;
+    }
     const QMessageBox::StandardButton answer = QMessageBox::question(
         this, title,
         tr("The schematic pre-flight failed:\n%1\n\n"

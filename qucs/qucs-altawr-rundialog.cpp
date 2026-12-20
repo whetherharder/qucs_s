@@ -38,6 +38,7 @@
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QSettings>
+#include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QThread>
@@ -516,6 +517,20 @@ AltawrRunDialog::AltawrRunDialog(const AltawrRunoptPreflight& preflightData,
       "Update the live plots every K committed evaluations (and once more "
       "when the run ends). Larger K saves resources during long runs."));
   monitorForm->addRow(tr("Update every K evaluations"), monitorEverySpin);
+  // The time-based update interval (acceptance 5.4 "set the graph update
+  // frequency, 1 Hz"): the field survives the dialog reopen through the
+  // run-settings store. 1.0 s default = the owner's 1 Hz live graphs.
+  monitorSecondsSpin = new QDoubleSpinBox(monitorGroup);
+  monitorSecondsSpin->setObjectName(QStringLiteral("altawrMonitorSecondsSpin"));
+  monitorSecondsSpin->setRange(0.1, 3600.0);
+  monitorSecondsSpin->setDecimals(1);
+  monitorSecondsSpin->setSingleStep(0.5);
+  monitorSecondsSpin->setValue(1.0);
+  monitorSecondsSpin->setToolTip(tr(
+      "Publishes the live cost curve and refreshes the project graphs at "
+      "most once per this interval, in addition to the K-evaluation "
+      "cadence. 1.0 s = the AWR-style 1 Hz live update."));
+  monitorForm->addRow(tr("Update interval (seconds)"), monitorSecondsSpin);
   monitorBestCheck = new QCheckBox(tr("Best-so-far cost curve"), monitorGroup);
   monitorBestCheck->setObjectName(QStringLiteral("altawrMonitorBestCheck"));
   monitorBestCheck->setChecked(true);
@@ -730,6 +745,9 @@ void AltawrRunDialog::applySettings(const AltawrRunSettings& settings)
   }
   monitorCheck->setChecked(settings.monitor.enabled);
   monitorEverySpin->setValue(settings.monitor.everyEvaluations);
+  monitorSecondsSpin->setValue(settings.monitor.updateSeconds > 0.0
+                                   ? settings.monitor.updateSeconds
+                                   : 1.0);
   monitorBestCheck->setChecked(settings.monitor.plotBestCost);
   monitorScatterCheck->setChecked(settings.monitor.plotScatter);
   monitorSCheck->setChecked(settings.monitor.plotSCurves);
@@ -1089,6 +1107,7 @@ bool AltawrRunDialog::parseMonitor(AltawrMonitorSetup* setup,
 {
   setup->enabled = monitorCheck->isChecked();
   setup->everyEvaluations = monitorEverySpin->value();
+  setup->updateSeconds = monitorSecondsSpin->value();
   setup->plotBestCost = monitorBestCheck->isChecked();
   setup->plotScatter = monitorScatterCheck->isChecked();
   setup->plotSCurves = monitorSCheck->isChecked();

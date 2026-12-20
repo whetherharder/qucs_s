@@ -141,6 +141,8 @@ public:
                                  QStringList* restoredPages, QString* error);
   // Opens the display page of an activated graph row (the '#' prefix).
   void altawrOpenProjectDisplay(const QString& displayBase);
+  // The project-tree schematic row activation (acceptance 2.4/3.6).
+  void altawrOpenProjectSchematic(const QString& schematicName);
   // The live project-graphs publisher (the live project-graphs slice,
   // qucs_s nb/varopt-run-dialog): refreshes the OPEN display pages' live
   // datasets with the current best's S response and reloads the pages, per

@@ -351,6 +351,20 @@ void runPersistenceRoundTrip()
   check(older.MarkerStyle == GRAPHMARKER_NONE,
         "the 6-field line leaves the marker off");
 
+  // space-named dataset:variable binding (the AWR-transcribed graphs):
+  // the tail fields split against the post-name tail, the name keeps its
+  // spaces, and every field lands where the historical indexing puts it
+  Graph spaced(nullptr, QStringLiteral("S21"));
+  check(spaced.load(QStringLiteral(
+            "<\"Filt100 Res2sqT:VSWR(1)\" #cc0000 1 3 0 0 1 3>")),
+        "the space-named trace line loads");
+  check(spaced.Var == QStringLiteral("Filt100 Res2sqT:VSWR(1)"),
+        "the space-named trace keeps its full name");
+  check(spaced.Thick == 1 && spaced.Precision == 3 && spaced.numMode == 0 &&
+            spaced.Style == GRAPHSTYLE_SOLID && spaced.yAxisNo == 1 &&
+            spaced.MarkerStyle == GRAPHMARKER_DIAMOND,
+        "the space-named trace parses every field in its place");
+
   // corrupt marker value: rejected, like a corrupt Style value
   Graph bad(nullptr, QStringLiteral("S21"));
   check(!bad.load(QStringLiteral("<\"S21\" #ff0000 1 3 0 0 0 99>")),
