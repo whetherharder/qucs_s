@@ -1266,10 +1266,10 @@ bool altawrParseOptSetup(const std::string& text, AltawrRunSettings* out,
             "monitoring 'every_evaluations' must be a positive integer");
       }
       settings.monitor.everyEvaluations = static_cast<int>(every);
-      const std::optional<double> updateSeconds =
-          optionalNumber(root, "update_seconds");
-      if(updateSeconds.has_value() && updateSeconds.value() > 0.0) {
-        settings.monitor.updateSeconds = updateSeconds.value();
+      const double updateSeconds =
+          optionalNumber(*monitoring, "update_seconds", 1.0, "monitoring");
+      if(updateSeconds > 0.0) {
+        settings.monitor.updateSeconds = updateSeconds;
       }
       settings.monitor.plotBestCost = optionalBoolean(
           *monitoring, "plot_best_cost", true, "monitoring");

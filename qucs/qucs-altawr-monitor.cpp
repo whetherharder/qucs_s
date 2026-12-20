@@ -80,9 +80,9 @@ const char* SVariableNames[] = {
 bool altawrValidateMonitorSetup(const AltawrMonitorSetup& setup, QString* error)
 {
   if(setup.enabled && std::isnan(setup.updateSeconds)) {
-    *error = QObject::tr("the live-monitor update interval must be a finite "
-                         "number of seconds (0 or negative disables the "
-                         "time-based publishes)");
+    *error = QStringLiteral("the live-monitor update interval must be a "
+                            "finite number of seconds (0 or negative "
+                            "disables the time-based publishes)");
     return false;
   }
 
