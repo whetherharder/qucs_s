@@ -117,6 +117,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -6698,9 +6699,83 @@ void runLivePageDatasetText()
         "varopt live page: the failure names the trace");
 }
 
+// Fixwave A (acceptance 6-D7): the live window cannot be destroyed while the
+// worker publishes into it. Every close path - close() (the title-bar X,
+// Alt+F4, WM_CLOSE) and reject() (Escape, the Close button's rejected signal)
+// - is ignored until the worker has finished (setWorkerFinished(), the settle
+// of altawrRunAsync; showFinalResults sets the same state). The worker-side
+// gate (AltawrMonitorDialog::SinkGate) is nulled in the destructor, so a late
+// publish is dropped instead of touching freed memory - the use-after-free
+// the optimizer threads died of (0xC0000374, 3/3 on the M3 build).
+void runMonitorDialogCloseGuard()
+{
+  AltawrMonitorSetup setup;
+  setup.enabled = true;
+  setup.updateSeconds = 0.0;
+  auto gate = std::make_shared<AltawrMonitorDialog::SinkGate>();
+  QPointer<AltawrMonitorDialog> dialog = new AltawrMonitorDialog(
+      setup, QList<AltawrRunoptGoal>(), 1.0e6, 2.0e6, nullptr);
+  dialog->setSinkGate(gate);
+  QLabel* status = dialog->findChild<QLabel*>(
+      QStringLiteral("altawrMonitorStatusLabel"));
+  check(status != nullptr && !dialog->isWorkerFinished(),
+        "close guard: a fresh window is in the running state");
+
+  // close() while the worker publishes: refused, the window survives (the
+  // window is delete-on-close: an accepted close would destroy it).
+  dialog->close();
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(!dialog.isNull(),
+        "close guard: close() during the run does not close the window");
+  dialog->reject();
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(!dialog.isNull(),
+        "close guard: reject() during the run does not close the window");
+  dialog->setVisible(true);
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  dialog->close();
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(!dialog.isNull() && dialog->isVisible(),
+        "close guard: a shown window stays shown on close() during the run");
+
+  // The worker side reaches the window only through the gate.
+  AltawrMonitorSnapshot snapshot;
+  snapshot.evaluations = 5;
+  snapshot.hasBest = true;
+  snapshot.bestCost = 0.5;
+  snapshot.finalFlush = true;
+  AltawrMonitorDialog::publishThrough(gate, snapshot);
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(gate->dialog == dialog.data(), "close guard: the gate points at the window");
+  check(status != nullptr && status->text().contains(QStringLiteral("5")),
+        "close guard: a gated publish reaches the window");
+
+  // The worker finished: closing is allowed again and destroys the window.
+  dialog->setWorkerFinished();
+  check(dialog->isWorkerFinished(),
+        "close guard: setWorkerFinished() ends the running state");
+  dialog->close();
+  QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(dialog.isNull(),
+        "close guard: after the worker finished close() destroys the window");
+  check(gate->dialog == nullptr, "close guard: the destructor cleared the gate");
+  // A late publish through the gate is dropped - it never touches freed memory.
+  AltawrMonitorDialog::publishThrough(gate, snapshot);
+  QApplication::processEvents(QEventLoop::AllEvents, 50);
+  check(gate->dialog == nullptr,
+        "close guard: a late publish after the destruction is dropped");
+  std::fprintf(stderr, "close guard (6-D7): %d check(s) run, %d failure(s) so far\n",
+               checks, failures);
+  std::fflush(stderr);
+}
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
+  // Unbuffered test output: a crash must not swallow the checks already printed.
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
   QApplication app(argc, argv);
   if(argc < 5) {
     std::fprintf(stderr, "usage: altawr_runopt_test <lpf_runopt.sch> "
@@ -6739,6 +6814,7 @@ int main(int argc, char* argv[])
     }
   }
   runMonitorDialogCadence();
+  runMonitorDialogCloseGuard();
   runAlgorithmFailFasts();
   runAlgorithmPersistence();
   runAlgorithmSwitchChain();

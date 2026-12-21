@@ -67,6 +67,7 @@
 #include <QWidget>
 
 #include <memory>
+#include <mutex>
 #include <vector>
 
 class AltawrRunoptReport;
@@ -123,6 +124,16 @@ class AltawrMonitorPlotWidget : public AltawrMonitorPlotBase {
 // user-driven destruction mid-run would race those publishes. The Close
 // button reappears when the run completes (showFinalResults; the worker is
 // joined by then).
+//
+// Fixwave A (acceptance 6-D7, crash 0xC0000374 3/3): the contract above
+// used to be enforced by hiding the Close button only, while the title-bar
+// X, Alt+F4 and Escape still destroyed the window (WA_DeleteOnClose) and
+// the worker's next publishSnapshot() then ran on freed memory - the heap
+// corruption the optimizer threads died of. Every close path now routes
+// through closeEvent()/reject(), which ignore the request until the worker
+// has finished; and the worker reaches the dialog only through SinkGate, a
+// mutex-guarded pointer the destructor clears, so no publish can ever touch
+// a dying dialog even if the owner window goes away mid-run.
 class AltawrMonitorDialog : public QDialog {
   Q_OBJECT
  public:
@@ -130,10 +141,37 @@ class AltawrMonitorDialog : public QDialog {
                       const QList<AltawrRunoptGoal>& goals,
                       double gridStartHz, double gridStopHz,
                       QWidget* parent);
+  ~AltawrMonitorDialog() override;
+
+  // The worker-side gate of the monitor sink: the pointer the worker
+  // dereferences, guarded by the mutex the dialog's destructor takes to
+  // clear it. Shared between the dialog and the worker's sink closure.
+  struct SinkGate {
+    std::mutex mutex;
+    AltawrMonitorDialog* dialog = nullptr;
+  };
+
+  // Hands the gate to the worker side. Call once, on the GUI thread, right
+  // after construction and before the worker thread starts.
+  void setSinkGate(const std::shared_ptr<SinkGate>& gate);
+
+  // Thread-safe publish entry for the worker thread: locks the gate and
+  // forwards to publishSnapshot() while the dialog is alive. Never blocks
+  // the worker beyond the destructor's own (short) lock.
+  static void publishThrough(const std::shared_ptr<SinkGate>& gate,
+                             const AltawrMonitorSnapshot& snapshot);
 
   // Queued marshalling of one snapshot from the worker thread: the publish
   // entry the monitor sink calls. Never blocks the worker.
   void publishSnapshot(const AltawrMonitorSnapshot& snapshot);
+
+  // The worker has finished and been joined (altawrRunAsync's settle, both
+  // the completed and the drained path): from here on the window may be
+  // closed again - showFinalResults() sets it for a successful run, the
+  // caller sets it explicitly when no report follows (a failed run closes
+  // the window).
+  void setWorkerFinished();
+  bool isWorkerFinished() const { return workerFinished_; }
 
   // The completion transition: shows the run summary and the before/after
   // curves of the finished report in this window (the live plots stay
@@ -141,6 +179,16 @@ class AltawrMonitorDialog : public QDialog {
   // Objective panel's goal chips gain each goal's final cost (the report's
   // per-goal cost list — the feed itself carries the total cost only).
   void showFinalResults(const AltawrRunoptReport& report);
+
+ protected:
+  // The close contract: title-bar X, Alt+F4, WM_CLOSE and the Close button
+  // all end here; ignored while the worker is still publishing.
+  void closeEvent(QCloseEvent* event) override;
+
+ public Q_SLOTS:
+  // Escape / QDialogButtonBox::rejected: ignored while the worker is still
+  // publishing (the same contract as closeEvent).
+  void reject() override;
 
  private:
   // Applies one snapshot to the labels, the plots and (through
@@ -176,6 +224,12 @@ class AltawrMonitorDialog : public QDialog {
   QTimer publishTimer_;
   AltawrMonitorSnapshot pendingSnapshot_;
   bool hasPendingSnapshot_ = false;
+  // The close contract state (see the class comment): false from
+  // construction until the worker has finished.
+  bool workerFinished_ = false;
+  // The gate shared with the worker's sink (set by setSinkGate); cleared
+  // under its lock by the destructor.
+  std::shared_ptr<SinkGate> sinkGate_;
  signals:
   // Emitted on the GUI thread from applySnapshot (the live project-graphs
   // slice, qucs_s nb/varopt-run-dialog): the main window's project-page
