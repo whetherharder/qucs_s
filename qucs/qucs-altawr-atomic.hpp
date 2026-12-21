@@ -71,6 +71,7 @@ inline bool altawrRenameReplacing(const std::filesystem::path& from,
       continue;
     }
 #else
+    (void)attempts;
     (void)attempt;
 #endif
     return false;

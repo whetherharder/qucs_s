@@ -45,6 +45,7 @@
 #include <tools/opt_checkpoint.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <utility>
 
@@ -1621,9 +1622,23 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // element-mode writer (the display-spelling enrichment + the exact
   // legacy bytes) and clears the file on completed runs. A mid-run refresh
   // failure is the core's named stderr note and never fails the run.
-  config.optstate_out = std::filesystem::path(
-      altawrCheckpointPath(request.schematicPath).toStdString());
-  config.optstate_interval = std::chrono::seconds(5);
+  // The surface is OPTIONAL exactly like the live history below: a project
+  // directory that cannot take the file (read-only) runs WITHOUT a
+  // checkpoint, named once on stderr. The core's final store at an orderly
+  // termination threw "altawr optstate: cannot create <...>.tmp" there, and
+  // a complete run was reported as failed only because its checkpoint could
+  // not be persisted next to the schematic. Such a run has no Stop/Continue
+  // (nothing can be persisted for it); everything else is unchanged.
+  const QString optstatePath = altawrCheckpointPath(request.schematicPath);
+  if(QFileInfo(QFileInfo(optstatePath).absolutePath()).isWritable()) {
+    config.optstate_out = std::filesystem::path(optstatePath.toStdString());
+    config.optstate_interval = std::chrono::seconds(5);
+  } else {
+    std::fprintf(stderr, "AltAWR optimization: the project directory is not "
+                         "writable, the run keeps no checkpoint: %s\n",
+                 QDir::toNativeSeparators(optstatePath).toLocal8Bit().constData());
+    std::fflush(stderr);
+  }
   // Remote worker dispatch (parallel-remote GUI slice): enabled with a
   // non-empty endpoint list binds the run onto the RemoteBackend factory,
   // mirroring the refbench CLI --remote path exactly (the factory, the run
