@@ -16,6 +16,8 @@
 
 #include "qucs-altawr-export.hpp"
 
+#include "qucs-altawr-atomic.hpp"
+
 #include "qucs-altawr-runopt.hpp"
 
 #include <emp_patcher/emp_patcher.hpp>
@@ -217,7 +219,9 @@ void copyFileAtomic(const QString& source, const QString& target,
     throw ExportError(std::string("cannot copy ") + what + " from " +
                       source.toStdString() + " to " + target.toStdString());
   }
-  if(!QFile::rename(temp, target)) {
+  std::error_code publishError;
+  if(!altawrRenameReplacing(altawrStdPath(temp), altawrStdPath(target),
+                            publishError)) {
     QFile::remove(temp);
     throw ExportError(std::string("cannot publish ") + what + " at " +
                       target.toStdString());
@@ -245,7 +249,9 @@ void writeBytesAtomic(const QString& target, const QByteArray& bytes,
                       temp.toStdString());
   }
   file.close();
-  if(!QFile::rename(temp, target)) {
+  std::error_code publishError;
+  if(!altawrRenameReplacing(altawrStdPath(temp), altawrStdPath(target),
+                            publishError)) {
     QFile::remove(temp);
     throw ExportError(std::string("cannot publish ") + what + " at " +
                       target.toStdString());

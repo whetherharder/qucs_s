@@ -43,6 +43,28 @@
 #include <set>
 #include <vector>
 
+// The wire-format property surface of the RCCOAX symbol (see the header).
+QStringList altawrRccoaxPropertyNames(int conductors, bool extended)
+{
+  QStringList names{QStringLiteral("N"), QStringLiteral("L")};
+  const int n = qBound(1, conductors, 50);
+  if(n >= 3 && extended) {
+    for(int i = 1; i <= n; ++i) names << QStringLiteral("D%1").arg(i);
+    for(int i = 1; i < n; ++i) names << QStringLiteral("S%1").arg(i);
+  } else {
+    names << QStringLiteral("D1") << QStringLiteral("D2")
+          << QStringLiteral("S1");
+  }
+  names << QStringLiteral("X") << QStringLiteral("Y") << QStringLiteral("EH")
+        << QStringLiteral("EW") << QStringLiteral("ErC")
+        << QStringLiteral("ErF") << QStringLiteral("Rho")
+        << QStringLiteral("TC") << QStringLiteral("TandC")
+        << QStringLiteral("TandF") << QStringLiteral("Acc")
+        << QStringLiteral("Shape") << QStringLiteral("SaveToFile")
+        << QStringLiteral("FileName");
+  return names;
+}
+
 namespace {
 
 // The certified COAXI2 default spec frequency (the AWR element default;
@@ -748,12 +770,25 @@ bool coaxi2Tokens(const CanonicalElement& e, Placed* out, QString* error)
 bool rccoaxTokens(const CanonicalElement& e, Placed* out)
 {
   // The certified one-to-one symbol: every canonical parameter travels
-  // verbatim in the certified profile order (no SPfile placeholder --
-  // the lossy display stub is gone).
+  // verbatim in the certified profile order (no SPfile placeholder -- the
+  // lossy display stub is gone).
   out->model = QStringLiteral("RCCOAX");
   const int conductors =
-      static_cast<int>(e.param(QStringLiteral("N"), 1.0));
-  out->pinCount = std::max(1, conductors) * 2;
+      std::max(1, static_cast<int>(e.param(QStringLiteral("N"), 1.0)));
+  out->pinCount = conductors * 2;
+  // The conductor surface follows the canonical (fixwave D3, acceptance
+  // 6-D6): an element that carries the N-dependent parameters spells every
+  // conductor diameter D1 .. DN and every rod spacing S1 .. S(N-1) in the
+  // certified order; an element that carries nothing beyond the first pair
+  // keeps the historical 19-name spelling - nothing is invented on the page
+  // (the engine completes such an element from the RLGC library, and the
+  // certified page reader still accepts the 19-name surface for N >= 3).
+  bool extended = conductors >= 3;
+  for(int i = 3; i <= conductors && extended; ++i)
+    extended = e.hasParam(QStringLiteral("D%1").arg(i));
+  for(int i = 2; i < conductors && extended; ++i)
+    extended = e.hasParam(QStringLiteral("S%1").arg(i));
+  const QStringList names = altawrRccoaxPropertyNames(conductors, extended);
   const auto unitless = [&e](const QString& name, double fallback) {
     return QPair<QString, bool>{
         exactQuantity(e.param(name, fallback), QString(), 1.0), false};
@@ -767,29 +802,34 @@ bool rccoaxTokens(const CanonicalElement& e, Placed* out)
     return QPair<QString, bool>{
         exactQuantity(e.param(name), QStringLiteral("mm"), 1e3), false};
   };
-  out->propTokens = {
-      {QString::number(conductors), true},
-      {exactQuantity(e.param(QStringLiteral("L")), QStringLiteral("mm"),
-                     1e3), true},
-      meters(QStringLiteral("D1")),
-      meters(QStringLiteral("D2")),
-      meters(QStringLiteral("S1")),
-      meters(QStringLiteral("X")),
-      meters(QStringLiteral("Y")),
-      meters(QStringLiteral("EH")),
-      meters(QStringLiteral("EW")),
-      unitless(QStringLiteral("ErC"), 1.0),
-      unitless(QStringLiteral("ErF"), 1.0),
-      unitless(QStringLiteral("Rho"), 1.0),
-      integer(QStringLiteral("TC")),
-      integer(QStringLiteral("TandC")),
-      integer(QStringLiteral("TandF")),
-      integer(QStringLiteral("Acc")),
-      integer(QStringLiteral("Shape")),
-      integer(QStringLiteral("SaveToFile")),
+  out->propTokens.clear();
+  for(const QString& name : names) {
+    if(name == QLatin1String("N")) {
+      out->propTokens.append({QString::number(conductors), true});
+    } else if(name == QLatin1String("L")) {
+      out->propTokens.append(
+          {exactQuantity(e.param(name), QStringLiteral("mm"), 1e3), true});
+    } else if(name == QLatin1String("ErC") ||
+              name == QLatin1String("ErF") ||
+              name == QLatin1String("Rho")) {
+      out->propTokens.append(unitless(name, 1.0));
+    } else if(name == QLatin1String("TC") ||
+              name == QLatin1String("TandC") ||
+              name == QLatin1String("TandF") ||
+              name == QLatin1String("Acc") ||
+              name == QLatin1String("Shape") ||
+              name == QLatin1String("SaveToFile")) {
+      out->propTokens.append(integer(name));
+    } else if(name == QLatin1String("FileName")) {
       // The text parameter travels verbatim (it is not a number).
-      {e.text(QStringLiteral("FileName"), QStringLiteral("RCCOAX.TXT")),
-       false}};
+      out->propTokens.append(
+          {e.text(QStringLiteral("FileName"), QStringLiteral("RCCOAX.TXT")),
+           false});
+    } else {
+      // D1 .. DN, S1 .. S(N-1), X, Y, EH, EW: lengths in millimetres.
+      out->propTokens.append(meters(name));
+    }
+  }
   return true;
 }
 

@@ -611,7 +611,11 @@ void runCalcDataHardening(const QString &dirPath)
     check(graph->count(0) == 1 && graph->countY == 1,
           "hardening: the dataset loads as a single-point branch");
     // The token layout of the hardened branch tail: strokeEnd, the single
-    // data point, branchEnd, graphEnd — and NOTHING outside the vector.
+    // data point, branchEnd, graphEnd — and NOTHING written past the graph
+    // end. The screen-point buffer keeps its capacity slack after the graph
+    // end (the consumers stop at the graph end token, they never rely on the
+    // vector ending there), so "nothing follows" means every remaining
+    // element is still untouched - not that the vector ends at the token.
     const auto begin = graph->begin();
     const auto end = graph->end();
     check(begin != end && begin->isStrokeEnd(),
@@ -625,8 +629,11 @@ void runCalcDataHardening(const QString &dirPath)
     ++it;
     check(it != end && it->isGraphEnd(),
           "hardening: the graph end terminates the buffer");
-    ++it;
-    check(it == end,
+    bool tailUntouched = true;
+    for (++it; it != end; ++it) {
+      tailUntouched = tailUntouched && !it->isPt() && !it->isStrokeEnd();
+    }
+    check(tailUntouched,
           "hardening: nothing follows the graph end (no tail overrun)");
   }
 
@@ -651,7 +658,9 @@ void runCalcDataHardening(const QString &dirPath)
     check(degenerate.begin() == degenerate.end(),
           "hardening: the degenerate graph leaves the buffer empty (the "
           "guard skipped it)");
-    delete[] fake;
+    // `fake` belongs to the graph since the cPointsY assignment above:
+    // ~Graph releases it (the explicit delete[] here freed it a second
+    // time - the double free that aborted the test on every platform).
   }
 }
 

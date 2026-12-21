@@ -45,6 +45,7 @@
 #include <tools/opt_checkpoint.hpp>
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <utility>
 
@@ -1110,9 +1111,17 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
   // build. The named fail-fasts mirror the core's own run-time gates
   // ("requires an NLopt-enabled build" / "requires a pagmo-enabled build")
   // and fire before any file is created.
+  //
+  // The registry is taken by value and stays alive for the whole function:
+  // `entry` points INTO this list, and the range-for over the function's
+  // temporary return value destroyed the list at the `break` - every later
+  // `entry->...` read freed memory (a use-after-free read that full page
+  // heap catches as an access violation; fixwave A, the heap-corruption
+  // hunt of acceptance 6-D7).
+  const QList<AltawrRunoptAlgorithmEntry> registry =
+      altawrRunoptAlgorithmEntries();
   const AltawrRunoptAlgorithmEntry* entry = nullptr;
-  for (const AltawrRunoptAlgorithmEntry& candidate :
-       altawrRunoptAlgorithmEntries()) {
+  for (const AltawrRunoptAlgorithmEntry& candidate : registry) {
     if (candidate.name == request.algorithm) {
       entry = &candidate;
       break;
@@ -1120,8 +1129,7 @@ bool altawrValidateParallelConfig(const AltawrRunoptRequest& request,
   }
   if (entry == nullptr) {
     QStringList certified;
-    for (const AltawrRunoptAlgorithmEntry& candidate :
-         altawrRunoptAlgorithmEntries()) {
+    for (const AltawrRunoptAlgorithmEntry& candidate : registry) {
       certified.append(candidate.name);
     }
     *error = QStringLiteral(
@@ -1614,9 +1622,23 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // element-mode writer (the display-spelling enrichment + the exact
   // legacy bytes) and clears the file on completed runs. A mid-run refresh
   // failure is the core's named stderr note and never fails the run.
-  config.optstate_out = std::filesystem::path(
-      altawrCheckpointPath(request.schematicPath).toStdString());
-  config.optstate_interval = std::chrono::seconds(5);
+  // The surface is OPTIONAL exactly like the live history below: a project
+  // directory that cannot take the file (read-only) runs WITHOUT a
+  // checkpoint, named once on stderr. The core's final store at an orderly
+  // termination threw "altawr optstate: cannot create <...>.tmp" there, and
+  // a complete run was reported as failed only because its checkpoint could
+  // not be persisted next to the schematic. Such a run has no Stop/Continue
+  // (nothing can be persisted for it); everything else is unchanged.
+  const QString optstatePath = altawrCheckpointPath(request.schematicPath);
+  if(QFileInfo(QFileInfo(optstatePath).absolutePath()).isWritable()) {
+    config.optstate_out = std::filesystem::path(optstatePath.toStdString());
+    config.optstate_interval = std::chrono::seconds(5);
+  } else {
+    std::fprintf(stderr, "AltAWR optimization: the project directory is not "
+                         "writable, the run keeps no checkpoint: %s\n",
+                 QDir::toNativeSeparators(optstatePath).toLocal8Bit().constData());
+    std::fflush(stderr);
+  }
   // Remote worker dispatch (parallel-remote GUI slice): enabled with a
   // non-empty endpoint list binds the run onto the RemoteBackend factory,
   // mirroring the refbench CLI --remote path exactly (the factory, the run
@@ -1655,7 +1677,14 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // every variable's start (the core fail-fasts on count/bound violations,
   // naming the variable — a stale checkpoint can never warm-start the wrong
   // axis silently).
-  if(!request.initialValuesSi.isEmpty()) {
+  // A resumed run (fixwave C): the checkpoint reaches the core, which pairs
+  // it with the run's variables BY NAME - the stale gate and the warm start
+  // both - so the canonical at-rest order of the checkpoint never meets the
+  // positional start list (the two orders differ on a schematic whose
+  // document order is not the identity order).
+  if(request.resumeCheckpoint) {
+    config.resume_checkpoint = request.resumeCheckpoint;
+  } else if(!request.initialValuesSi.isEmpty()) {
     config.initial_values =
         std::vector<double>(request.initialValuesSi.cbegin(),
                             request.initialValuesSi.cend());
@@ -1670,6 +1699,29 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   // protective boundary). Disabled monitoring sets no callback at all: the
   // core then runs its byte-identical legacy path with zero overhead.
   AltawrMonitorAccumulator accumulator(request.monitor);
+  // The re-evaluation state lives at FUNCTION scope (fixwave A, acceptance
+  // 6-D7). The monitor callback below captures these three objects BY
+  // REFERENCE and runs inside runE2e; they used to be declared inside the
+  // `if (request.monitor.enabled && monitorSink) { ... }` block, which closes
+  // BEFORE the run starts - so every capture was a dangling reference and the
+  // callback wrote `reevalClock.start()` and `lastReevalBestIndex = ...` into
+  // whatever the compiler had placed in the reused stack slots (the summary,
+  // the patched-input strings): the heap corruption 0xC0000374 / the access
+  // violation of the live-monitor Archipelago runs (the out-of-band
+  // re-evaluation fires for the master commits of multistart/archipelago with
+  // live S curves - exactly the acceptance recipe).
+  QElapsedTimer reevalClock;
+  reevalClock.invalidate();
+  quint64 lastReevalBestIndex = 0;
+  const auto writeTextFile = [](const QString& path,
+                                const QString& text) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      return false;
+    }
+    const QByteArray data = text.toUtf8();
+    return file.write(data) == static_cast<qint64>(data.size());
+  };
   if(request.monitor.enabled && monitorSink) {
     // The tick re-evaluation of the current best's S curves (the live
     // project-graphs slice, qucs_s nb/varopt-run-dialog): the core's own
@@ -1695,18 +1747,6 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
                              static_cast<qint64>(request.monitor.updateSeconds),
                              static_cast<qint64>(3600))
             : 2;
-    QElapsedTimer reevalClock;
-    reevalClock.invalidate();
-    quint64 lastReevalBestIndex = 0;
-    const auto writeTextFile = [](const QString& path,
-                                  const QString& text) {
-      QFile file(path);
-      if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        return false;
-      }
-      const QByteArray data = text.toUtf8();
-      return file.write(data) == static_cast<qint64>(data.size());
-    };
     config.monitor = [&accumulator, &monitorSink, &request, &jsonIn,
                       &reevalClock, &lastReevalBestIndex, &writeTextFile,
                       MinReevalSeconds](
@@ -1885,16 +1925,30 @@ bool altawrRunOptimization(const AltawrRunoptRequest& request,
   }
   report->changes = plan.updates;
   report->unmatched = plan.unmatched;
-  // The best point in SI, in pre-flight variable order (the summary caps are
-  // the same certified element/parameter set in the same element order).
-  // Feeds the checkpoint writer of a stopped run.
+  // The best point in SI, in the core summary's (canonical identity) order;
+  // bestValueIdentities names the variable of every entry. The pre-flight
+  // lists the same variables in document order, so every consumer pairs the
+  // two BY IDENTITY, never by position (fixwave C, acceptance 7-D3).
   for (const altawr::tools::E2eCapSummary& cap : summary.caps) {
     report->bestValuesSi.append(cap.optimized_si);
+    report->bestValueIdentities.append(cap.netlist_variable.empty()
+        ? QString::fromStdString(cap.element) + QLatin1Char('.') +
+          QString::fromStdString(cap.parameter)
+        : QString::fromStdString(cap.netlist_variable));
   }
   return true;
 }
 
 namespace {
+
+// The identity key of a schematic pre-flight variable - the spelling the
+// core's checkpointVariableIdentity uses for the matching checkpoint variable:
+// the netlist alias of a variable-driven axis, "element.parameter" otherwise.
+QString preflightVariableIdentity(const AltawrRunoptVariable& variable) {
+  return variable.variableDriven
+      ? variable.parameter
+      : variable.componentName + QLatin1Char('.') + variable.parameter;
+}
 
 // The checkpoint goal row of an AltAWR goal: the certified AWR spelling of
 // the row's measurement kind (+ ports), rule, target, weight, window,
@@ -1993,6 +2047,8 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
             .arg(preflight.variables.size());
     return false;
   }
+  const bool identified =
+      report.bestValueIdentities.size() == report.bestValuesSi.size();
   for (int index = 0; index < preflight.variables.size(); ++index) {
     const AltawrRunoptVariable& variable = preflight.variables.at(index);
     altawr::tools::OptCheckpointVariable entry;
@@ -2002,8 +2058,23 @@ bool altawrWriteRunCheckpoint(const QString& schematicPath,
     entry.maximum = variable.maximumSi;
     entry.minimum_display = variable.minimumText.toStdString();
     entry.maximum_display = variable.maximumText.toStdString();
+    // Pair the best value BY IDENTITY (fixwave C, acceptance 7-D3): the
+    // report lists the best point in the core summary's order, the pre-flight
+    // in document order - a positional take crossed the axes. A report that
+    // carries no identities (a hand-built one) keeps the positional take.
+    int valueIndex = index;
+    if (identified) {
+      valueIndex = report.bestValueIdentities.indexOf(preflightVariableIdentity(variable));
+      if (valueIndex < 0) {
+        *error = QStringLiteral(
+                     "the best point does not carry the Opt-marked variable "
+                     "%1 (%2); no checkpoint written")
+                     .arg(variable.componentName, variable.parameter);
+        return false;
+      }
+    }
     checkpoint.variables.push_back(std::move(entry));
-    checkpoint.best_values.push_back(report.bestValuesSi.at(index));
+    checkpoint.best_values.push_back(report.bestValuesSi.at(valueIndex));
   }
   checkpoint.best_cost = report.bestCost;
   checkpoint.evaluations_consumed =
@@ -2070,8 +2141,10 @@ bool altawrHasValidCheckpoint(const QString& schematicPath)
 
 bool altawrCheckpointMatchesPreflight(
     const altawr::tools::OptCheckpoint& checkpoint,
-    const AltawrRunoptPreflight& preflight, QString* error)
+    const AltawrRunoptPreflight& preflight, QString* error,
+    QList<qsizetype>* checkpointIndexOfPreflight)
 {
+  if (checkpointIndexOfPreflight != nullptr) *checkpointIndexOfPreflight = QList<qsizetype>();
   if (checkpoint.variables.size() != static_cast<std::size_t>(preflight.variables.size())) {
     *error = QStringLiteral(
         "the checkpoint carries %1 optimized variable(s); the schematic has "
@@ -2085,39 +2158,51 @@ bool altawrCheckpointMatchesPreflight(
                      .fileName());
     return false;
   }
-  for (std::size_t index = 0; index < checkpoint.variables.size(); ++index) {
-    const altawr::tools::OptCheckpointVariable& stored = checkpoint.variables[index];
-    const AltawrRunoptVariable& live = preflight.variables.at(static_cast<int>(index));
-    const QString storedElement = QString::fromStdString(stored.element);
-    const QString storedParameter = QString::fromStdString(stored.parameter);
-    const QString storedNetlist =
-        QString::fromStdString(stored.netlist_variable);
-    // Identity across both binding modes (the same rule the core's
-    // validateCheckpointVariables applies): the canonical variable-driven
-    // axes compare the netlist VARIABLE name — the core writes element and
-    // parameter EMPTY plus the netlist_variable member for them — while the
-    // element-mode axes compare the element/parameter pair. A core-written
-    // canonical checkpoint therefore resumes through the canonical Continue
-    // path and a GUI-written element checkpoint through the element path,
-    // never a false stale-checkpoint rejection across modes.
-    const bool mismatch = live.variableDriven
-        ? (!storedElement.isEmpty() ||
-           (storedNetlist.isEmpty()
-                ? storedParameter != live.parameter
-                : storedNetlist != live.parameter))
-        : (!storedNetlist.isEmpty() ||
-           storedElement != live.componentName ||
-           storedParameter != live.parameter);
-    if (mismatch) {
+  // The variable set is paired BY IDENTITY, never by position (fixwave C,
+  // acceptance 13-D2): the checkpoint at rest lists its variables in the
+  // canonical identity order (the core writer sorts them by name) while the
+  // schematic pre-flight enumerates them in document order - an index compare
+  // rejected every resumable checkpoint of a schematic whose two orders
+  // differ, and crossed the warm start of the rest. The identity is the same
+  // rule the core's validateCheckpointVariables applies: the netlist VARIABLE
+  // name for the canonical variable-driven axes (the core writes element and
+  // parameter EMPTY plus the netlist_variable member), the element/parameter
+  // pair for the element-mode axes.
+  QList<qsizetype> mapping;
+  mapping.reserve(preflight.variables.size());
+  QList<bool> used;
+  used.fill(false, static_cast<qsizetype>(checkpoint.variables.size()));
+  for (int liveIndex = 0; liveIndex < preflight.variables.size(); ++liveIndex) {
+    const AltawrRunoptVariable& live = preflight.variables.at(liveIndex);
+    qsizetype match = -1;
+    for (std::size_t index = 0; index < checkpoint.variables.size(); ++index) {
+      const qsizetype candidate = static_cast<qsizetype>(index);
+      if (used.at(candidate)) continue;
+      const altawr::tools::OptCheckpointVariable& stored = checkpoint.variables[index];
+      const bool same = live.variableDriven
+          ? (stored.element.empty() &&
+             (stored.netlist_variable.empty()
+                  ? stored.parameter == live.parameter.toStdString()
+                  : stored.netlist_variable == live.parameter.toStdString()))
+          : (stored.netlist_variable.empty() &&
+             stored.element == live.componentName.toStdString() &&
+             stored.parameter == live.parameter.toStdString());
+      if (same) {
+        match = candidate;
+        break;
+      }
+    }
+    if (match < 0) {
       *error = QStringLiteral(
-          "the checkpoint variable %1 (%2) does not match the schematic's "
-          "Opt-marked variable %3 (%4) at position %5. The schematic changed "
-          "since the stopped run; delete the checkpoint or re-run.")
-              .arg(storedElement, storedParameter, live.componentName,
-                   live.parameter)
-              .arg(static_cast<qulonglong>(index + 1));
+          "the checkpoint does not carry the schematic's Opt-marked variable "
+          "%1 (%2): the recorded variable set does not match. The schematic "
+          "changed since the stopped run; delete the checkpoint or re-run.")
+              .arg(live.componentName, live.parameter);
       return false;
     }
+    used[match] = true;
+    const altawr::tools::OptCheckpointVariable& stored =
+        checkpoint.variables[static_cast<std::size_t>(match)];
     if (stored.minimum != live.minimumSi || stored.maximum != live.maximumSi) {
       *error = QStringLiteral(
           "the Opt bounds of %1 (%2) changed since the stopped run "
@@ -2130,7 +2215,9 @@ bool altawrCheckpointMatchesPreflight(
                    QString::number(live.maximumSi, 'g', 17));
       return false;
     }
+    mapping.append(match);
   }
+  if (checkpointIndexOfPreflight != nullptr) *checkpointIndexOfPreflight = mapping;
   if (checkpoint.goals.empty()) {
     *error = QStringLiteral("the checkpoint carries no goals");
     return false;
@@ -2220,6 +2307,13 @@ bool altawrRequestFromCheckpoint(
   }
   request.initialValuesSi =
       QList<double>(checkpoint.best_values.cbegin(), checkpoint.best_values.cend());
+  // The resumed run carries the checkpoint itself (fixwave C): runE2e pairs
+  // it with the run's variables BY NAME for both the stale gate and the warm
+  // start (E2eConfig::resume_checkpoint). initialValuesSi above stays the
+  // checkpoint's canonical-order record for the callers that display it; the
+  // run no longer warm-starts from a positional list.
+  request.resumeCheckpoint =
+      std::make_shared<const altawr::tools::OptCheckpoint>(checkpoint);
   // The multi-.SP binding: the interrupted run's analysis rebinds on
   // continue (empty for legacy checkpoints = the default first binding).
   request.spAnalysis = QString::fromStdString(checkpoint.sp_analysis);

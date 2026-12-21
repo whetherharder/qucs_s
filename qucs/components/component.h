@@ -71,7 +71,10 @@ public:
   bool    mirrorX() noexcept override;
   bool    mirrorY() noexcept override;
   QString save();
-  bool    load(const QString&);
+  // Virtual since fixwave D3: a component whose property list depends on
+  // the line itself (RCCOAX - the conductor surface follows N) builds its
+  // list before the positional assignment of the base implementation.
+  virtual bool load(const QString&);
 
   // helper function that sets the node of the port to the same center as the port
   bool setNodePortCenter(Port* p);

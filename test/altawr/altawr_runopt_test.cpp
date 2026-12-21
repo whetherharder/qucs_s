@@ -96,6 +96,7 @@
 #include "remote/remote_backend.hpp"
 #include "remote/socket.hpp"
 
+#include "qucs-altawr-atomic.hpp"
 #include "qucs-altawr-runsettings.hpp"
 
 #include <QApplication>
@@ -105,7 +106,9 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QEventLoop>
+#include <QMessageBox>
 #include <QRect>
 #include <QScreen>
 #include <QScrollArea>
@@ -132,14 +135,18 @@
 #include <tools/opt_checkpoint.hpp>
 
 #include <array>
+#include <chrono>
 #include <complex>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <system_error>
+#include <thread>
 
 namespace {
 
@@ -3370,6 +3377,84 @@ void runStopMidwayCheckpointResume(const QString& schPath)
         "the warm-start probe evaluated exactly the checkpoint best point");
 }
 
+// The checkpoint pairs with the schematic pre-flight BY IDENTITY (fixwave C,
+// acceptance 13-D2/7-D3): the checkpoint at rest lists its variables in the
+// canonical identity order, the pre-flight in document order. A checkpoint
+// whose variables come in the REVERSE of the pre-flight order still matches,
+// the mapping hands every pre-flight variable its own entry, the per-variable
+// values never cross, and a duplicate identity is refused by name.
+void runCheckpointIdentityPairing(const QString& schPath)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "pairing: the temporary directory is valid");
+  const QString workPath = directory.filePath(
+      QFileInfo(schPath).fileName());
+  check(QFile::copy(schPath, workPath), "pairing: the fixture copies");
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  const QString schText = readText(workPath);
+  check(altawrPreflightRunopt(schText, QFileInfo(workPath).fileName(),
+                              &preflight, &error),
+        "pairing: pre-flight succeeds: " + error.toStdString());
+  const int n = static_cast<int>(preflight.variables.size());
+  check(n >= 2, "pairing: the fixture carries at least two Opt-marked variables");
+  if(n < 2) return;
+
+  // The identity-bound best value of pre-flight variable `index`: inside its
+  // bounds and distinct per variable.
+  const auto valueOf = [&preflight](int index) {
+    const AltawrRunoptVariable& variable = preflight.variables.at(index);
+    return variable.minimumSi + (variable.maximumSi - variable.minimumSi) *
+                                    (0.25 + 0.1 * static_cast<double>(index));
+  };
+  altawr::tools::OptCheckpoint reversed;
+  reversed.algorithm = "grid";
+  reversed.fstart_hz = preflight.gridStartHz;
+  reversed.fstop_hz = preflight.gridStopHz;
+  reversed.points = preflight.gridPoints;
+  reversed.goals.push_back(altawr::tools::OptCheckpointGoal{});
+  for(int index = n - 1; index >= 0; --index) {
+    const AltawrRunoptVariable& variable = preflight.variables.at(index);
+    altawr::tools::OptCheckpointVariable entry;
+    entry.element = variable.componentName.toStdString();
+    entry.parameter = variable.parameter.toStdString();
+    entry.minimum = variable.minimumSi;
+    entry.maximum = variable.maximumSi;
+    reversed.variables.push_back(entry);
+    reversed.best_values.push_back(valueOf(index));
+  }
+
+  QList<qsizetype> mapping;
+  error.clear();
+  check(altawrCheckpointMatchesPreflight(reversed, preflight, &error, &mapping),
+        "pairing: a checkpoint in reverse order matches the pre-flight: " +
+            error.toStdString());
+  check(mapping.size() == n, "pairing: the mapping names every pre-flight variable");
+  bool mirrored = mapping.size() == n;
+  for(int index = 0; index < n && index < mapping.size(); ++index)
+    mirrored = mirrored && mapping.at(index) == static_cast<qsizetype>(n - 1 - index);
+  check(mirrored, "pairing: every pre-flight variable maps to its own checkpoint entry");
+  check(altawrCheckpointMatchesPreflight(reversed, preflight, &error),
+        "pairing: the call without the mapping matches too");
+  bool valuesFollowIdentity = mapping.size() == n;
+  for(int index = 0; index < n && index < mapping.size(); ++index) {
+    valuesFollowIdentity = valuesFollowIdentity &&
+        reversed.best_values.at(static_cast<std::size_t>(mapping.at(index))) ==
+            valueOf(index);
+  }
+  check(valuesFollowIdentity,
+        "pairing: the mapped best values belong to their variables (never crossed)");
+
+  altawr::tools::OptCheckpoint duplicated = reversed;
+  duplicated.variables[1] = duplicated.variables[0];
+  error.clear();
+  check(!altawrCheckpointMatchesPreflight(duplicated, preflight, &error),
+        "pairing: a duplicate checkpoint identity is refused");
+  checkContains(error, "does not match",
+                "pairing: the duplicate names the missing variable");
+}
+
 // Pre-flight of stale checkpoints: a mismatching variable set, changed
 // bounds, a corrupt file and a missing file each fail fast with a named
 // error and no run.
@@ -4386,6 +4471,11 @@ void runOptSetupPrecedence(const QString& schPath)
     check(reopened.open(QIODevice::ReadOnly) &&
               reopened.readAll() == corruptBytes,
           "opening a corrupt setup does not overwrite it");
+    // The read handle is released before the explicit Run: on Windows a
+    // handle kept open on the target (without FILE_SHARE_DELETE) makes the
+    // replacing rename of the atomic publish fail with access denied - the
+    // test's own handle blocked the store it was about to verify.
+    reopened.close();
 
     // Explicit Run/Accept: the dialog's accepted state replaces the corrupt
     // file (named store failures are non-fatal; this store succeeds).
@@ -6151,18 +6241,45 @@ void runLiveHistoryPaths(const QString& schPath)
     QFile::copy(schPath, roPath);
     QFile::setPermissions(readOnly.path(),
         QFileDevice::ReadOwner | QFileDevice::ExeOwner);
-    AltawrRunoptRequest request = makeRequest();
-    request.schematicPath = roPath;
-    request.schematicText = schText;
-    AltawrRunoptReport ignored;
-    check(altawrRunOptimization(request, &ignored, &runError),
-          "live-history: a run in a read-only project directory succeeds: " +
-              runError.toStdString());
-    check(!QDir(readOnly.path() + QStringLiteral("/altawr-run")).exists(),
-          "live-history: no altawr-run/ appears in a read-only directory");
-    QFile::setPermissions(readOnly.path(),
-        QFileDevice::ReadOwner | QFileDevice::WriteOwner |
-            QFileDevice::ExeOwner);
+    // The premise is verified, not assumed: on Windows the permissions only
+    // toggle the read-only attribute of a directory, and files can still be
+    // created in it. Where the directory stays writable the scenario does
+    // not apply (nothing to degrade from) and is reported as skipped.
+    const QString probePath =
+        readOnly.filePath(QStringLiteral(".altawr-ro-probe"));
+    bool writable = false;
+    {
+      QFile probe(probePath);
+      writable = probe.open(QIODevice::WriteOnly);
+    }
+    if (writable) {
+      QFile::remove(probePath);
+    }
+    if (writable) {
+      QFile::setPermissions(readOnly.path(),
+          QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+              QFileDevice::ExeOwner);
+      std::printf("  live-history: the read-only project directory cannot "
+                  "be established on this platform (the directory stays "
+                  "writable) - the scenario is skipped\n");
+    } else {
+      AltawrRunoptRequest request = makeRequest();
+      request.schematicPath = roPath;
+      request.schematicText = schText;
+      AltawrRunoptReport ignored;
+      // The call goes first: the order of the two arguments of check() is
+      // unspecified, and a message built before the call carried an empty
+      // error.
+      const bool ran = altawrRunOptimization(request, &ignored, &runError);
+      check(ran,
+            "live-history: a run in a read-only project directory succeeds: " +
+                runError.toStdString());
+      check(!QDir(readOnly.path() + QStringLiteral("/altawr-run")).exists(),
+            "live-history: no altawr-run/ appears in a read-only directory");
+      QFile::setPermissions(readOnly.path(),
+          QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+              QFileDevice::ExeOwner);
+    }
   }
   std::printf("  live-history paths: log+DB at <schematic dir>/altawr-run/, "
               "%llu evaluations dual-written, read-only dir degrades cleanly\n",
@@ -6770,6 +6887,108 @@ void runMonitorDialogCloseGuard()
   std::fflush(stderr);
 }
 
+namespace {
+
+// The atomic publish of the fork's project files survives the short sharing
+// violation of a real-time scanner (qucs-altawr-atomic.hpp): the replacing
+// rename is retried while another handle keeps the target open without
+// FILE_SHARE_DELETE, and succeeds once that handle is gone. A real error is
+// returned at once.
+void runAtomicPublishRetry()
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "atomic publish: the temp directory is valid");
+  if(!directory.isValid()) {
+    return;
+  }
+  const QString targetPath = directory.filePath(QStringLiteral("setup.json"));
+  const QString temporaryPath =
+      directory.filePath(QStringLiteral("setup.json.tmp"));
+  const auto write = [](const QString& path, const char* text) -> bool {
+    QFile file(path);
+    if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      return false;
+    }
+    return file.write(text) == static_cast<qint64>(std::strlen(text));
+  };
+  std::error_code error;
+
+  // 1) No holder: the rename replaces an existing file at once.
+  check(write(targetPath, "old") && write(temporaryPath, "new"),
+        "atomic publish: the files write");
+  check(altawrRenameReplacing(altawrStdPath(temporaryPath),
+                              altawrStdPath(targetPath), error) && !error,
+        "atomic publish: the rename replaces an existing file");
+  check(readText(targetPath) == QStringLiteral("new"),
+        "atomic publish: the target carries the new bytes");
+
+  // 2) A holder without FILE_SHARE_DELETE keeps the target for 150 ms.
+  check(write(temporaryPath, "newer"),
+        "atomic publish: the second temporary writes");
+  QFile holder(targetPath);
+  check(holder.open(QIODevice::ReadOnly),
+        "atomic publish: the holder opens the target");
+  bool published = false;
+  std::error_code publishError;
+  std::thread publisher([&]() {
+    published = altawrRenameReplacing(altawrStdPath(temporaryPath),
+                                      altawrStdPath(targetPath), publishError);
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  holder.close();
+  publisher.join();
+  check(published && !publishError,
+        std::string("atomic publish: the rename succeeds past a transient "
+                    "sharing violation: ") + publishError.message());
+  check(readText(targetPath) == QStringLiteral("newer"),
+        "atomic publish: the target carries the retried bytes");
+  check(!std::filesystem::exists(altawrStdPath(temporaryPath)),
+        "atomic publish: the temporary is gone after the publish");
+
+  // 3) A real error is returned as is (a missing source): nothing to retry.
+  error.clear();
+  check(!altawrRenameReplacing(
+            altawrStdPath(directory.filePath(QStringLiteral("missing.tmp"))),
+            altawrStdPath(targetPath), error) && error,
+        "atomic publish: a real error is returned, not retried away");
+  std::printf("  atomic publish: replaces at once, waits out a 150 ms sharing "
+              "violation%s, returns a real error\n",
+              published ? "" : " (FAILED)");
+}
+
+// The headless guard against MODAL message boxes. The dialog code reports a
+// named, non-fatal problem with QMessageBox::warning (a failed setup-file
+// store; the deferred warning about an invalid setup file next to the
+// schematic); offscreen nobody closes the box, and the test then waits in the
+// nested event loop forever (seen once: a frozen gate for half an hour). Every
+// message box is closed right after it is shown - through the event loop, so
+// the caller's exec() returns exactly as it does after a human clicks OK -
+// and its text is logged, which keeps the named problem visible.
+class MessageBoxGuard : public QObject {
+public:
+  explicit MessageBoxGuard(QObject* parent) : QObject(parent) {}
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if(event->type() == QEvent::Show && watched->isWidgetType()
+        && watched->inherits("QMessageBox")) {
+      auto* box = qobject_cast<QMessageBox*>(watched);
+      if(box) {
+        std::fprintf(stderr,
+                     "  message box closed by the headless guard: [%s] %s\n",
+                     box->windowTitle().toUtf8().constData(),
+                     box->text().toUtf8().constData());
+        std::fflush(stderr);
+        QTimer::singleShot(std::chrono::milliseconds(0), box,
+                           [box]() { box->reject(); });
+      }
+    }
+    return QObject::eventFilter(watched, event);
+  }
+};
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -6777,6 +6996,8 @@ int main(int argc, char* argv[])
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   QApplication app(argc, argv);
+  MessageBoxGuard messageBoxGuard(&app);
+  app.installEventFilter(&messageBoxGuard);
   if(argc < 5) {
     std::fprintf(stderr, "usage: altawr_runopt_test <lpf_runopt.sch> "
                          "<lpf_opt.sch> <lpf_opt_bad.sch> "
@@ -6845,6 +7066,7 @@ int main(int argc, char* argv[])
   runGoalRangesPersistence();
   runGoalRangesOptSetupFailFasts();
   runStopMidwayCheckpointResume(runoptPath);
+  runCheckpointIdentityPairing(runoptPath);
   runStaleCheckpointFailFasts(runoptPath);
   runSettingsPersistenceRoundTrip();
   runSettingsScopePersistence();
@@ -6860,6 +7082,7 @@ int main(int argc, char* argv[])
   runOptSetupFailFasts();
   runOptSetupFileFailFasts();
   runOptSetupPrecedence(runoptPath);
+  runAtomicPublishRetry();
   runDbConversion();
   runDatasetWriter();
   runCurveCollectorFailFasts();

@@ -32,6 +32,7 @@
 #include <QString>
 #include <QStringList>
 #include <functional>
+#include <memory>
 
 #include <tools/opt_checkpoint.hpp>
 
@@ -388,6 +389,15 @@ struct AltawrRunoptRequest {
   // provenance: runE2e appends the resumed run's algorithm, so the resumed
   // summary and the next checkpoint record the whole execution order.
   QStringList resumeAlgoChain;
+  // The checkpoint a continued run resumes from (fixwave C, acceptance
+  // 13-D2/7-D3): forwarded onto E2eConfig::resume_checkpoint, so the CORE
+  // pairs the checkpoint with the run's variables BY NAME - the stale gate
+  // and the warm start both (checkpointBestValuesInVariableOrder). A
+  // checkpoint at rest lists its variables in the canonical identity order
+  // while the schematic pre-flight and the run enumerate them in document
+  // order; every positional pairing of the two crossed the axes. Set only by
+  // altawrRequestFromCheckpoint; empty for fresh runs.
+  std::shared_ptr<const altawr::tools::OptCheckpoint> resumeCheckpoint;
   // The budget carry-over of a continued run (the Continue flow): the
   // evaluations_consumed of the resumed checkpoint, forwarded onto
   // E2eConfig::evaluations_before_run so the kill-safe optstate checkpoint
@@ -472,9 +482,13 @@ struct AltawrRunoptReport {
   AltawrRunoptSCurves curvesAfter;
   QString curvesError;
   // The best point of the run in SI, one value per Opt-marked variable, in
-  // pre-flight (schematic) order. Feeds the checkpoint writer; the same
-  // values the import-back plan applied.
+  // the core summary's (canonical identity) order - bestValueIdentities
+  // names the variable of every entry. Pair by identity, never by position:
+  // the pre-flight lists the same variables in document order.
   QList<double> bestValuesSi;
+  QStringList bestValueIdentities;  // parallel to bestValuesSi (the identity
+                                    // key of each value: "L1.L", or the netlist
+                                    // alias of a variable-driven axis)
   // Evaluations consumed by earlier run(s) a continued run resumed from
   // (checkpoint "Continue AltAWR optimization..."); zero for fresh runs.
   // The report dialog shows the accumulation; the checkpoint writer adds it
@@ -544,12 +558,18 @@ bool altawrLoadRunCheckpoint(const QString& schematicPath,
 bool altawrHasValidCheckpoint(const QString& schematicPath);
 
 // Pre-flight of a stale checkpoint against the current schematic's
-// pre-flight: the (component, parameter) variable set and the SI bounds must
+// pre-flight: the variable set (paired BY IDENTITY, never by position: the
+// checkpoint at rest is in the canonical identity order, the pre-flight in
+// document order - fixwave C, acceptance 13-D2) and the SI bounds must
 // match exactly, and the checkpoint must carry at least one goal and one
 // variable. Any mismatch fails fast with a named error and no run.
+// checkpointIndexOfPreflight (optional): the checkpoint variable index of
+// every pre-flight variable, for the callers that read the checkpoint's
+// per-variable values (the Continue dialog prefill).
 bool altawrCheckpointMatchesPreflight(
     const altawr::tools::OptCheckpoint& checkpoint,
-    const AltawrRunoptPreflight& preflight, QString* error);
+    const AltawrRunoptPreflight& preflight, QString* error,
+    QList<qsizetype>* checkpointIndexOfPreflight = nullptr);
 
 // Reconstructs the run request of a continued run from a loaded checkpoint:
 // the grid, the goal rows and the algorithm come from the checkpoint, the

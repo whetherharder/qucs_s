@@ -157,6 +157,14 @@ void carryMetadata(const altawr::core::Element& baseElement, altawr::core::Eleme
     const auto* baseReal = std::get_if<altawr::core::Real>(&baseValue);
     if (real == nullptr || baseReal == nullptr) continue;
     *target = *baseMetadata;
+    // The page now spells a literal in place of the base value (an edit
+    // through the property dialog / inspector): the base expression
+    // provenance no longer describes this parameter. Kept, it regenerates
+    // the OLD value on the way back to AWR - the netlist exporter and the
+    // re-render resolve `Param={expression}` from the metadata whenever it
+    // is present (fixwave B, acceptance 8-D1: the edit landed only in the
+    // presentation while the circuit kept the old expression).
+    target->expression.reset();
     updateDisplayValue(target->display, baseReal->value, real->value);
   }
 }
@@ -535,7 +543,27 @@ bool altawrSyncCanonicalFromSchematicText(const QString& schText,
     added.text = visible.at(i).text.toStdString();
     annotations.push_back(std::move(added));
   }
+  // The page layout wins (positions, display flags, the wire re-route), but
+  // the AWR-side class of a component is base data: the page reader spells
+  // the Qucs-S symbol it re-read (COAXI2 for the legacy COAX class, RCCOAX
+  // for the legacy SPfile placeholder), and the exporter back to AWR plus
+  // the next page build key on the canonical component_type. For an
+  // id-matched component the base type wins (fixwave D2: the wholesale
+  // `base.presentation = page.presentation` used to overwrite it).
+  std::map<std::string, std::string> baseComponentTypes;
+  for (const altawr::core::ComponentPresentation& component :
+       base.presentation.components)
+    baseComponentTypes.emplace(component.id, component.type);
   base.presentation = page.presentation;
+  for (const altawr::core::ComponentPresentation& component :
+       page.presentation.components) {
+    const auto found = baseComponentTypes.find(component.id);
+    if (found == baseComponentTypes.end()) continue;
+    // the page component list is already in base.presentation; restore in place
+    for (altawr::core::ComponentPresentation& merged :
+         base.presentation.components)
+      if (merged.id == component.id) merged.type = found->second;
+  }
   base.presentation.annotations = std::move(annotations);
 
   // Everything else (variables/equations/project/analysis/reference
