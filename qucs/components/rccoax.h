@@ -37,10 +37,23 @@ public:
   ~RCCOAX();
   Component* newOne();
   static Element* info(QString&, char* &, bool getNewOne = false);
-  void recreate();
+  // The property surface follows N (fixwave D3): Component::load assigns
+  // the saved tokens by position, so the list must already have the shape
+  // of the line being loaded (the historical 19 names, or 2N + 15 names
+  // for N >= 3).
+  bool load(const QString& line) override;
+  // After the property dialog: the surface follows the edited N; after a
+  // load the list already has the shape of the line and this is a no-op.
+  void recreate() override;
 
 protected:
   void createSymbol();
+
+private:
+  // Rebuilds Props for the given surface: a property that stays keeps its
+  // value and display flag, a new one starts from its default; a property
+  // that leaves the surface is deleted (Props is its only owner).
+  void setSurface(int conductors, bool extended);
 };
 
 #endif

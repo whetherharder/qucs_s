@@ -83,4 +83,19 @@ bool altawrBuildCanonicalSchematicText(const QString& jsonText,
 // the policy pinned by the headless altawr_layout_test.
 constexpr bool altawrImportAutoFitDefault() { return true; }
 
+// The wire-format property surface of the RCCOAX symbol (fixwave D3): the
+// one definition shared by the page renderer and the Qucs-S component.
+//   N, L, D1, D2, [D3 .. DN], S1, [S2 .. S(N-1)], X, Y, EH, EW, ErC, ErF,
+//   Rho, TC, TandC, TandF, Acc, Shape, SaveToFile, FileName
+// - the historical 19-name surface (D1, D2, S1) for conductors <= 2 and for
+//   extended == false: byte for byte what every page written before the
+//   N-dependent surface carries (also for N >= 3 - such an element carries
+//   nothing beyond the first pair; the engine completes it from the RLGC
+//   library and the certified page reader keeps accepting it);
+// - the 2N + 15 names for conductors >= 3 and extended == true: every
+//   conductor diameter D1 .. DN and every rod spacing S1 .. S(N-1).
+// The altawr core .sch importer reads the surface positionally in this
+// order, so the list is a wire-format contract.
+QStringList altawrRccoaxPropertyNames(int conductors, bool extended);
+
 #endif // QUCS_ALTAWR_LAYOUT_HPP

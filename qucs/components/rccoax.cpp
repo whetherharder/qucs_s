@@ -14,18 +14,25 @@
  *                                                                         *
  ***************************************************************************/
 
-// See rccoax.h. The property profile (N, L, D1, D2, S1, X, Y, EH, EW, ErC,
-// ErF, Rho, TC, TandC, TandF, Acc, Shape, SaveToFile, FileName) is the
-// certified canonical parameter set; the altawr core .sch importer
-// (qucs_s_importer) reads exactly this profile positionally, so the
-// declaration order here is a wire-format contract.
+// See rccoax.h. The property surface (N, L, D1, D2, [D3 .. DN], S1,
+// [S2 .. S(N-1)], X, Y, EH, EW, ErC, ErF, Rho, TC, TandC, TandF, Acc,
+// Shape, SaveToFile, FileName) is the certified canonical parameter set;
+// the altawr core .sch importer (qucs_s_importer) reads exactly this
+// surface positionally, so the declaration order is a wire-format
+// contract. The surface follows N (fixwave D3): the historical 19 names
+// (D1, D2, S1) for N <= 2 and for every element that carries nothing
+// beyond the first pair, the 2N + 15 names otherwise. The one definition
+// of the names (altawrRccoaxPropertyNames) is shared with the page
+// renderer.
 
 #include "rccoax.h"
 #include "node.h"
 #include "extsimkernels/spicecompat.h"
 #include "main.h"
+#include "qucs-altawr-layout.hpp"
 
 #include <QFontMetrics>
+#include <QHash>
 
 
 RCCOAX::RCCOAX()
@@ -34,44 +41,7 @@ RCCOAX::RCCOAX()
                             "rectangular shield");
   Simulator = spicecompat::simAll;
 
-  Props.append(new Property("N", "2", true,
-		QObject::tr("number of conductors (1..50)")));
-  Props.append(new Property("L", "10 mm", true,
-		QObject::tr("section length")));
-  Props.append(new Property("D1", "48 mm", false,
-		QObject::tr("outer conductor diameter of a rod")));
-  Props.append(new Property("D2", "12 mm", false,
-		QObject::tr("inner conductor diameter of a rod")));
-  Props.append(new Property("S1", "46 mm", false,
-		QObject::tr("rod center-to-center spacing")));
-  Props.append(new Property("X", "74 mm", false,
-		QObject::tr("first rod x offset in the shield")));
-  Props.append(new Property("Y", "74 mm", false,
-		QObject::tr("first rod y offset in the shield")));
-  Props.append(new Property("EH", "148 mm", false,
-		QObject::tr("shield height")));
-  Props.append(new Property("EW", "148 mm", false,
-		QObject::tr("shield width")));
-  Props.append(new Property("ErC", "1", false,
-		QObject::tr("relative permittivity of the rods")));
-  Props.append(new Property("ErF", "1", false,
-		QObject::tr("relative permittivity of the environment")));
-  Props.append(new Property("Rho", "1.26", false,
-		QObject::tr("conductor resistivity (rel. copper)")));
-  Props.append(new Property("TC", "0", false,
-		QObject::tr("temperature coefficient")));
-  Props.append(new Property("TandC", "0", false,
-		QObject::tr("loss tangent of the rods")));
-  Props.append(new Property("TandF", "0", false,
-		QObject::tr("loss tangent of the environment")));
-  Props.append(new Property("Acc", "1", false,
-		QObject::tr("accuracy flag")));
-  Props.append(new Property("Shape", "0", false,
-		QObject::tr("rod shape (0 = round, 1 = rectangular)")));
-  Props.append(new Property("SaveToFile", "0", false,
-		QObject::tr("save the RLGC tables to FileName")));
-  Props.append(new Property("FileName", "RCCOAX.TXT", false,
-		QObject::tr("RLGC table file name")));
+  setSurface(2, false);
 
   Model = "RCCOAX";
   Name  = "TL";
@@ -97,10 +67,134 @@ Element* RCCOAX::info(QString& Name, char* &BitmapFile, bool getNewOne)
   return 0;
 }
 
+namespace {
+
+// The default and the description of one name of the RCCOAX surface. The
+// names of the historical 19-name surface keep their original spelling.
+QString surfaceDefault(const QString& name)
+{
+  static const QHash<QString, QString> defaults{
+      {QStringLiteral("N"), QStringLiteral("2")},
+      {QStringLiteral("L"), QStringLiteral("10 mm")},
+      {QStringLiteral("X"), QStringLiteral("74 mm")},
+      {QStringLiteral("Y"), QStringLiteral("74 mm")},
+      {QStringLiteral("EH"), QStringLiteral("148 mm")},
+      {QStringLiteral("EW"), QStringLiteral("148 mm")},
+      {QStringLiteral("ErC"), QStringLiteral("1")},
+      {QStringLiteral("ErF"), QStringLiteral("1")},
+      {QStringLiteral("Rho"), QStringLiteral("1.26")},
+      {QStringLiteral("TC"), QStringLiteral("0")},
+      {QStringLiteral("TandC"), QStringLiteral("0")},
+      {QStringLiteral("TandF"), QStringLiteral("0")},
+      {QStringLiteral("Acc"), QStringLiteral("1")},
+      {QStringLiteral("Shape"), QStringLiteral("0")},
+      {QStringLiteral("SaveToFile"), QStringLiteral("0")},
+      {QStringLiteral("FileName"), QStringLiteral("RCCOAX.TXT")}};
+  // the conductor diameters and the rod spacings
+  if(name.startsWith(QLatin1Char('D')))
+    return name == QLatin1String("D1") ? QStringLiteral("48 mm")
+                                       : QStringLiteral("12 mm");
+  if(name.startsWith(QLatin1Char('S'))) return QStringLiteral("46 mm");
+  return defaults.value(name, QStringLiteral("0"));
+}
+
+QString surfaceDescription(const QString& name)
+{
+  if(name == QLatin1String("N"))
+    return QObject::tr("number of conductors (1..50)");
+  if(name == QLatin1String("L")) return QObject::tr("section length");
+  if(name == QLatin1String("D1"))
+    return QObject::tr("outer conductor diameter of a rod");
+  if(name == QLatin1String("D2"))
+    return QObject::tr("inner conductor diameter of a rod");
+  if(name.startsWith(QLatin1Char('D')))
+    return QObject::tr("conductor diameter of rod %1").arg(name.mid(1));
+  if(name == QLatin1String("S1"))
+    return QObject::tr("rod center-to-center spacing");
+  if(name.startsWith(QLatin1Char('S')))
+    return QObject::tr("center-to-center spacing of rods %1 and %2")
+        .arg(name.mid(1))
+        .arg(name.mid(1).toInt() + 1);
+  if(name == QLatin1String("X"))
+    return QObject::tr("first rod x offset in the shield");
+  if(name == QLatin1String("Y"))
+    return QObject::tr("first rod y offset in the shield");
+  if(name == QLatin1String("EH")) return QObject::tr("shield height");
+  if(name == QLatin1String("EW")) return QObject::tr("shield width");
+  if(name == QLatin1String("ErC"))
+    return QObject::tr("relative permittivity of the rods");
+  if(name == QLatin1String("ErF"))
+    return QObject::tr("relative permittivity of the environment");
+  if(name == QLatin1String("Rho"))
+    return QObject::tr("conductor resistivity (rel. copper)");
+  if(name == QLatin1String("TC"))
+    return QObject::tr("temperature coefficient");
+  if(name == QLatin1String("TandC"))
+    return QObject::tr("loss tangent of the rods");
+  if(name == QLatin1String("TandF"))
+    return QObject::tr("loss tangent of the environment");
+  if(name == QLatin1String("Acc")) return QObject::tr("accuracy flag");
+  if(name == QLatin1String("Shape"))
+    return QObject::tr("rod shape (0 = round, 1 = rectangular)");
+  if(name == QLatin1String("SaveToFile"))
+    return QObject::tr("save the RLGC tables to FileName");
+  return QObject::tr("RLGC table file name");
+}
+
+} // namespace
+
+void RCCOAX::setSurface(int conductors, bool extended)
+{
+  const int n = qBound(1, conductors, 50);
+  const QStringList names = altawrRccoaxPropertyNames(n, extended);
+  QList<Property*> rebuilt;
+  for(const QString& name : names) {
+    Property* kept = nullptr;
+    for(Property* property : Props)
+      if(property->Name == name) {
+        kept = property;
+        break;
+      }
+    if(kept == nullptr)
+      kept = new Property(name, surfaceDefault(name), false,
+                          surfaceDescription(name));
+    kept->Description = surfaceDescription(name);
+    rebuilt.append(kept);
+  }
+  for(Property* property : Props)
+    if(!rebuilt.contains(property)) delete property;
+  Props = rebuilt;
+  getProperty("N")->Value = QString::number(n);
+}
+
+// The property surface follows N (fixwave D3): Component::load assigns the
+// saved tokens by position, so the list must already have the shape of the
+// line being loaded. A line of 2N + 15 tokens with N >= 3 spells the
+// N-dependent conductor surface; any other line is the historical 19-name
+// surface (nothing is invented at load: such an element carries nothing
+// beyond the first pair and the engine completes it from the RLGC library).
+bool RCCOAX::load(const QString& line)
+{
+  bool ok = false;
+  const int saved = line.section('"', 1, 1).trimmed().toInt(&ok);
+  const int tokens = line.count('"') / 2;
+  setSurface(ok ? saved : 2, ok && saved >= 3 && tokens == 2 * saved + 15);
+  return Component::load(line);
+}
+
 // The pin-count follows the N property (2N pins), like SParamFile follows
-// Ports: recreate() rebuilds the symbol after the properties dialog.
+// Ports: recreate() rebuilds the symbol after the properties dialog, and the
+// conductor surface follows the edited N - a list that already spells the
+// N-dependent surface (it carries D3) is rebuilt for the new N (the
+// conductor parameters that exist keep their values, the new ones start from
+// their defaults); the historical 19-name list stays as it is. After a load
+// the list already has the shape of the line: the rebuild keeps every value.
 void RCCOAX::recreate()
 {
+  bool ok = false;
+  const int edited = getProperty("N")->Value.toInt(&ok);
+  const bool extended = getProperty("D3") != nullptr;
+  setSurface(ok ? edited : 2, extended);
   createSymbol();
 }
 

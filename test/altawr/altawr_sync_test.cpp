@@ -189,6 +189,74 @@ double paramValue(const std::string& json, const std::string& id,
   return std::nan("");
 }
 
+// The metadata "expression" state of one element parameter: 1 = the entry
+// carries an expression provenance, 0 = the entry exists without one,
+// -1 = no such element or metadata entry.
+int metadataExpressionState(const std::string& json, const std::string& id,
+                            const std::string& name)
+{
+  const QJsonArray elements = QJsonDocument::fromJson(
+                                  QByteArray::fromStdString(json))
+                                  .object()
+                                  .value(QLatin1String("circuit"))
+                                  .toObject()
+                                  .value(QLatin1String("elements"))
+                                  .toArray();
+  for(const QJsonValue& v : elements) {
+    const QJsonObject o = v.toObject();
+    if(o.value(QLatin1String("id")).toString() != QString::fromStdString(id))
+      continue;
+    for(const QJsonValue& mv :
+        o.value(QLatin1String("parameter_metadata")).toArray()) {
+      const QJsonObject m = mv.toObject();
+      if(m.value(QLatin1String("name")).toString() !=
+         QString::fromStdString(name))
+        continue;
+      return m.contains(QLatin1String("expression")) ? 1 : 0;
+    }
+    return -1;
+  }
+  return -1;
+}
+
+// The presentation component_type of every component, by id.
+std::map<QString, QString> componentTypes(const QString& json)
+{
+  std::map<QString, QString> out;
+  const QJsonArray components =
+      QJsonDocument::fromJson(json.toUtf8())
+          .object()
+          .value(QLatin1String("presentation"))
+          .toObject()
+          .value(QLatin1String("components"))
+          .toArray();
+  for(const QJsonValue& v : components) {
+    const QJsonObject o = v.toObject();
+    out.emplace(o.value(QLatin1String("id")).toString(),
+                o.value(QLatin1String("component_type")).toString());
+  }
+  return out;
+}
+
+// The <RCCOAX <id> ...> line of a page (empty when the element is absent).
+QString rccoaxLine(const QString& pageText, const QString& id)
+{
+  const int at = static_cast<int>(pageText.indexOf(
+      QStringLiteral("<RCCOAX ") + id + QLatin1Char(' ')));
+  if(at < 0) return QString();
+  return pageText.mid(at, static_cast<int>(
+                           pageText.indexOf(QLatin1Char('\n'), at)) - at);
+}
+
+// The quoted tokens of a component line, in order (the saved properties).
+QStringList quotedTokens(const QString& line)
+{
+  QStringList out;
+  const QStringList parts = line.split(QLatin1Char('"'));
+  for(int i = 1; i < parts.size(); i += 2) out.append(parts.at(i));
+  return out;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -466,6 +534,230 @@ int main(int argc, char* argv[])
                        e.what());
     }
     check(positionFollows, "the moved annotation position follows the page");
+  }
+
+  // 4d. (fixwave B, acceptance 8-D1) an edited value drops the stale
+  //     expression provenance. C1.C carries an AWR brace expression in the
+  //     base metadata; the page now spells a literal, so the synced metadata
+  //     must carry no "expression" member for it - kept, the AWR netlist
+  //     exporter and the re-render resolve the OLD expression and the edit
+  //     is lost on the way back to AWR. An untouched parameter keeps its
+  //     provenance verbatim.
+  {
+    QString pageFromSynced, pageError;
+    AltawrLayoutReport pageReport;
+    check(altawrBuildCanonicalSchematicText(synced1, &pageFromSynced,
+                                            &pageReport, &pageError),
+          "the C1 edit page source builds");
+    check(metadataExpressionState(synced1.toStdString(), "C1", "C") == 1,
+          "the base metadata of C1.C carries an expression");
+    const int at = static_cast<int>(
+        pageFromSynced.indexOf(QStringLiteral("<C C1 ")));
+    check(at >= 0, "the C1 line is on the page");
+    const int lineEnd = static_cast<int>(
+        pageFromSynced.indexOf(QLatin1Char('\n'), at));
+    QString line = pageFromSynced.mid(at, lineEnd - at);
+    const QString oldLine = line;
+    const int firstQuote = static_cast<int>(line.indexOf(QLatin1Char('"')));
+    const int secondQuote = static_cast<int>(
+        line.indexOf(QLatin1Char('"'), firstQuote + 1));
+    line.replace(firstQuote + 1, secondQuote - firstQuote - 1,
+                 QStringLiteral("2 pF"));
+    QString edited = pageFromSynced;
+    edited.replace(oldLine, line);
+
+    QString newCanonical, editError;
+    check(altawrSyncCanonicalFromSchematicText(edited, synced1, &newCanonical,
+                                               &editError),
+          "the C1 edit sync succeeds");
+    check(std::abs(paramValue(newCanonical.toStdString(), "C1", "C") - 2e-12) <
+              1e-20,
+          "the edited C1.C travels into the canonical (2 pF)");
+    check(metadataExpressionState(newCanonical.toStdString(), "C1", "C") == 0,
+          "the edited C1.C carries no expression provenance (fixwave B)");
+    check(metadataExpressionState(newCanonical.toStdString(), "C10", "C") == 1,
+          "the untouched C10.C keeps its expression provenance");
+    check(memberBytes(newCanonical.toStdString(), "variables") ==
+              memberBytes(synced1.toStdString(), "variables"),
+          "the C1 edit keeps the variables byte-identical");
+    check(memberBytes(newCanonical.toStdString(), "equations") ==
+              memberBytes(synced1.toStdString(), "equations"),
+          "the C1 edit keeps the equations byte-identical");
+  }
+
+  // 4e. (fixwave D2) the page reader's component_type never replaces the
+  //     AWR-side class of an id-matched component. The base fixture spells
+  //     the legacy classes (COAX for the coaxi2 elements, SPfile for the
+  //     rccoax placeholders); the page carries the Qucs-S symbols
+  //     (COAXI2 / RCCOAX). The sync takes the page layout, but every
+  //     id-matched component keeps the component_type of its base
+  //     counterpart - the exporter back to AWR and the next page build
+  //     key on it.
+  {
+    const std::map<QString, QString> baseTypes = componentTypes(baseline);
+    const std::map<QString, QString> syncedTypes = componentTypes(synced1);
+    int matched = 0;
+    int changed = 0;
+    std::string first;
+    for(const auto& [id, type] : syncedTypes) {
+      const auto found = baseTypes.find(id);
+      if(found == baseTypes.end()) continue;
+      ++matched;
+      if(found->second == type) continue;
+      ++changed;
+      if(first.empty())
+        first = id.toStdString() + ": " + found->second.toStdString() +
+                " -> " + type.toStdString();
+    }
+    check(matched >= 48, "the synced presentation matches the base "
+                         "components by id (" + std::to_string(matched) + ")");
+    check(changed == 0,
+          "every id-matched component keeps its base component_type (" +
+              std::to_string(changed) + " changed" +
+              (first.empty() ? std::string() : "; first " + first) + ")");
+  }
+
+  // 4f. (fixwave D3, acceptance 6-D6) the RCCOAX conductor surface follows
+  //     the canonical. The one name list: N <= 2 and the legacy shape are
+  //     the historical 19 names; N >= 3 with every conductor parameter
+  //     carries the 2N + 15 names (D3 between D2 and S1, S2 between S1 and
+  //     X). An element that carries D3/S2 spells them on the page and keeps
+  //     them through the save sync; a legacy element (nothing beyond the
+  //     first pair) keeps its 19-name page line - nothing is invented.
+  {
+    const QStringList historical{
+        QStringLiteral("N"),      QStringLiteral("L"),
+        QStringLiteral("D1"),     QStringLiteral("D2"),
+        QStringLiteral("S1"),     QStringLiteral("X"),
+        QStringLiteral("Y"),      QStringLiteral("EH"),
+        QStringLiteral("EW"),     QStringLiteral("ErC"),
+        QStringLiteral("ErF"),    QStringLiteral("Rho"),
+        QStringLiteral("TC"),     QStringLiteral("TandC"),
+        QStringLiteral("TandF"),  QStringLiteral("Acc"),
+        QStringLiteral("Shape"),  QStringLiteral("SaveToFile"),
+        QStringLiteral("FileName")};
+    check(altawrRccoaxPropertyNames(2, false) == historical,
+          "the surface of N=2 is the historical 19 names");
+    check(altawrRccoaxPropertyNames(1, false) == historical,
+          "the surface of N=1 is the historical 19 names");
+    check(altawrRccoaxPropertyNames(3, false) == historical,
+          "the legacy shape of N=3 is the historical 19 names");
+    check(altawrRccoaxPropertyNames(3, true) ==
+              (QStringList{QStringLiteral("N"), QStringLiteral("L"),
+                           QStringLiteral("D1"), QStringLiteral("D2"),
+                           QStringLiteral("D3"), QStringLiteral("S1"),
+                           QStringLiteral("S2"), QStringLiteral("X"),
+                           QStringLiteral("Y"), QStringLiteral("EH"),
+                           QStringLiteral("EW"), QStringLiteral("ErC"),
+                           QStringLiteral("ErF"), QStringLiteral("Rho"),
+                           QStringLiteral("TC"), QStringLiteral("TandC"),
+                           QStringLiteral("TandF"), QStringLiteral("Acc"),
+                           QStringLiteral("Shape"),
+                           QStringLiteral("SaveToFile"),
+                           QStringLiteral("FileName")}),
+          "the surface of N=3 is the 21 names in the certified order");
+    checkEq(altawrRccoaxPropertyNames(5, true).size(), 25,
+            "the surface of N=5 counts 25 names");
+    check(altawrRccoaxPropertyNames(5, true).mid(2, 8) ==
+              (QStringList{QStringLiteral("D1"), QStringLiteral("D2"),
+                           QStringLiteral("D3"), QStringLiteral("D4"),
+                           QStringLiteral("D5"), QStringLiteral("S1"),
+                           QStringLiteral("S2"), QStringLiteral("S3")}),
+          "the surface of N=5 spells D1 .. D5 then S1 .. S3");
+
+    // TL1 (N=2 in the fixture) with N=3: with D3/S2 (the extended surface)
+    // and without them (the legacy surface).
+    const auto tl1Canonical = [&synced1](int conductors, bool extended) {
+      QJsonDocument document = QJsonDocument::fromJson(synced1.toUtf8());
+      QJsonArray elements =
+          document.object()
+              .value(QLatin1String("circuit"))
+              .toObject()
+              .value(QLatin1String("elements"))
+              .toArray();
+      const auto real = [](const QString& name, double value) {
+        QJsonObject valueObject;
+        valueObject.insert(QStringLiteral("type"), QStringLiteral("real"));
+        valueObject.insert(QStringLiteral("unit"), QStringLiteral("meter"));
+        valueObject.insert(QStringLiteral("value"), value);
+        QJsonObject parameter;
+        parameter.insert(QStringLiteral("name"), name);
+        parameter.insert(QStringLiteral("value"), valueObject);
+        return parameter;
+      };
+      for(int i = 0; i < elements.size(); ++i) {
+        QJsonObject element = elements.at(i).toObject();
+        if(element.value(QLatin1String("id")).toString() !=
+           QStringLiteral("TL1"))
+          continue;
+        QJsonArray parameters =
+            element.value(QLatin1String("parameters")).toArray();
+        for(int p = 0; p < parameters.size(); ++p) {
+          QJsonObject parameter = parameters.at(p).toObject();
+          if(parameter.value(QStringLiteral("name")).toString() !=
+             QStringLiteral("N"))
+            continue;
+          QJsonObject valueObject =
+              parameter.value(QStringLiteral("value")).toObject();
+          valueObject.insert(QStringLiteral("value"), conductors);
+          parameter.insert(QStringLiteral("value"), valueObject);
+          parameters.replace(p, parameter);
+        }
+        if(extended) {
+          parameters.append(real(QStringLiteral("D3"), 0.012));
+          parameters.append(real(QStringLiteral("S2"), 0.046));
+        }
+        element.insert(QStringLiteral("parameters"), parameters);
+        elements.replace(i, element);
+      }
+      QJsonObject root = document.object();
+      QJsonObject circuit =
+          root.value(QStringLiteral("circuit")).toObject();
+      circuit.insert(QStringLiteral("elements"), elements);
+      root.insert(QStringLiteral("circuit"), circuit);
+      return QString::fromUtf8(
+          QJsonDocument(root).toJson(QJsonDocument::Compact));
+    };
+
+    const QString extendedCanonical = tl1Canonical(3, true);
+    QString page, pageError;
+    AltawrLayoutReport pageReport;
+    check(altawrBuildCanonicalSchematicText(extendedCanonical, &page,
+                                            &pageReport, &pageError),
+          "the page of the N=3 element with D3/S2 builds");
+    const QStringList tokens = quotedTokens(rccoaxLine(page, QStringLiteral("TL1")));
+    checkEq(tokens.size(), 21,
+            "the TL1 page line carries the 2N + 15 = 21 properties");
+    check(tokens.value(0) == QStringLiteral("3") &&
+              tokens.value(4) == QStringLiteral("12 mm") &&
+              tokens.value(6) == QStringLiteral("46 mm"),
+          "D3 and S2 travel onto the page in the certified order");
+    QString synced, syncErr;
+    check(altawrSyncCanonicalFromSchematicText(page, extendedCanonical,
+                                               &synced, &syncErr),
+          "the extended N=3 page syncs");
+    const double d3 = paramValue(synced.toStdString(), "TL1", "D3");
+    const double s2 = paramValue(synced.toStdString(), "TL1", "S2");
+    const double n3 = paramValue(synced.toStdString(), "TL1", "N");
+    check(std::abs(d3 - 0.012) < 1e-15 && std::abs(s2 - 0.046) < 1e-15 &&
+              std::abs(n3 - 3.0) < 1e-9,
+          "the save sync keeps N=3, D3 and S2");
+
+    const QString legacyCanonical = tl1Canonical(3, false);
+    QString legacyPage, legacyError;
+    AltawrLayoutReport legacyReport;
+    check(altawrBuildCanonicalSchematicText(legacyCanonical, &legacyPage,
+                                            &legacyReport, &legacyError),
+          "the page of the legacy N=3 element builds");
+    checkEq(quotedTokens(rccoaxLine(legacyPage, QStringLiteral("TL1"))).size(), 19,
+            "the legacy N=3 element keeps its 19-name page line (nothing is invented)");
+    QString legacySynced, legacySyncError;
+    check(altawrSyncCanonicalFromSchematicText(legacyPage, legacyCanonical,
+                                               &legacySynced,
+                                               &legacySyncError),
+          "the legacy N=3 page syncs");
+    check(std::isnan(paramValue(legacySynced.toStdString(), "TL1", "D3")),
+          "the legacy N=3 element gains no D3 through the save sync");
   }
 
   // --- 5. the variables editor -------------------------------------------
