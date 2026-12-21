@@ -28,6 +28,7 @@
 #include "qucs-altawr-goalvis.hpp"
 #include "qucs-altawr-resultview.hpp"
 
+#include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -406,11 +407,64 @@ AltawrMonitorDialog::AltawrMonitorDialog(const AltawrMonitorSetup& setup,
 
   // The Close button stays hidden while the worker thread publishes into
   // this window (the queued snapshots must never race a user-driven
-  // destruction); it reappears when the run completes.
+  // destruction); it reappears when the run completes. Hiding the button is
+  // the visible half of the contract; closeEvent()/reject() below are the
+  // enforcing half (the title-bar X and Escape never reach QDialog while
+  // the run is in flight).
   buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-  connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+  connect(buttons, &QDialogButtonBox::rejected, this,
+          &AltawrMonitorDialog::reject);
   buttons->setVisible(false);
   layout->addWidget(buttons);
+}
+
+AltawrMonitorDialog::~AltawrMonitorDialog()
+{
+  // The worker may be inside publishThrough() right now: take the gate's
+  // lock, so that call has returned before any member of this object dies,
+  // and null the pointer so no later publish reaches this window.
+  if(sinkGate_) {
+    std::lock_guard<std::mutex> lock(sinkGate_->mutex);
+    sinkGate_->dialog = nullptr;
+  }
+}
+
+void AltawrMonitorDialog::setSinkGate(const std::shared_ptr<SinkGate>& gate)
+{
+  std::lock_guard<std::mutex> lock(gate->mutex);
+  sinkGate_ = gate;
+  gate->dialog = this;
+}
+
+void AltawrMonitorDialog::publishThrough(
+    const std::shared_ptr<SinkGate>& gate, const AltawrMonitorSnapshot& snapshot)
+{
+  if(gate == nullptr) return;
+  std::lock_guard<std::mutex> lock(gate->mutex);
+  if(gate->dialog != nullptr) gate->dialog->publishSnapshot(snapshot);
+}
+
+void AltawrMonitorDialog::setWorkerFinished()
+{
+  workerFinished_ = true;
+}
+
+void AltawrMonitorDialog::closeEvent(QCloseEvent* event)
+{
+  if(!workerFinished_) {
+    // The same contract as the progress dialog ("the dialog only ever
+    // closes when the worker thread has finished"): the worker publishes
+    // into this window, destroying it now is the 6-D7 use-after-free.
+    event->ignore();
+    return;
+  }
+  QDialog::closeEvent(event);
+}
+
+void AltawrMonitorDialog::reject()
+{
+  if(!workerFinished_) return;
+  QDialog::reject();
 }
 
 void AltawrMonitorDialog::publishSnapshot(const AltawrMonitorSnapshot& snapshot)
@@ -482,6 +536,9 @@ void AltawrMonitorDialog::showFinalResults(const AltawrRunoptReport& report)
   // The run is over: the coalescing timer has nothing left to deliver (the
   // final flush applied immediately on the publish path).
   publishTimer_.stop();
+  // The worker is joined before this call: closing is safe again (the
+  // Close button reappears below; closeEvent/reject accept from now on).
+  workerFinished_ = true;
   // The completion transition: this window remains open and gains the
   // final before/after results panel (the results view) below the live
   // plots. The worker is joined by now, so closing is safe again. The

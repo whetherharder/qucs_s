@@ -3344,11 +3344,17 @@ AltawrRunExit altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
   // The live monitor window of an enabled monitoring setup; kept alive
   // through the run (delete-on-close, parented to the app).
   AltawrMonitorDialog* live = nullptr;
+  // Fixwave A (6-D7): the worker never holds the dialog pointer itself; it
+  // holds this gate, whose pointer the dialog's destructor clears under the
+  // gate's lock, so a publish can never run on a destroyed window.
+  std::shared_ptr<AltawrMonitorDialog::SinkGate> liveGate;
   if(request.monitor.enabled &&
      altawrValidateMonitorSetup(request.monitor, error)) {
     live = new AltawrMonitorDialog(request.monitor, request.goals,
                                    request.gridStartHz, request.gridStopHz,
                                    app);
+    liveGate = std::make_shared<AltawrMonitorDialog::SinkGate>();
+    live->setSinkGate(liveGate);
     // The live project-graphs publisher (the live project-graphs slice,
     // qucs_s nb/varopt-run-dialog): every snapshot the live window draws
     // also refreshes the open display pages' live datasets (the current
@@ -3370,13 +3376,16 @@ AltawrRunExit altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
   if(liveOut != nullptr) {
     *liveOut = live;
   }
-  AltawrMonitorDialog* liveForThread = live;
+  const std::shared_ptr<AltawrMonitorDialog::SinkGate> liveGateForThread =
+      liveGate;
   QThread* thread = QThread::create(
-      [cancelled, ok, errorText, request, report, liveForThread]() {
+      [cancelled, ok, errorText, request, report, liveGateForThread]() {
         AltawrMonitorSink sink;
-        if(liveForThread != nullptr) {
-          sink = [liveForThread](const AltawrMonitorSnapshot& snapshot) {
-            liveForThread->publishSnapshot(snapshot);
+        if(liveGateForThread != nullptr) {
+          // Through the gate (never a raw dialog pointer from the worker):
+          // publishThrough locks, checks the pointer, and queues.
+          sink = [liveGateForThread](const AltawrMonitorSnapshot& snapshot) {
+            AltawrMonitorDialog::publishThrough(liveGateForThread, snapshot);
           };
         }
         *ok = altawrRunOptimization(request, report, errorText.get(),
@@ -3407,8 +3416,13 @@ AltawrRunExit altawrRunAsync(QucsApp* app, const AltawrRunoptRequest& request,
   // The settle path: run once, on the GUI thread, after the worker thread
   // has FINISHED and been joined — either right after exec() (the run
   // completed while the dialog was open) or queued from the drain path.
-  const auto settle = [app, thread, progress, ok, errorText, onSettled]() {
+  const auto settle = [app, thread, progress, ok, errorText, onSettled,
+                       liveGuard = QPointer<AltawrMonitorDialog>(live)]() {
     thread->wait();
+    // The worker is joined: the live window may be closed again from here
+    // on (the 6-D7 contract). showFinalResults sets the same flag for a
+    // successful run; a failed run closes the window right after this.
+    if(liveGuard != nullptr) liveGuard->setWorkerFinished();
     app->altawrProgressDialog = nullptr;
     delete thread;
     delete progress;
