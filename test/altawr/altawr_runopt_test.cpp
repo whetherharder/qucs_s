@@ -3370,6 +3370,84 @@ void runStopMidwayCheckpointResume(const QString& schPath)
         "the warm-start probe evaluated exactly the checkpoint best point");
 }
 
+// The checkpoint pairs with the schematic pre-flight BY IDENTITY (fixwave C,
+// acceptance 13-D2/7-D3): the checkpoint at rest lists its variables in the
+// canonical identity order, the pre-flight in document order. A checkpoint
+// whose variables come in the REVERSE of the pre-flight order still matches,
+// the mapping hands every pre-flight variable its own entry, the per-variable
+// values never cross, and a duplicate identity is refused by name.
+void runCheckpointIdentityPairing(const QString& schPath)
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "pairing: the temporary directory is valid");
+  const QString workPath = directory.filePath(
+      QFileInfo(schPath).fileName());
+  check(QFile::copy(schPath, workPath), "pairing: the fixture copies");
+
+  AltawrRunoptPreflight preflight;
+  QString error;
+  const QString schText = readText(workPath);
+  check(altawrPreflightRunopt(schText, QFileInfo(workPath).fileName(),
+                              &preflight, &error),
+        "pairing: pre-flight succeeds: " + error.toStdString());
+  const int n = static_cast<int>(preflight.variables.size());
+  check(n >= 2, "pairing: the fixture carries at least two Opt-marked variables");
+  if(n < 2) return;
+
+  // The identity-bound best value of pre-flight variable `index`: inside its
+  // bounds and distinct per variable.
+  const auto valueOf = [&preflight](int index) {
+    const AltawrRunoptVariable& variable = preflight.variables.at(index);
+    return variable.minimumSi + (variable.maximumSi - variable.minimumSi) *
+                                    (0.25 + 0.1 * static_cast<double>(index));
+  };
+  altawr::tools::OptCheckpoint reversed;
+  reversed.algorithm = "grid";
+  reversed.fstart_hz = preflight.gridStartHz;
+  reversed.fstop_hz = preflight.gridStopHz;
+  reversed.points = preflight.gridPoints;
+  reversed.goals.push_back(altawr::tools::OptCheckpointGoal{});
+  for(int index = n - 1; index >= 0; --index) {
+    const AltawrRunoptVariable& variable = preflight.variables.at(index);
+    altawr::tools::OptCheckpointVariable entry;
+    entry.element = variable.componentName.toStdString();
+    entry.parameter = variable.parameter.toStdString();
+    entry.minimum = variable.minimumSi;
+    entry.maximum = variable.maximumSi;
+    reversed.variables.push_back(entry);
+    reversed.best_values.push_back(valueOf(index));
+  }
+
+  QList<qsizetype> mapping;
+  error.clear();
+  check(altawrCheckpointMatchesPreflight(reversed, preflight, &error, &mapping),
+        "pairing: a checkpoint in reverse order matches the pre-flight: " +
+            error.toStdString());
+  check(mapping.size() == n, "pairing: the mapping names every pre-flight variable");
+  bool mirrored = mapping.size() == n;
+  for(int index = 0; index < n && index < mapping.size(); ++index)
+    mirrored = mirrored && mapping.at(index) == static_cast<qsizetype>(n - 1 - index);
+  check(mirrored, "pairing: every pre-flight variable maps to its own checkpoint entry");
+  check(altawrCheckpointMatchesPreflight(reversed, preflight, &error),
+        "pairing: the call without the mapping matches too");
+  bool valuesFollowIdentity = mapping.size() == n;
+  for(int index = 0; index < n && index < mapping.size(); ++index) {
+    valuesFollowIdentity = valuesFollowIdentity &&
+        reversed.best_values.at(static_cast<std::size_t>(mapping.at(index))) ==
+            valueOf(index);
+  }
+  check(valuesFollowIdentity,
+        "pairing: the mapped best values belong to their variables (never crossed)");
+
+  altawr::tools::OptCheckpoint duplicated = reversed;
+  duplicated.variables[1] = duplicated.variables[0];
+  error.clear();
+  check(!altawrCheckpointMatchesPreflight(duplicated, preflight, &error),
+        "pairing: a duplicate checkpoint identity is refused");
+  checkContains(error, "does not match",
+                "pairing: the duplicate names the missing variable");
+}
+
 // Pre-flight of stale checkpoints: a mismatching variable set, changed
 // bounds, a corrupt file and a missing file each fail fast with a named
 // error and no run.
@@ -6845,6 +6923,7 @@ int main(int argc, char* argv[])
   runGoalRangesPersistence();
   runGoalRangesOptSetupFailFasts();
   runStopMidwayCheckpointResume(runoptPath);
+  runCheckpointIdentityPairing(runoptPath);
   runStaleCheckpointFailFasts(runoptPath);
   runSettingsPersistenceRoundTrip();
   runSettingsScopePersistence();

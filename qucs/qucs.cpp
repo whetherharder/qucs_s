@@ -3875,7 +3875,13 @@ void QucsApp::slotAltawrContinueOptimization()
             .arg(QDir::toNativeSeparators(schPath), error));
     return;
   }
-  if(!altawrCheckpointMatchesPreflight(checkpoint, preflight, &error)) {
+  // The checkpoint pairs with the pre-flight BY IDENTITY (fixwave C,
+  // acceptance 13-D2): the checkpoint at rest is in the canonical identity
+  // order, the pre-flight in document order. The mapping gives every
+  // pre-flight variable its own checkpoint entry.
+  QList<qsizetype> checkpointIndexOfPreflight;
+  if(!altawrCheckpointMatchesPreflight(checkpoint, preflight, &error,
+                                       &checkpointIndexOfPreflight)) {
     QMessageBox::warning(this, title, error);
     return;
   }
@@ -3914,10 +3920,14 @@ void QucsApp::slotAltawrContinueOptimization()
   // from the stored setup. Accepting applies the user's changes — most
   // importantly the ALGORITHM SWITCH (7.3: стоп -> смена -> продолжение с
   // той же точки); the warm start, the chain and the .SP binding stay
-  // checkpoint-authoritative below.
+  // checkpoint-authoritative below. Every variable takes the checkpoint
+  // value recorded for ITS identity (fixwave C, acceptance 7-D3: a positional
+  // take showed L1 the value of C1 and vice versa on a schematic whose
+  // document order differs from the checkpoint's canonical order).
   for(int index = 0; index < preflight.variables.size(); ++index) {
-    const qsizetype checkpointIndex = static_cast<qsizetype>(index);
-    if(checkpointIndex >= static_cast<qsizetype>(checkpoint.best_values.size()))
+    const qsizetype checkpointIndex = checkpointIndexOfPreflight.at(index);
+    if(checkpointIndex < 0 ||
+       checkpointIndex >= static_cast<qsizetype>(checkpoint.best_values.size()))
       break;
     AltawrRunoptVariable variable = preflight.variables.at(index);
     const double best =
