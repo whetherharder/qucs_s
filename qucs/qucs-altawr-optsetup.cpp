@@ -20,6 +20,7 @@
 #include <QFile>
 #include <QtGlobal>
 
+#include "qucs-altawr-atomic.hpp"
 #include <tools/e2e_core.hpp>
 #include <tools/opt_checkpoint.hpp>
 
@@ -1414,8 +1415,9 @@ bool altawrStoreOptSetup(const QString& schematicPath,
       return false;
     }
   }
-  std::filesystem::rename(temporary, target, ioError);
-  if(ioError) {
+  // The replacing rename waits out the short sharing violation of a scanner
+  // that is still reading the previous file (see qucs-altawr-atomic.hpp).
+  if(!altawrRenameReplacing(temporary, target, ioError)) {
     std::filesystem::remove(temporary, ioError);
     *error = QStringLiteral("cannot publish the optimization setup at %1: %2")
                  .arg(QDir::toNativeSeparators(path),

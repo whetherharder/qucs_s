@@ -96,6 +96,7 @@
 #include "remote/remote_backend.hpp"
 #include "remote/socket.hpp"
 
+#include "qucs-altawr-atomic.hpp"
 #include "qucs-altawr-runsettings.hpp"
 
 #include <QApplication>
@@ -6888,6 +6889,73 @@ void runMonitorDialogCloseGuard()
 
 namespace {
 
+// The atomic publish of the fork's project files survives the short sharing
+// violation of a real-time scanner (qucs-altawr-atomic.hpp): the replacing
+// rename is retried while another handle keeps the target open without
+// FILE_SHARE_DELETE, and succeeds once that handle is gone. A real error is
+// returned at once.
+void runAtomicPublishRetry()
+{
+  QTemporaryDir directory;
+  check(directory.isValid(), "atomic publish: the temp directory is valid");
+  if(!directory.isValid()) {
+    return;
+  }
+  const QString targetPath = directory.filePath(QStringLiteral("setup.json"));
+  const QString temporaryPath =
+      directory.filePath(QStringLiteral("setup.json.tmp"));
+  const auto write = [](const QString& path, const char* text) -> bool {
+    QFile file(path);
+    if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      return false;
+    }
+    return file.write(text) == static_cast<qint64>(std::strlen(text));
+  };
+  std::error_code error;
+
+  // 1) No holder: the rename replaces an existing file at once.
+  check(write(targetPath, "old") && write(temporaryPath, "new"),
+        "atomic publish: the files write");
+  check(altawrRenameReplacing(altawrStdPath(temporaryPath),
+                              altawrStdPath(targetPath), error) && !error,
+        "atomic publish: the rename replaces an existing file");
+  check(readText(targetPath) == QStringLiteral("new"),
+        "atomic publish: the target carries the new bytes");
+
+  // 2) A holder without FILE_SHARE_DELETE keeps the target for 150 ms.
+  check(write(temporaryPath, "newer"),
+        "atomic publish: the second temporary writes");
+  QFile holder(targetPath);
+  check(holder.open(QIODevice::ReadOnly),
+        "atomic publish: the holder opens the target");
+  bool published = false;
+  std::error_code publishError;
+  std::thread publisher([&]() {
+    published = altawrRenameReplacing(altawrStdPath(temporaryPath),
+                                      altawrStdPath(targetPath), publishError);
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+  holder.close();
+  publisher.join();
+  check(published && !publishError,
+        std::string("atomic publish: the rename succeeds past a transient "
+                    "sharing violation: ") + publishError.message());
+  check(readText(targetPath) == QStringLiteral("newer"),
+        "atomic publish: the target carries the retried bytes");
+  check(!std::filesystem::exists(altawrStdPath(temporaryPath)),
+        "atomic publish: the temporary is gone after the publish");
+
+  // 3) A real error is returned as is (a missing source): nothing to retry.
+  error.clear();
+  check(!altawrRenameReplacing(
+            altawrStdPath(directory.filePath(QStringLiteral("missing.tmp"))),
+            altawrStdPath(targetPath), error) && error,
+        "atomic publish: a real error is returned, not retried away");
+  std::printf("  atomic publish: replaces at once, waits out a 150 ms sharing "
+              "violation%s, returns a real error\n",
+              published ? "" : " (FAILED)");
+}
+
 // The headless guard against MODAL message boxes. The dialog code reports a
 // named, non-fatal problem with QMessageBox::warning (a failed setup-file
 // store; the deferred warning about an invalid setup file next to the
@@ -7014,6 +7082,7 @@ int main(int argc, char* argv[])
   runOptSetupFailFasts();
   runOptSetupFileFailFasts();
   runOptSetupPrecedence(runoptPath);
+  runAtomicPublishRetry();
   runDbConversion();
   runDatasetWriter();
   runCurveCollectorFailFasts();
