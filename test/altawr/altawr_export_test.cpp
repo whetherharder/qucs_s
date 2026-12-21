@@ -138,8 +138,10 @@ void runGoldenExport(const QString& schFixture, const QString& empFixture,
   request.manifestPath = manifest;
   AltawrAwrSessionExportResult result;
   QString error;
-  check(altawrExportAwrSession(request, &result, &error),
-        "golden export: the export succeeds: " + error.toStdString());
+  // The call goes first: the order of the two arguments of check() is
+  // unspecified, and the message built before the call carried an empty error.
+  const bool exported = altawrExportAwrSession(request, &result, &error);
+  check(exported, "golden export: the export succeeds: " + error.toStdString());
   if(failures != 0) return;
 
   // The patched .emp is byte-identical to the certified golden artifact.

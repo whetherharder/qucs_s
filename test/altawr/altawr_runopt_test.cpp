@@ -105,7 +105,9 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QEventLoop>
+#include <QMessageBox>
 #include <QRect>
 #include <QScreen>
 #include <QScrollArea>
@@ -132,14 +134,18 @@
 #include <tools/opt_checkpoint.hpp>
 
 #include <array>
+#include <chrono>
 #include <complex>
 #include <cstdio>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
+#include <system_error>
+#include <thread>
 
 namespace {
 
@@ -4464,6 +4470,11 @@ void runOptSetupPrecedence(const QString& schPath)
     check(reopened.open(QIODevice::ReadOnly) &&
               reopened.readAll() == corruptBytes,
           "opening a corrupt setup does not overwrite it");
+    // The read handle is released before the explicit Run: on Windows a
+    // handle kept open on the target (without FILE_SHARE_DELETE) makes the
+    // replacing rename of the atomic publish fail with access denied - the
+    // test's own handle blocked the store it was about to verify.
+    reopened.close();
 
     // Explicit Run/Accept: the dialog's accepted state replaces the corrupt
     // file (named store failures are non-fatal; this store succeeds).
@@ -6229,18 +6240,45 @@ void runLiveHistoryPaths(const QString& schPath)
     QFile::copy(schPath, roPath);
     QFile::setPermissions(readOnly.path(),
         QFileDevice::ReadOwner | QFileDevice::ExeOwner);
-    AltawrRunoptRequest request = makeRequest();
-    request.schematicPath = roPath;
-    request.schematicText = schText;
-    AltawrRunoptReport ignored;
-    check(altawrRunOptimization(request, &ignored, &runError),
-          "live-history: a run in a read-only project directory succeeds: " +
-              runError.toStdString());
-    check(!QDir(readOnly.path() + QStringLiteral("/altawr-run")).exists(),
-          "live-history: no altawr-run/ appears in a read-only directory");
-    QFile::setPermissions(readOnly.path(),
-        QFileDevice::ReadOwner | QFileDevice::WriteOwner |
-            QFileDevice::ExeOwner);
+    // The premise is verified, not assumed: on Windows the permissions only
+    // toggle the read-only attribute of a directory, and files can still be
+    // created in it. Where the directory stays writable the scenario does
+    // not apply (nothing to degrade from) and is reported as skipped.
+    const QString probePath =
+        readOnly.filePath(QStringLiteral(".altawr-ro-probe"));
+    bool writable = false;
+    {
+      QFile probe(probePath);
+      writable = probe.open(QIODevice::WriteOnly);
+    }
+    if (writable) {
+      QFile::remove(probePath);
+    }
+    if (writable) {
+      QFile::setPermissions(readOnly.path(),
+          QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+              QFileDevice::ExeOwner);
+      std::printf("  live-history: the read-only project directory cannot "
+                  "be established on this platform (the directory stays "
+                  "writable) - the scenario is skipped\n");
+    } else {
+      AltawrRunoptRequest request = makeRequest();
+      request.schematicPath = roPath;
+      request.schematicText = schText;
+      AltawrRunoptReport ignored;
+      // The call goes first: the order of the two arguments of check() is
+      // unspecified, and a message built before the call carried an empty
+      // error.
+      const bool ran = altawrRunOptimization(request, &ignored, &runError);
+      check(ran,
+            "live-history: a run in a read-only project directory succeeds: " +
+                runError.toStdString());
+      check(!QDir(readOnly.path() + QStringLiteral("/altawr-run")).exists(),
+            "live-history: no altawr-run/ appears in a read-only directory");
+      QFile::setPermissions(readOnly.path(),
+          QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+              QFileDevice::ExeOwner);
+    }
   }
   std::printf("  live-history paths: log+DB at <schematic dir>/altawr-run/, "
               "%llu evaluations dual-written, read-only dir degrades cleanly\n",
@@ -6848,6 +6886,41 @@ void runMonitorDialogCloseGuard()
   std::fflush(stderr);
 }
 
+namespace {
+
+// The headless guard against MODAL message boxes. The dialog code reports a
+// named, non-fatal problem with QMessageBox::warning (a failed setup-file
+// store; the deferred warning about an invalid setup file next to the
+// schematic); offscreen nobody closes the box, and the test then waits in the
+// nested event loop forever (seen once: a frozen gate for half an hour). Every
+// message box is closed right after it is shown - through the event loop, so
+// the caller's exec() returns exactly as it does after a human clicks OK -
+// and its text is logged, which keeps the named problem visible.
+class MessageBoxGuard : public QObject {
+public:
+  explicit MessageBoxGuard(QObject* parent) : QObject(parent) {}
+
+protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if(event->type() == QEvent::Show && watched->isWidgetType()
+        && watched->inherits("QMessageBox")) {
+      auto* box = qobject_cast<QMessageBox*>(watched);
+      if(box) {
+        std::fprintf(stderr,
+                     "  message box closed by the headless guard: [%s] %s\n",
+                     box->windowTitle().toUtf8().constData(),
+                     box->text().toUtf8().constData());
+        std::fflush(stderr);
+        QTimer::singleShot(std::chrono::milliseconds(0), box,
+                           [box]() { box->reject(); });
+      }
+    }
+    return QObject::eventFilter(watched, event);
+  }
+};
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
   qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -6855,6 +6928,8 @@ int main(int argc, char* argv[])
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   QApplication app(argc, argv);
+  MessageBoxGuard messageBoxGuard(&app);
+  app.installEventFilter(&messageBoxGuard);
   if(argc < 5) {
     std::fprintf(stderr, "usage: altawr_runopt_test <lpf_runopt.sch> "
                          "<lpf_opt.sch> <lpf_opt_bad.sch> "
