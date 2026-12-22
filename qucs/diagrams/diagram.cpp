@@ -1029,6 +1029,13 @@ int Graph::loadDatFile(const QString &fileName) {
     file.close();
     char *FileString = FileContent.data();
     if (!FileString) return 0;
+    // An EMPTY dataset has a non-null data pointer in Qt 6 (the shared empty
+    // data): the terminator write below would then go one byte BEFORE it
+    // (an access violation in the GUI thread). An empty dataset is a normal
+    // sight while another writer is rewriting the file - the live monitor of
+    // an optimization run republishes the project graph datasets and reloads
+    // the graphs; a simulator writes its dataset at the end of the run.
+    if (FileContent.isEmpty()) return 0;
     char *pPos = FileString + FileContent.size() - 1;
     if (*pPos > ' ') if (*pPos != '>') return 0;
     *pPos = 0;

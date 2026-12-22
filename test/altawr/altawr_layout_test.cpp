@@ -712,6 +712,31 @@ int main(int argc, char* argv[])
   check(altawrImportAutoFitDefault(),
         "the imported pages default to the fit-to-window auto-fit");
 
+  // --- 7. the canonical unit spelling of the AWR display literals (final
+  //        acceptance 10-D2): a page property text taken from a DISPLAY entry
+  //        of the canonical metadata must parse by the certified .sch reader
+  //        on the next save.
+  check(altawrCanonicalUnitSpelling(QStringLiteral("OH")) ==
+             QStringLiteral("Ohm") &&
+            altawrCanonicalUnitSpelling(QStringLiteral("MM")) ==
+             QStringLiteral("mm") &&
+            altawrCanonicalUnitSpelling(QStringLiteral("KHZ")) ==
+             QStringLiteral("kHz") &&
+            altawrCanonicalUnitSpelling(QStringLiteral(" OH ")) ==
+             QStringLiteral("Ohm"),
+        "the AWR display literals OH/MM/KHZ spell the canonical units");
+  check(altawrCanonicalUnitSpelling(QStringLiteral("pF")) ==
+             QStringLiteral("pF") &&
+            altawrCanonicalUnitSpelling(QStringLiteral("MHz")) ==
+             QStringLiteral("MHz") &&
+            altawrCanonicalUnitSpelling(QStringLiteral("Ohm")) ==
+             QStringLiteral("Ohm") &&
+            altawrCanonicalUnitSpelling(QStringLiteral("none")) ==
+             QStringLiteral("none") &&
+            altawrCanonicalUnitSpelling(QString()).isEmpty(),
+        "an already canonical, unitless or empty spelling comes back "
+        "unchanged");
+
   std::printf("altawr_layout_test: %d checks, %d failures\n", checks,
               failures);
   return failures == 0 ? 0 : 1;

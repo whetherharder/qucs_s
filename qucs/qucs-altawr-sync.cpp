@@ -92,8 +92,13 @@ bool sameValue(const altawr::core::Value& lhs, const altawr::core::Value& rhs)
     const auto* r = std::get_if<altawr::core::Real>(&rhs);
     if (r == nullptr || l->unit != r->unit) return false;
     if (l->value == r->value) return true;
-    const double scale =
-        std::max({1.0, std::abs(l->value), std::abs(r->value)});
+    // The tolerance is RELATIVE to the compared values. The scale used to be
+    // floored at 1.0, which turned it into an absolute 1e-12 in the unit of
+    // the value: every capacitor of a pF-scale canonical (SI farads) compared
+    // "equal" to any other within 1 pF, so a re-edit of an already literal
+    // value (3.5 pF -> 4.5 pF) was taken for the unchanged base value and
+    // never reached the circuit (final acceptance 8-D3).
+    const double scale = std::max(std::abs(l->value), std::abs(r->value));
     return std::abs(l->value - r->value) <= 1e-12 * scale;
   }
   if (const auto* l = std::get_if<altawr::core::Integer>(&lhs)) {
