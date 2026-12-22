@@ -49,6 +49,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QPainter>
 #include <QTemporaryDir>
@@ -635,6 +636,57 @@ void runCalcDataHardening(const QString &dirPath)
     }
     check(tailUntouched,
           "hardening: nothing follows the graph end (no tail overrun)");
+  }
+
+  // 1b. An EMPTY dataset file - another writer is rewriting it: the live
+  //     monitor of an optimization run republishes the project graph datasets
+  //     and reloads the graphs, a simulator writes its dataset at the end of
+  //     the run. The load reports "nothing loaded", the graph keeps no
+  //     points, and the loader never writes its end-of-buffer terminator
+  //     before the data (final acceptance 6-D9: the terminator went to
+  //     FileString - 1 on the shared empty data of Qt 6 - an access
+  //     violation in the GUI thread).
+  {
+    const QString emptyPath =
+        QDir(dirPath).filePath(QStringLiteral("empty.dat"));
+    QFile emptyFile(emptyPath);
+    check(emptyFile.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "empty dataset: the file writes");
+    emptyFile.close();
+    check(QFileInfo(emptyPath).size() == 0,
+          "empty dataset: the file is empty");
+    RectDiagram emptyDiagram(0, 0);
+    auto *emptyGraph = new Graph(&emptyDiagram, QStringLiteral("S21"));
+    emptyDiagram.Graphs.append(emptyGraph);
+    emptyDiagram.loadGraphData(emptyPath);
+    check(emptyGraph->count(0) == 0 && emptyGraph->countY == 0,
+          "empty dataset: loads as an empty graph (no terminator write "
+          "before the buffer)");
+  }
+  // 1c. The SAME empty dataset as the live monitor left it: a writer QFile
+  //     is still open on the path with its bytes in the QFile buffer (not
+  //     flushed, not closed), so the file on disk is 0 bytes while the
+  //     graphs reload. This is the exact state of the acceptance crash: the
+  //     reader's readAll() came back with a non-null data pointer and size
+  //     0, and the terminator write went before the data.
+  {
+    const QString livePath =
+        QDir(dirPath).filePath(QStringLiteral("live.dat"));
+    QFile writer(livePath);
+    check(writer.open(QIODevice::WriteOnly | QIODevice::Truncate),
+          "live dataset: the writer opens the file");
+    check(writer.write("<Qucs Dataset 0.0.18>\n</Qucs Dataset>\n") > 0,
+          "live dataset: the writer accepts the bytes (buffered)");
+    check(QFileInfo(livePath).size() == 0,
+          "live dataset: nothing is on disk while the writer is open");
+    RectDiagram liveDiagram(0, 0);
+    auto *liveGraph = new Graph(&liveDiagram, QStringLiteral("S21"));
+    liveDiagram.Graphs.append(liveGraph);
+    liveDiagram.loadGraphData(livePath);
+    check(liveGraph->count(0) == 0 && liveGraph->countY == 0,
+          "live dataset: the half-published file loads as an empty graph "
+          "(no terminator write before the buffer)");
+    writer.close();
   }
 
   // 2. the degenerate shapes straight through calcData (no dataset): the
