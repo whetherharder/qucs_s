@@ -98,4 +98,15 @@ constexpr bool altawrImportAutoFitDefault() { return true; }
 // order, so the list is a wire-format contract.
 QStringList altawrRccoaxPropertyNames(int conductors, bool extended);
 
+// The canonical .sch spelling of a unit taken from a DISPLAY entry of the
+// canonical metadata. The certified .sch reader parses exactly the canonical
+// unit grammar (SI prefix + canonical unit name: Ohm, mm, pF, MHz ...); the AWR
+// display literals (OH, MM, ...) are not part of it. The page renderer spells
+// canonical units by construction; a property text copied from a display entry
+// - the variables editor refreshes the expression-driven page properties from
+// them - must pass through here, or the next save fails its certified page
+// re-read (final acceptance 10-D2: "expected unit 'Ohm', got 'OH'"). An empty
+// unit and an unknown spelling come back unchanged.
+QString altawrCanonicalUnitSpelling(const QString& unit);
+
 #endif // QUCS_ALTAWR_LAYOUT_HPP

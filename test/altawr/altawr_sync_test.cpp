@@ -585,6 +585,72 @@ int main(int argc, char* argv[])
           "the C1 edit keeps the equations byte-identical");
   }
 
+  // 4g. (final acceptance 8-D3) a RE-EDIT of an already literal value
+  //     reaches the circuit. After 4d C1.C is a literal of 2 pF; the page
+  //     now spells 2.5 pF. The page-vs-base comparison floored its relative
+  //     scale at 1.0 - an ABSOLUTE 1e-12 F = 1 pF for every SI farad value -
+  //     so 2.5 pF against 2 pF compared "equal", the base value won and the
+  //     edit stayed in the presentation only (the control-MSI acceptance:
+  //     C1 3.5 pF -> 4.5 pF saved as 3.5e-12 F). The tolerance is relative
+  //     now: the edit travels, and a page the renderer spells for an
+  //     unchanged full-precision value still compares equal (round trip
+  //     below).
+  {
+    const auto editC1 = [](const QString& canonical, const QString& literal,
+                           QString* syncedOut) -> bool {
+      QString page, pageError, canonicalOut, editError;
+      AltawrLayoutReport pageReport;
+      if(!altawrBuildCanonicalSchematicText(canonical, &page, &pageReport,
+                                            &pageError))
+        return false;
+      const int at = static_cast<int>(page.indexOf(QStringLiteral("<C C1 ")));
+      if(at < 0) return false;
+      const int lineEnd = static_cast<int>(
+          page.indexOf(QLatin1Char('\n'), at));
+      const QString line = page.mid(at, lineEnd - at);
+      const int firstQuote =
+          static_cast<int>(line.indexOf(QLatin1Char('"')));
+      const int secondQuote = static_cast<int>(
+          line.indexOf(QLatin1Char('"'), firstQuote + 1));
+      QString editedLine = line;
+      editedLine.replace(firstQuote + 1, secondQuote - firstQuote - 1,
+                         literal);
+      QString edited = page;
+      edited.replace(line, editedLine);
+      if(!altawrSyncCanonicalFromSchematicText(edited, canonical,
+                                               &canonicalOut, &editError))
+        return false;
+      *syncedOut = canonicalOut;
+      return true;
+    };
+    QString afterFirst, afterSecond, afterRoundTrip;
+    check(editC1(synced1, QStringLiteral("2 pF"), &afterFirst) &&
+              std::abs(paramValue(afterFirst.toStdString(), "C1", "C") -
+                       2e-12) < 1e-20,
+          "4g: the first edit of C1.C (2 pF) reaches the circuit");
+    check(editC1(afterFirst, QStringLiteral("2.5 pF"), &afterSecond) &&
+              std::abs(paramValue(afterSecond.toStdString(), "C1", "C") -
+                       2.5e-12) < 1e-20,
+          "a re-edit of an already literal value half a pF apart reaches "
+          "the circuit (2.5 pF)");
+    // The unchanged page of the re-edited canonical round-trips without an
+    // edit: the renderer spells the value exactly, the comparison is
+    // relative, the base value survives byte for byte.
+    {
+      QString page, pageError;
+      AltawrLayoutReport pageReport;
+      check(altawrBuildCanonicalSchematicText(afterSecond, &page,
+                                              &pageReport, &pageError) &&
+                altawrSyncCanonicalFromSchematicText(page, afterSecond,
+                                                     &afterRoundTrip,
+                                                     &pageError) &&
+                std::abs(paramValue(afterRoundTrip.toStdString(), "C1", "C") -
+                         2.5e-12) < 1e-20,
+            "an unchanged page keeps the re-edited value (relative tolerance "
+            "round trip)");
+    }
+  }
+
   // 4e. (fixwave D2) the page reader's component_type never replaces the
   //     AWR-side class of an id-matched component. The base fixture spells
   //     the legacy classes (COAX for the coaxi2 elements, SPfile for the

@@ -45,6 +45,7 @@
 #include <QDebug>
 #include <QPointer>
 #include <QPair>
+#include <QSaveFile>
 #include <QTimer>
 
 #include "main.h"
@@ -2069,15 +2070,27 @@ void QucsApp::altawrLiveProjectPageUpdate(const QString& schematicPath,
         continue; // an unsupported trace spelling drops the dataset
       }
       const bool owned = altawrLiveOwnedDatasets.contains(datasetPath);
-      QFile file(datasetPath);
+      // The dataset is published ATOMICALLY (write to a temporary in the same
+      // directory, then rename over the target) and is complete on disk
+      // BEFORE the graphs reload. A plain QFile kept the bytes in its own
+      // buffer until it went out of scope - after the reload below: the
+      // re-loading graph opened the freshly created, still EMPTY file and
+      // Graph::loadDatFile wrote its end-of-buffer terminator one byte
+      // before the empty data (an access violation in the GUI thread, the
+      // canonical-page acceptance run with the live monitor).
+      QSaveFile file(datasetPath);
       if(!owned && datasetInfo.exists()) {
         continue; // raced into existence between the check and here
       }
-      if(!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      if(!file.open(QIODevice::WriteOnly)) {
         continue;
       }
       const QByteArray data = text.toUtf8();
       if(file.write(data) != static_cast<qint64>(data.size())) {
+        file.cancelWriting();
+        continue;
+      }
+      if(!file.commit()) {
         continue;
       }
       altawrLiveOwnedDatasets.append(datasetPath);
@@ -3171,9 +3184,14 @@ void QucsApp::altawrRefreshPageValues(Schematic* page)
           display.value(QStringLiteral("value")).toDouble();
       const QString unit = display.value(QStringLiteral("unit")).toString();
       drivenNames.insert(name);
+      // The property text must parse by the certified .sch reader on the next
+      // save: the AWR display literal (OH, MM) is spelled in the canonical
+      // unit grammar here (final acceptance 10-D2: every save after a
+      // variables edit failed its page re-read on "OH").
       displayOf[name] = QString::number(number, 'g', 15) +
                         (unit.isEmpty() ? QString()
-                                        : QLatin1Char(' ') + unit);
+                                        : QLatin1Char(' ') +
+                                              altawrCanonicalUnitSpelling(unit));
     }
     for(const QString& name : drivenNames) {
       const QString text = displayOf[name];
@@ -3992,6 +4010,13 @@ void QucsApp::slotAltawrContinueOptimization()
   edited.schematicPath = schPath;
   edited.schematicText = schText;
   dialog.fillRequest(&edited);
+  // The variable-driven document binding rides on the dialog's request (the
+  // pre-flight's canonical document path): the checkpoint request alone has
+  // no such path, so a continued CANONICAL run went through the
+  // element-marking route and failed its certified pre-flight ("certified
+  // profile requires a .SP S-parameter analysis") while the fresh run of the
+  // same page worked (final acceptance 7-D4).
+  request.canonicalDocumentPath = edited.canonicalDocumentPath;
   request.algorithm = edited.algorithm;
   request.maxEvals = edited.maxEvals;
   request.workers = edited.workers;
@@ -4268,6 +4293,14 @@ void QucsApp::altawrOfferCheckpointResume(const QString& schPath)
           .arg(QString::number(checkpoint.best_cost, 'g', 10)),
       QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
   if(answer == QMessageBox::Yes) {
+    // The offer names ONE schematic; the Continue flow acts on the CURRENT
+    // document. After a canonical import the current tab is the last restored
+    // page (a graph), so the flow ran its pre-flight against that page
+    // instead of the schematic the checkpoint belongs to (final acceptance
+    // 7-D5: "the schematic has no .SP S-parameter analysis" on a .dpl).
+    int tabIndex = -1;
+    if(findDoc(schPath, &tabIndex) != nullptr && tabIndex >= 0)
+      DocumentTab->setCurrentIndex(tabIndex);
     slotAltawrContinueOptimization();
   } else {
     altawrJournalMessage(tr("AltAWR: the checkpoint offer for %1 was "

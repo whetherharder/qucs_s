@@ -2124,3 +2124,26 @@ bool altawrBuildCanonicalSchematicText(const QString& jsonText,
   // 2. deterministic auto-layout fallback.
   return buildAutoLayout(doc, documentName, schText, report, error);
 }
+
+QString altawrCanonicalUnitSpelling(const QString& unit)
+{
+  // See the declaration in qucs-altawr-layout.hpp. The table covers the AWR
+  // display literals the certified canonical documents carry (uppercase
+  // spellings of the base units with an SI prefix); everything else - the
+  // already canonical spellings, the unitless "none"/empty, an unknown
+  // literal - is returned as is.
+  static const struct {
+    const char* awr;
+    const char* canonical;
+  } kSpelling[] = {
+      {"OH", "Ohm"},  {"MM", "mm"},   {"MIL", "mil"}, {"UM", "um"},
+      {"PF", "pF"},   {"NF", "nF"},   {"UF", "uF"},   {"FF", "fF"},
+      {"NH", "nH"},   {"UH", "uH"},   {"MH", "mH"},   {"HH", "H"},
+      {"HZ", "Hz"},   {"KHZ", "kHz"}, {"MHZ", "MHz"}, {"GHZ", "GHz"},
+      {"DB", "dB"},   {"DEG", "deg"}};
+  const QString key = unit.trimmed();
+  for(const auto& entry : kSpelling) {
+    if(key == QLatin1String(entry.awr)) return QLatin1String(entry.canonical);
+  }
+  return unit;
+}
